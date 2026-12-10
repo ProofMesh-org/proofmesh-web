@@ -84,6 +84,36 @@ export interface Gateway {
   jobs: GatewayJob[];
 }
 
+export interface WorkerSelfcheckCheck {
+  ok?: boolean | null;
+  execution_class?: string | null;
+  duration_ms?: number | null;
+  lean_version?: string | null;
+  image_id?: string | null;
+}
+
+export interface WorkerSelfcheck {
+  at?: number | null;
+  checks?: Record<string, WorkerSelfcheckCheck | null> | null;
+}
+
+export interface AdminWorker {
+  worker_id?: string | null;
+  status?: string | null;
+  trusted?: boolean | null;
+  active_jobs?: number | null;
+  max_concurrency?: number | null;
+  worker_version?: string | null;
+  health_status?: string | null;
+  last_selfcheck?: WorkerSelfcheck | null;
+  probe_pending?: boolean | null;
+  cooldown_until?: number | null;
+  cooldown_reason?: string | null;
+  member_id?: string | null;
+  advanced_admitted?: boolean | null;
+  advanced_authorized?: boolean | null;
+}
+
 export interface AdminLive {
   runtime: LiveRuntime;
   online: LiveOnline;
@@ -95,7 +125,7 @@ export interface AdminLive {
   };
   alerts: ClusterAlert[];
   local_concurrency?: number;
-  workers?: Array<Record<string, unknown>>;
+  workers?: AdminWorker[];
 }
 
 export interface GithubRequest {

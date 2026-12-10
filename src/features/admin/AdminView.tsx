@@ -12,14 +12,14 @@ import { commands, reads } from '@/api/endpoints';
 import { errorMessage, type ApiError } from '@/api/client';
 import { useQuery } from '@/core/hooks';
 import { useUI } from '@/core/ui';
-import { formatInteger, formatTimestamp, fromDateTimeLocal, toDateTimeLocal } from '@/core/format';
+import { formatInteger, formatMillis, formatTimestamp, fromDateTimeLocal, toDateTimeLocal } from '@/core/format';
 import { DataTable } from '@/components/Pager';
 import { Badge } from '@/components/Tile';
 import { AuthForm } from '@/components/Masthead';
 import { SettingCard } from './Settings';
 import { GoldbachEditor } from './Goldbach';
 import { GithubTeam } from './GithubTeam';
-import type { AdminOverview, BroadcastReport, Gateway, SettingControl } from './types';
+import type { AdminOverview, AdminWorker, BroadcastReport, Gateway, SettingControl, WorkerSelfcheck } from './types';
 
 const RELOAD_LABELS: Record<string, string> = {
   applied: '已载入',
@@ -52,6 +52,37 @@ function accessText(error: unknown): string {
     }
   }
   return error ? `读取失败：${errorMessage(error)}` : '';
+}
+
+function selfcheckText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function workerSelfcheckSummary(probe: WorkerSelfcheck | null | undefined, probePending?: boolean | null): string {
+  const summary: string[] = [];
+  if (typeof probe?.at === 'number' && Number.isFinite(probe.at) && probe.at > 0) {
+    summary.push(formatTimestamp(probe.at));
+  }
+
+  const checks = probe?.checks;
+  if (checks && typeof checks === 'object' && !Array.isArray(checks)) {
+    for (const [kind, check] of Object.entries(checks)) {
+      if (!check || typeof check !== 'object' || Array.isArray(check)) continue;
+      const fields = [
+        kind.trim(),
+        check.ok === true ? '通过' : selfcheckText(check.execution_class),
+        typeof check.duration_ms === 'number' && Number.isFinite(check.duration_ms)
+          ? formatMillis(check.duration_ms)
+          : '',
+        selfcheckText(check.lean_version),
+        selfcheckText(check.image_id),
+      ].filter(Boolean);
+      if (fields.length) summary.push(fields.join(' · '));
+    }
+  }
+
+  if (probePending) summary.push('等待上报');
+  return summary.join(' / ') || '—';
 }
 
 function BroadcastForm({ report, onPublished }: { report: BroadcastReport | null; onPublished: () => void }) {
@@ -280,7 +311,7 @@ export function AdminView() {
         ]
       : [];
 
-  const workers = (live as unknown as { workers?: Array<Record<string, unknown>> } | undefined)?.workers;
+  const workers = live?.workers;
 
   return (
     <div id="admin">
@@ -413,18 +444,27 @@ export function AdminView() {
                 ? ['节点', '心跳', '信任', '占用 / 容量', '版本', '健康', '最近自检', '冷静期', '操作', '整题证书权限']
                 : ['节点', '心跳', '信任', '占用 / 容量', '版本', '健康', '最近自检', '冷静期', '操作']
             }
-            rows={(workers ?? []).map((worker) => [
-              String(worker.worker_id ?? ''),
-              worker.status === 'ONLINE' ? '在线' : '已过期',
-              worker.trusted ? '可信' : '草稿',
-              `${worker.active_jobs ?? 0} / ${worker.max_concurrency ?? 0}`,
-              String(worker.worker_version ?? '未知'),
-              String(worker.health_status ?? '—'),
-              worker.cooldown_until ? formatTimestamp(worker.cooldown_until) : '—',
-              <CooldownButton key={`${worker.worker_id}-cooldown`} worker={worker} onChanged={() => overviewQuery.refresh()} />,
-              worker.member_id ? `${worker.member_id} · ${worker.advanced_admitted ? '高级 · 已准入' : worker.advanced_authorized ? '已授权 · 待探针' : '普通'}` : '—',
-              ...(config?.advanced_worker_authorization ? [String(worker.member_id ?? '—')] : []),
-            ])}
+            rows={(workers ?? []).map((worker) => {
+              const cells = [
+                String(worker.worker_id ?? ''),
+                worker.status === 'ONLINE' ? '在线' : '已过期',
+                worker.trusted ? '可信' : '草稿',
+                `${worker.active_jobs ?? 0} / ${worker.max_concurrency ?? 0}`,
+                String(worker.worker_version ?? '未知'),
+                String(worker.health_status ?? '—'),
+                workerSelfcheckSummary(worker.last_selfcheck, worker.probe_pending),
+                worker.cooldown_until ? formatTimestamp(worker.cooldown_until) : '—',
+                <CooldownButton key={`${worker.worker_id}-cooldown`} worker={worker} onChanged={() => overviewQuery.refresh()} />,
+              ];
+              if (config?.advanced_worker_authorization) {
+                cells.push(
+                  worker.member_id
+                    ? `${worker.member_id} · ${worker.advanced_admitted ? '高级 · 已准入' : worker.advanced_authorized ? '已授权 · 待探针' : '普通'}`
+                    : '—',
+                );
+              }
+              return cells;
+            })}
           />
         </section>
 
@@ -539,7 +579,7 @@ export function AdminView() {
   );
 }
 
-function CooldownButton({ worker, onChanged }: { worker: Record<string, unknown>; onChanged: () => void }) {
+function CooldownButton({ worker, onChanged }: { worker: AdminWorker; onChanged: () => void }) {
   const api = useApi();
   const { toast, prompt } = useUI();
   const cooling = worker.health_status === 'COOLDOWN' && worker.cooldown_reason !== 'PRINCIPAL';

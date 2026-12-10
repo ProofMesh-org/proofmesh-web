@@ -156,6 +156,37 @@ describe('admin surface', () => {
     assert.ok(Array.isArray(body.config.controls));
     assert.ok(body.config.goldbach_focus.candidates.length > 0);
     assert.ok(body.broadcasts.notices.length > 0);
+    assert.ok(Array.isArray(body.live.workers));
+    const checkedWorker = body.live.workers.find((worker) => Object.keys(worker.last_selfcheck?.checks ?? {}).length > 0);
+    assert.ok(checkedWorker, 'admin overview needs a Worker selfcheck example');
+    const check = Object.values(checkedWorker.last_selfcheck.checks)[0];
+    for (const key of ['ok', 'execution_class', 'duration_ms', 'lean_version', 'image_id']) {
+      assert.ok(key in check, `missing Worker selfcheck field ${key}`);
+    }
+  });
+
+  it('reflects Worker cooldown changes in the admin overview', async () => {
+    const set = await post('/api/admin/verifiers/cooldown', {
+      worker_id: 'worker-01',
+      duration_seconds: 600,
+      reason: 'contract test',
+    });
+    assert.equal(set.status, 200);
+    const cooling = (await get('/api/admin/overview')).body.live.workers.find((worker) => worker.worker_id === 'worker-01');
+    assert.equal(cooling.health_status, 'COOLDOWN');
+    assert.equal(cooling.cooldown_reason, 'MANUAL');
+    assert.ok(cooling.cooldown_until > Math.floor(Date.now() / 1000));
+
+    const cleared = await post('/api/admin/verifiers/cooldown', {
+      worker_id: 'worker-01',
+      duration_seconds: null,
+      reason: 'contract test cleanup',
+    });
+    assert.equal(cleared.status, 200);
+    const healthy = (await get('/api/admin/overview')).body.live.workers.find((worker) => worker.worker_id === 'worker-01');
+    assert.equal(healthy.health_status, 'HEALTHY');
+    assert.equal(healthy.cooldown_until, null);
+    assert.equal(healthy.cooldown_reason, null);
   });
 
   it('applies a setting and reports the effective value', async () => {

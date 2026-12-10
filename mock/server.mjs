@@ -67,7 +67,7 @@ const STATE = {
   siteNotices: [
     { id: 1, body: '演示模式：本页面由独立的 Mock Host API 驱动，不连接真实 Engine。', level: 'info' },
   ],
-  verifierCooldown: {},
+  verifierCooldown: { 'worker-02': Math.floor(Date.now() / 1000) + 600 },
   tasks: null,
   nodes: null,
 };
@@ -313,6 +313,26 @@ function clusterSnapshot() {
 }
 
 function adminOverview() {
+  const live = clusterSnapshot();
+  const workers = live.leaderboards.verifiers.map((worker) => {
+    const cooldownUntil = STATE.verifierCooldown[worker.worker_id] ?? null;
+    return {
+      ...worker,
+      health_status: cooldownUntil ? 'COOLDOWN' : worker.status === 'ONLINE' ? 'HEALTHY' : 'STALE',
+      last_selfcheck: worker.worker_id === 'worker-01' ? {
+        at: now() - 120,
+        checks: {
+          l1: { ok: true, execution_class: 'standard', duration_ms: 640, lean_version: '4.36.0', image_id: 'proofmesh/lean:4.36.0' },
+          l2: { ok: true, execution_class: 'advanced', duration_ms: 1280, lean_version: '4.36.0', image_id: 'proofmesh/lean:4.36.0' },
+        },
+      } : null,
+      probe_pending: worker.worker_id === 'worker-02',
+      cooldown_until: cooldownUntil,
+      cooldown_reason: cooldownUntil ? 'MANUAL' : null,
+      advanced_admitted: worker.worker_id === 'worker-01',
+      advanced_authorized: worker.worker_id !== 'worker-03',
+    };
+  });
   return {
     config: {
       metacognition: true,
@@ -334,7 +354,7 @@ function adminOverview() {
         value: STATE.goldbach,
       },
     },
-    live: clusterSnapshot(),
+    live: { ...live, workers },
     gateway: {
       at: now() - 240,
       jobs: [
