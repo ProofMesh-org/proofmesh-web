@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import {
+  hasHardware,
   NO_LIMIT_OR_UNKNOWN,
   NodeHardwarePanel,
   UNKNOWN,
@@ -129,6 +130,70 @@ describe('节点硬件 · 机器总量 vs 容器额度', () => {
     expect(section.textContent).not.toContain(formatTimestamp(STAMP));
   });
 
+  it('shows hardware_at as the sample time even when it predates collected_at', () => {
+    // 契约方向回归：`hardware_at` 是采样时刻（= hardware.collected_at），不是心跳
+    // 到达时刻。引擎只保证回 hardware_at，所以两者不一致时必须以它为准；反方向
+    // 再验一次，避免把优先级写反（这条是原用例缺失的另一半）。
+    const EARLIER = STAMP - 3600;
+    const skewed: WorkerHardware = { ...LIMITED, collected_at: STAMP + 7200 };
+    const { container } = render(
+      <NodeHardwarePanel workers={[worker({ hardware: skewed, hardware_at: EARLIER })]} />,
+    );
+    const section = container.querySelector('#pool-hardware');
+    if (!section) throw new Error('#pool-hardware was not rendered');
+    expect(section.textContent).toContain(`采集于 ${formatTimestamp(EARLIER)}`);
+    expect(section.textContent).not.toContain(formatTimestamp(STAMP + 7200));
+    cleanup();
+
+    // Host 没回 hardware_at 时才退回 hardware.collected_at（兜底方向）。
+    const fallback = render(
+      <NodeHardwarePanel
+        workers={[worker({ hardware: { ...LIMITED, collected_at: STAMP + 7200 }, hardware_at: null })]}
+      />,
+    );
+    expect(fallback.container.querySelector('#pool-hardware')?.textContent).toContain(
+      `采集于 ${formatTimestamp(STAMP + 7200)}`,
+    );
+    cleanup();
+  });
+
+  it('follows the pool table pagination instead of listing every worker', () => {
+    // 20 个节点、表格 15 行/页时，改造前硬件块会画 20 张卡（表格 15 行）。
+    const many: PoolWorker[] = Array.from({ length: 20 }, (_, index) =>
+      worker({
+        worker_id: `worker-${String(index + 1).padStart(2, '0')}`,
+        hardware: { ...LIMITED },
+        hardware_at: STAMP,
+      }),
+    );
+    const { container } = render(<PoolPanel pool={pool(many)} />);
+
+    const pageOf = (page: HTMLElement | null) => ({
+      rows: container.querySelectorAll('#workers tr').length,
+      cards: page?.querySelectorAll('#pool-hardware article').length ?? 0,
+      text: page?.textContent ?? '',
+    });
+
+    const first = pageOf(container.querySelector('#pool-hardware'));
+    expect(first.rows).toBe(15);
+    expect(first.cards).toBe(15);
+    expect(first.text).toContain('worker-15');
+    expect(first.text).not.toContain('worker-16');
+
+    const next = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent === '下一页',
+    );
+    if (!next) throw new Error('pager did not render a 下一页 button');
+    fireEvent.click(next);
+
+    const second = pageOf(container.querySelector('#pool-hardware'));
+    expect(second.rows).toBe(5);
+    expect(second.cards).toBe(5);
+    expect(second.text).toContain('worker-16');
+    expect(second.text).not.toContain('worker-15');
+    cleanup();
+  });
+
   it('renders no section at all when hardware is missing (old Host / anonymous view)', () => {
     for (const workers of [
       [worker()],
@@ -136,6 +201,11 @@ describe('节点硬件 · 机器总量 vs 容器额度', () => {
       [worker({ hardware: undefined, hardware_at: undefined })],
       // 老 Host 可能返回非对象：同样不能崩，也不能渲染半截。
       [worker({ hardware: 'broken' as unknown as WorkerHardware, hardware_at: STAMP })],
+      // 空对象/数组/只有空子块：渲染出来就是两张全「—」的空卡片，整节不要。
+      [worker({ hardware: {} as WorkerHardware, hardware_at: STAMP })],
+      [worker({ hardware: [] as unknown as WorkerHardware, hardware_at: STAMP })],
+      [worker({ hardware: { cpu: {} } as WorkerHardware, hardware_at: STAMP })],
+      [worker({ hardware: { memory: null, container: null } as WorkerHardware, hardware_at: STAMP })],
     ]) {
       const { container, unmount } = render(<NodeHardwarePanel workers={workers} />);
       expect(container.querySelector('#pool-hardware')).toBeNull();
@@ -148,6 +218,25 @@ describe('节点硬件 · 机器总量 vs 容器额度', () => {
     expect(container.querySelector('#pool-hardware')).toBeNull();
     expect(container.textContent).not.toMatch(/undefined|null|\[object Object\]/);
     cleanup();
+  });
+
+  it('keeps a cgroup v1 node whose container block is all nulls', () => {
+    // 引擎在 cgroup v1 上照样发 container 对象，只是四个值全 null；那是「读不到」
+    // 的真实结论，不能当成空卡片整节藏掉。
+    const v1: WorkerHardware = {
+      collected_at: STAMP,
+      cpu: { model: 'Intel Xeon E5-2680 v4', arch: 'x86_64', logical_cores: 56 },
+      memory: { total_bytes: 137_438_953_472 },
+      container: { memory_max_bytes: null, cpu_quota: null, cpu_period: null, pids_max: null },
+      cpu_throttle: null,
+      disk: { total_bytes: 1_099_511_627_776 },
+      system: { kernel: '4.19.0-27-amd64', os: 'Debian 10 (buster)' },
+    };
+    expect(hasHardware(v1)).toBe(true);
+    const { container } = render(<NodeHardwarePanel workers={[worker({ hardware: v1, hardware_at: STAMP })]} />);
+    const { containerSide } = hardwareTables(container);
+    expect(rowValue(containerSide, 'memory.max')).toBe(NO_LIMIT_OR_UNKNOWN);
+    expect(rowValue(containerSide, 'cpu.max')).toBe(NO_LIMIT_OR_UNKNOWN);
   });
 
   it('shows 未限制/未知 instead of 0 when container quotas are null or missing', () => {

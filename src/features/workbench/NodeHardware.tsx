@@ -189,15 +189,37 @@ function NodeHardware({ worker }: { worker: PoolWorker }) {
   );
 }
 
+/** 判断「这块 hardware 值不值得渲染」时看的四个块。 */
+const HARDWARE_BLOCKS = ['cpu', 'memory', 'container', 'disk'] as const;
+
+/** 真的带内容的硬件块：cpu / memory / container / disk 至少有一个带字段。
+ *
+ * `hardware: {}`、`hardware: []`、整块 null（老 Host / 匿名快照）都不算 —— 否则
+ * 会渲染出两张全是「—」「未知」的空卡片。注意 cgroup v1 节点的 `container` 是
+ * 「四个键全为 null」的对象：键在，值读不到，所以仍然渲染（那是真实结论）。 */
+export function hasHardware(hardware: unknown): hardware is WorkerHardware {
+  if (!hardware || typeof hardware !== 'object' || Array.isArray(hardware)) return false;
+  const blocks = hardware as Record<string, unknown>;
+  return HARDWARE_BLOCKS.some((key) => {
+    const block = blocks[key];
+    return (
+      typeof block === 'object' &&
+      block !== null &&
+      !Array.isArray(block) &&
+      Object.keys(block).length > 0
+    );
+  });
+}
+
 /** Renders nothing when no worker carries hardware (old Host / anonymous view). */
 export function NodeHardwarePanel({ workers }: { workers: PoolWorker[] }) {
-  const nodes = workers.filter((worker) => Boolean(worker.hardware) && typeof worker.hardware === 'object');
+  const nodes = workers.filter((worker) => hasHardware(worker.hardware));
   if (!nodes.length) return null;
   return (
     <section id="pool-hardware">
       <h2>节点硬件 · 机器总量 vs 容器额度</h2>
       <p className="note">
-        宿主机总量与容器 cgroup 额度分列展示，各自的采集时间标在节点上。仅作只读展示，不参与调度决策，也不做性能定级。
+        宿主机总量与容器 cgroup 额度分列展示，各自的采集时间标在节点上。本块与上方表格同页展示。仅作只读展示，不参与调度决策，也不做性能定级。
         <br />
         容器额度里的「未限制 / 未知」是同一个格子：cgroup 的 <code>max</code>（无上限）和「读不到」在引擎里都归一成空值，
         前端无法区分，所以不写成「未限制」。

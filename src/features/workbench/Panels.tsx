@@ -782,7 +782,9 @@ export function PoolPanel({ pool }: { pool: VerifierPool | null }) {
         onPage={pager.setPage}
         onSize={pager.changeSize}
       />
-      <NodeHardwarePanel workers={workers} />
+      {/* 传 page 而不是 workers：表格只画当前页，硬件块必须同页，否则 20 个节点时
+          表格 15 行、硬件 20 张卡，两边对不上。 */}
+      <NodeHardwarePanel workers={page} />
     </section>
   );
 }
