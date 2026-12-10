@@ -133,6 +133,17 @@ describe('workbench reads', () => {
     assert.ok(Array.isArray(queue.body.queue));
     const pool = await get('/api/verifiers');
     assert.ok(pool.body.workers.length > 0);
+    // HW-5：节点详情要能拿到 hardware / hardware_at，同时保留一条老 Host 形态的节点
+    // （没有 hardware 键）来演示整节隐藏。
+    const detailed = pool.body.workers.find((worker) => worker.hardware);
+    assert.ok(detailed, 'mock needs a worker with hardware for the node detail block');
+    assert.equal(typeof detailed.hardware_at, 'number');
+    assert.ok(detailed.hardware.memory.total_bytes > 0);
+    assert.ok('memory_max_bytes' in detailed.hardware.container);
+    assert.ok(
+      pool.body.workers.some((worker) => !('hardware' in worker)),
+      'mock keeps an old-Host worker without hardware',
+    );
   });
 
   it('hides merged proofs from non-planners', async () => {

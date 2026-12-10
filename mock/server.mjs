@@ -201,6 +201,35 @@ function taskDetail(taskId) {
   };
 }
 
+/* HW-1..HW-5：节点自报的硬件快照（宿主机总量）与容器 cgroup 额度。
+ *
+ * `memory.total_bytes` / `disk.total_bytes` 是机器总量，`container.*` 是容器实际
+ * 拿到的额度；前端把两者分列展示，任意一方都不参与调度决策。 */
+function sampleHardware() {
+  return {
+    collected_at: now() - 45,
+    cpu: { model: 'AMD EPYC 7B13 64-Core Processor', arch: 'x86_64', logical_cores: 16, physical_cores: 8, mhz: 2445 },
+    memory: { total_bytes: 68719476736, available_bytes: 44564480000 },
+    container: { memory_max_bytes: 34359738368, cpu_quota: 800000, cpu_period: 100000, pids_max: 4096 },
+    cpu_throttle: { nr_throttled: 21736, throttled_usec: 48900000 },
+    disk: { total_bytes: 549755813888, free_bytes: 223338299392 },
+    system: { kernel: '6.8.0-45-generic', os: 'Ubuntu 24.04.1 LTS' },
+  };
+}
+
+/* 容器没有任何 cgroup 上限时的样子：null 必须显示成“未限制/未知”，不能显示成 0。 */
+function unlimitedHardware() {
+  return {
+    collected_at: now() - 900,
+    cpu: { model: 'Apple M3 Pro', arch: 'aarch64', logical_cores: 12, physical_cores: null, mhz: null },
+    memory: { total_bytes: 38654705664, available_bytes: null },
+    container: { memory_max_bytes: null, cpu_quota: null, cpu_period: null, pids_max: null },
+    cpu_throttle: { nr_throttled: 0, throttled_usec: 0 },
+    disk: { total_bytes: 1099511627776, free_bytes: 751619276800 },
+    system: { kernel: '6.6.0-31-generic', os: 'Debian 12 (bookworm)' },
+  };
+}
+
 function clusterSnapshot() {
   const tasks = STATE.tasks;
   const members = ['ada', 'bob', 'lin', 'vera', 'chen', 'dana', 'eli', 'fay', 'gus', 'hana', 'ivan', 'jo'];
@@ -533,8 +562,10 @@ function route(request, response, url, body) {
       verifier_mode: 'local',
       jobs: { QUEUED: 2, CLAIMED: 1, DONE: 42, FAILED: 3, EXPIRED: 0 },
       workers: [
-        { worker_id: 'worker-01', status: 'ONLINE', backend: 'mock', active_jobs: 1, max_concurrency: 4, jobs_completed: 120, jobs_failed: 3, total_compile_ms: 112800, trusted: true, capabilities: { only_own: false } },
-        { worker_id: 'worker-02', status: 'ONLINE', backend: 'lean', active_jobs: 0, max_concurrency: 2, jobs_completed: 41, jobs_failed: 6, total_compile_ms: 86100, trusted: false, capabilities: { only_own: true } },
+        { worker_id: 'worker-01', status: 'ONLINE', backend: 'mock', member_id: 'vera', active_jobs: 1, max_concurrency: 4, jobs_completed: 120, jobs_failed: 3, total_compile_ms: 112800, trusted: true, capabilities: { only_own: false }, hardware: sampleHardware(), hardware_at: now() - 45 },
+        { worker_id: 'worker-02', status: 'ONLINE', backend: 'lean', member_id: 'chen', active_jobs: 0, max_concurrency: 2, jobs_completed: 41, jobs_failed: 6, total_compile_ms: 86100, trusted: false, capabilities: { only_own: true }, hardware: unlimitedHardware(), hardware_at: now() - 900 },
+        /* 老 Host / 匿名视角：没有 hardware 键，前端必须整节隐藏。 */
+        { worker_id: 'worker-03', status: 'STALE', backend: 'lean', member_id: 'lin', active_jobs: 0, max_concurrency: 1, jobs_completed: 0, jobs_failed: 0, total_compile_ms: 0, trusted: false, capabilities: { only_own: true } },
       ],
     });
   }
