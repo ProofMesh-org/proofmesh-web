@@ -62,19 +62,20 @@ export function useQuery<T>({
 
   useEffect(() => {
     if (!active) return;
-    let cancelled = false;
     let controller: AbortController | null = null;
 
     const load = async () => {
       controller?.abort();
       controller = new AbortController();
+      const { signal } = controller;
       setState((prev) => ({ ...prev, loading: true }));
       try {
-        const data = await fetcherRef.current(controller.signal);
-        if (cancelled) return;
+        const data = await fetcherRef.current(signal);
+        // A fetcher can still settle after cancellation if it ignores the signal.
+        if (signal.aborted) return;
         setState({ data, error: null, loading: false, updatedAt: performance.now() });
       } catch (error) {
-        if (cancelled) return;
+        if (signal.aborted) return;
         if (error instanceof DOMException && error.name === 'AbortError') return;
         setState((prev) => ({
           ...prev,
@@ -98,7 +99,6 @@ export function useQuery<T>({
     document.addEventListener('visibilitychange', onVisible);
 
     return () => {
-      cancelled = true;
       controller?.abort();
       if (timer) window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
