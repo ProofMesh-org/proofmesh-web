@@ -86,11 +86,20 @@ describe('bootstrap & public reads', () => {
   });
 
   it('supports conditional reads with ETag', async () => {
-    const first = await fetch(`${BASE}/api/cluster/live`);
-    const etag = first.headers.get('etag');
-    assert.ok(etag);
-    const second = await fetch(`${BASE}/api/cluster/live`, { headers: { 'If-None-Match': etag } });
-    assert.equal(second.status, 304);
+    // ETag 是响应体的 sha256，而 clusterSnapshot() 把秒级 now() 塞进
+    // runtime.server_time：跨过整秒边界重取就会换 ETag（这不是 bug，真实 Host
+    // 的 server_time 同样在动）。所以在同一秒内取一对重试几次，避免用例随机红。
+    let reused = null;
+    for (let attempt = 0; attempt < 5 && !reused; attempt += 1) {
+      const first = await fetch(`${BASE}/api/cluster/live`);
+      const etag = first.headers.get('etag');
+      await first.arrayBuffer();
+      assert.ok(etag, 'cluster/live must advertise an ETag');
+      const second = await fetch(`${BASE}/api/cluster/live`, { headers: { 'If-None-Match': etag } });
+      await second.arrayBuffer();
+      if (second.status === 304) reused = second;
+    }
+    assert.ok(reused, 'a matching If-None-Match must answer 304');
   });
 
   it('rejects protected reads without a token', async () => {
