@@ -1,0 +1,38 @@
+name: ProofMesh Web CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies (when lockfile exists)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          fi
+      - name: Build static artifacts
+        run: npm run build
+      - name: Run automated tests
+        run: npm test
+      - name: Run mock contract tests (when defined)
+        run: |
+          if node -e 'const fs=require("fs"); const p=JSON.parse(fs.readFileSync("package.json","utf8")); process.exit(p.scripts && p.scripts["test:api"] ? 0 : 1)'; then
+            npm run test:api
+          fi
