@@ -1,7 +1,6 @@
 /* Admin overview payloads (GET /api/admin/overview). */
 
 import type { ClusterAlert, LiveRuntime, LiveOnline, LiveOutcomes } from '../live/types';
-import type { WorkerHardwareFields } from '@/api/types';
 
 export interface SettingControl {
   key: string;
@@ -98,7 +97,14 @@ export interface WorkerSelfcheck {
   checks?: Record<string, WorkerSelfcheckCheck | null> | null;
 }
 
-export interface AdminWorker extends WorkerHardwareFields {
+/** 该端点不含硬件字段.
+ *
+ * `/api/admin/overview` 的 `live.workers[]` 由引擎显式挑字段拼出来
+ * （worker_id / status / trusted / active_jobs / max_concurrency /
+ * worker_version / cooldown_*），`hardware` 与 `hardware_at` 永远不会出现；
+ * 节点硬件只走 `/api/verifiers` 与 `/api/cluster/live` 的 leaderboards.verifiers。
+ * 因此这里刻意**不**继承 WorkerHardwareFields：继承了就会让人以为能读到硬件。 */
+export interface AdminWorker {
   worker_id?: string | null;
   status?: string | null;
   trusted?: boolean | null;

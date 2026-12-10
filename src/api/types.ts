@@ -119,10 +119,11 @@ export interface RedeemResponse {
  *
  * HW-1..HW-5: a verifier worker may report its machine and its cgroup quota.
  * The keys appear on worker objects from `GET /api/verifiers` (`workers[]`) and
- * from `GET /api/cluster/live` (`online.verifiers.workers[]`) only when the
- * caller is an admin or the worker's own member — the anonymous public snapshot
- * carries no hardware at all (HW-4), so every field here is optional and the
- * whole block may be missing on older Hosts.
+ * from `GET /api/cluster/live` (`leaderboards.verifiers[]`, i.e. WorkerRow in
+ * src/features/live/types.ts) only when the caller is an admin or the worker's
+ * own member — the anonymous public snapshot carries no hardware at all (HW-4),
+ * so every field here is optional and the whole block may be missing on older
+ * Hosts.
  *
  * `memory.total_bytes` and `disk.total_bytes` are the *machine* totals;
  * `container.*` is what the worker's container actually got from cgroup. They
@@ -176,10 +177,19 @@ export interface WorkerHardware {
 }
 
 /** Optional hardware pair attached to a worker object; both keys are absent when
- * the Host does not collect hardware or the caller may not see this node. */
+ * the Host does not collect hardware or the caller may not see this node.
+ *
+ * Not every worker object carries it: `/api/admin/overview` returns its own
+ * whitelisted worker shape without hardware (see AdminWorker), so a type only
+ * extends this one when its endpoint really can return the pair. */
 export interface WorkerHardwareFields {
   hardware?: WorkerHardware | null;
-  /** float unix seconds — when the worker last collected the snapshot. */
+  /** float unix seconds — 采样时刻，不是心跳到达时刻.
+   *
+   * 契约：`hardware_at` 是这一份硬件快照被采样（`collected_at`）的时间，与
+   * `WorkerHardware.collected_at` 同义；Host 只保证回它这一个，可能不回
+   * `collected_at`（引擎把心跳频率与采样频率解耦，心跳不会刷新这个值）。所以
+   * 展示「采集于」时必须以 `hardware_at` 为准，`collected_at` 只作兜底。 */
   hardware_at?: number | null;
 }
 

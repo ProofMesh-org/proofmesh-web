@@ -29,19 +29,12 @@ export interface LiveVerifiersInfo {
   total_slots: number;
   jobs?: Record<string, number>;
   online_workers?: number;
-  /** Worker objects leaked into the public snapshot; hardware is stripped there. */
-  workers?: LiveVerifierWorker[];
+  /* 注意：worker 明细不在 `online.verifiers` 里。引擎把同一份 worker 列表挂在
+   * `leaderboards.verifiers`（见本文件的 WorkerRow），硬件字段也随那条路径下发；
+   * 这里没有 `workers` 键，别照「常识」补一个。 */
   build_details?: Array<Record<string, unknown>>;
   queue_metrics?: Record<string, Record<string, Record<string, number>>>;
   capacity?: Record<string, Record<string, number>>;
-}
-
-/** Hardware-bearing worker shape under `online.verifiers.workers`. */
-export interface LiveVerifierWorker extends WorkerHardwareFields {
-  worker_id: string;
-  status?: string;
-  backend?: string;
-  member_id?: string | null;
 }
 
 export interface LiveOnline {
