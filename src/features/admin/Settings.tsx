@@ -74,7 +74,7 @@ export function SettingCard({
     try {
       const value = control.json
         ? JSON.parse(String(draft))
-        : control.text
+        : control.choices || control.text
           ? String(draft)
           : control.boolean
             ? Boolean(draft)

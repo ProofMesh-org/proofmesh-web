@@ -92,7 +92,7 @@ export function Masthead({ hostVersion, showAuthForm = true }: MastheadProps) {
       {bootstrap.github_enabled ? (
         githubUser ? (
           <div className="github-account">
-            <a href="/account" id="github-username">
+            <a href={paths.githubAccount()} id="github-username">
               {githubUser}
             </a>
             <button type="button" id="github-logout" onClick={() => void signOutGithub()}>

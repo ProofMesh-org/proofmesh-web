@@ -95,8 +95,24 @@ function BroadcastForm({ report, onPublished }: { report: BroadcastReport | null
   const [publicNotice, setPublicNotice] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
+  const [revokingId, setRevokingId] = useState<number | null>(null);
   const requestKey = useRef('');
   const [version, setVersion] = useState(0);
+
+  const revokeNotice = async (noticeId: number) => {
+    if (revokingId !== null) return;
+    setRevokingId(noticeId);
+    try {
+      await commands.revokeNotice(api, noticeId);
+      setFeedback('已撤销');
+      toast('公告已撤销');
+      onPublished();
+    } catch (error) {
+      setFeedback(errorMessage(error));
+    } finally {
+      setRevokingId(null);
+    }
+  };
 
   const scheduling = action !== 'inform';
 
@@ -222,7 +238,16 @@ function BroadcastForm({ report, onPublished }: { report: BroadcastReport | null
                 : notice.starts_at > Date.now() / 1000
                   ? '待生效'
                   : notice.action === 'inform'
-                    ? '可撤销'
+                    ? (
+                        <button
+                          key={`revoke-notice-${notice.id}`}
+                          type="button"
+                          disabled={revokingId === notice.id}
+                          onClick={() => void revokeNotice(notice.id)}
+                        >
+                          撤销
+                        </button>
+                      )
                     : notice.id === report?.schedule.generation
                       ? '生效'
                       : '已替代',
@@ -338,12 +363,20 @@ export function AdminView() {
       <div id="admin-signin" hidden={Boolean(overview)}>
         <h2>管理访问</h2>
         {session.bootstrap.github_enabled ? null : <AuthForm compact />}
+        {!session.bootstrap.github_enabled && session.bootstrap.admin_credential_configured === false ? (
+          <p id="admin-no-credential" className="note">
+            当前 Host 未配置任何管理凭据：请通过 --token 或 --host-token-file 配置 Host 令牌，或在令牌名册中配置
+            admin 身份，当前 GitHub 管理登录也未启用。loopback 访问不会自动放行；配置凭据并重启后此处即可签入。
+          </p>
+        ) : null}
         <p id="admin-access" role="status">
           {overviewQuery.error ? accessText(overviewQuery.error) : '请使用管理员身份登录或连接 Host 令牌。'}
         </p>
       </div>
       <div id="admin-content" hidden={!overview}>
-        {overview && session.bootstrap.github_enabled && overview.github ? <GithubTeam report={overview.github} /> : null}
+        {overview && session.bootstrap.github_enabled && overview.github ? (
+          <GithubTeam report={overview.github} onChanged={() => overviewQuery.refresh()} />
+        ) : null}
 
         <section>
           <h2>全站公告与调度</h2>

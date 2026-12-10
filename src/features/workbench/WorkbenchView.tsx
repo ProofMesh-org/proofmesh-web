@@ -109,26 +109,26 @@ export function WorkbenchView({ taskId }: { taskId: string }) {
   const creditsQuery = useQuery<Credits>({
     key: `task-credits:${activeId}:${authEpoch}`,
     interval: POLL_INTERVAL_MS,
-    enabled: Boolean(activeId),
+    enabled: canOpenWorkbench && !isVerifierRole && Boolean(activeId),
     fetcher: () => reads.taskCredits(api, activeId) as Promise<unknown> as Promise<Credits>,
   });
   const runsQuery = useQuery<VerificationRow[]>({
     key: `task-runs:${activeId}:${authEpoch}`,
     interval: POLL_INTERVAL_MS,
-    enabled: Boolean(activeId),
+    enabled: canOpenWorkbench && !isVerifierRole && Boolean(activeId),
     initialData: [],
     fetcher: () => reads.taskVerifications(api, activeId) as Promise<unknown> as Promise<VerificationRow[]>,
   });
   const leaderboardQuery = useQuery<Leaderboard>({
     key: `leaderboard:${authEpoch}`,
     interval: POLL_INTERVAL_MS,
-    enabled: canOpenWorkbench,
+    enabled: canOpenWorkbench && !isVerifierRole,
     fetcher: () => reads.leaderboard(api) as Promise<unknown> as Promise<Leaderboard>,
   });
   const queueQuery = useQuery<DispatchQueue>({
     key: `queue:${authEpoch}:${queueModel}:${queueReadyOnly}`,
     interval: POLL_INTERVAL_MS,
-    enabled: Boolean(activeId),
+    enabled: canOpenWorkbench && !isVerifierRole && Boolean(activeId),
     fetcher: () =>
       reads.dispatchQueue(api, { model_id: queueModel, ready_only: queueReadyOnly }) as Promise<unknown> as Promise<DispatchQueue>,
   });

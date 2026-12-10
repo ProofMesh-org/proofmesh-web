@@ -232,7 +232,7 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
           onlyOwn,
           installCommand,
           attachSlot,
-          admission: redeemed?.admission,
+          admission: redeemed?.verifier_admission ? 'auto' : redeemed?.admission,
           redeemedMember: redeemed?.member_id ?? null,
         });
         joinCommand = result.joinCommand;

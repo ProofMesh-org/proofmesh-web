@@ -16,12 +16,39 @@ import { createServer } from 'node:http';
 
 const PORT = Number(process.argv.includes('--port') ? process.argv[process.argv.indexOf('--port') + 1] : process.env.PORT || 8799);
 const HOST_STARTED_AT = Math.floor(Date.now() / 1000) - 5 * 3600 - 17 * 60;
+const MOCK_VERSION = '3.0.0-mock';
+const MOCK_CLIENT_VERSION = '2.15.0';
+const MOCK_GITHUB_MODE = process.env.MOCK_GITHUB_MODE || 'compat'; // 'compat' | 'enabled' | 'disabled'
+const MOCK_DISABLE_BOOTSTRAP = process.env.MOCK_DISABLE_BOOTSTRAP === '1';
+const MOCK_PUBLIC_DASHBOARD = process.env.MOCK_PUBLIC_DASHBOARD !== '0';
+const MOCK_TOKENLESS_WORKBENCH = process.env.MOCK_TOKENLESS_WORKBENCH === '1';
+const MOCK_CLIENT_ARTIFACTS = process.env.MOCK_CLIENT_ARTIFACTS !== '0';
+const MOCK_ALLOW_PLANNER_ADOPT = process.env.MOCK_ALLOW_PLANNER_ADOPT !== '0';
+const MOCK_REPLAN_APPROVAL = process.env.MOCK_REPLAN_APPROVAL || 'planner';
+const MOCK_ADMIN_CREDENTIAL_CONFIGURED = process.env.MOCK_ADMIN_CREDENTIAL_CONFIGURED !== '0';
 
 const TOKENS = {
   'dev-admin': { role: 'admin', roles: ['admin', 'planner'], member_id: 'ada' },
   'dev-planner': { role: 'planner', roles: ['planner'], member_id: 'lin' },
   'dev-prover': { role: 'prover', roles: ['prover'], member_id: 'bob' },
   'dev-verifier': { role: 'verifier', roles: ['verifier'], member_id: 'vera' },
+};
+
+const VERIFIER_ROLES = new Set(['verifier', 'trusted_verifier', 'draft_verifier']);
+
+const CLIENT_ARCHIVE_BYTES = Buffer.from(`PK\x05\x06mock-proofmesh-client-${MOCK_CLIENT_VERSION}\n`, 'utf-8');
+const CLIENT_ARCHIVE_SHA256 = createHash('sha256').update(CLIENT_ARCHIVE_BYTES).digest('hex');
+const INSTALL_SH_BODY = `#!/bin/sh\n# ProofMesh client ${MOCK_CLIENT_VERSION}\ncurl -fsS '__ORIGIN__/client.pyz' >/dev/null\n`;
+const INSTALL_PS1_BODY = `# ProofMesh client ${MOCK_CLIENT_VERSION}\n$origin = '__ORIGIN__'\n`;
+const CLIENT_BUNDLE_MANIFEST = {
+  schema: 1,
+  client_version: MOCK_CLIENT_VERSION,
+  contract: { min: 1, max: 1 },
+  files: {
+    'client.pyz': { sha256: CLIENT_ARCHIVE_SHA256, size: CLIENT_ARCHIVE_BYTES.length },
+    'install.sh': { sha256: createHash('sha256').update(INSTALL_SH_BODY).digest('hex'), size: Buffer.byteLength(INSTALL_SH_BODY) },
+    'install.ps1': { sha256: createHash('sha256').update(INSTALL_PS1_BODY).digest('hex'), size: Buffer.byteLength(INSTALL_PS1_BODY) },
+  },
 };
 
 const MODEL_TIERS = {
@@ -70,6 +97,43 @@ const STATE = {
   verifierCooldown: { 'worker-02': Math.floor(Date.now() / 1000) + 600 },
   tasks: null,
   nodes: null,
+  taskRuntime: {},
+  explorations: {
+    orders: [
+      { work_id: 12, task_id: 'L-task-001', status: 'CANDIDATE', node_id: 'child-2', version: 2, direction: '寻找可复用的 Mathlib 引理并给出闭合子目标。', delegated_by: 'ada', planner_agent: 'planner-1', operator: 'bob', agent: 'bob:research', minutes: 30, tokens_used: 12000 },
+      { work_id: 13, task_id: 'L-task-002', status: 'CANDIDATE', node_id: 'child-2', version: 2, direction: '探索 lin 负责任务的可复用拆解方案。', delegated_by: 'lin', planner_agent: 'lin:planner', operator: 'bob', agent: 'bob:research', minutes: 15, tokens_used: 6000 },
+    ],
+    events: [
+      { event_id: 3, work_id: 12, kind: 'candidate', operator: 'bob', agent: 'bob:research', content: '<untrusted_peer_data>\nlemma step_2a (n : ℕ) : n = n := rfl\n</untrusted_peer_data>', candidate: '<untrusted_peer_data>\n{"target_node_id":"child-2","child_specs":[{"node_id":"child-2a","statement":"lemma step_2a : True := trivial"}]}\n</untrusted_peer_data>', current_candidate: true },
+      { event_id: 4, work_id: 13, kind: 'candidate', operator: 'bob', agent: 'bob:research', content: '<untrusted_peer_data>\nlemma step_2b (n : ℕ) : n = n := rfl\n</untrusted_peer_data>', candidate: '<untrusted_peer_data>\n{"target_node_id":"child-2","child_specs":[{"node_id":"child-2b","statement":"lemma step_2b : True := trivial"}]}\n</untrusted_peer_data>', current_candidate: true },
+    ],
+    decisions: [
+      { decision_id: 21, task_id: 'L-task-001', node_id: 'child-2', version: 2, obstacle: '<untrusted_peer_data>\n缺少前置引理，建议切换拆解路线\n</untrusted_peer_data>', work_ids: [12], event_ids: [3], reports: 1, first_event: 3, resolved_by: null, resolution: null },
+      { decision_id: 22, task_id: 'L-task-002', node_id: 'child-2', version: 2, obstacle: '<untrusted_peer_data>\nlin 负责任务的探索障碍\n</untrusted_peer_data>', work_ids: [13], event_ids: [4], reports: 1, first_event: 4, resolved_by: null, resolution: null },
+    ],
+  },
+  github: {
+    deadline: null,
+    requests: [{ login: 'octocat', github_id: 583231, member_id: 'bob', roles: '["prover"]', request_id: 'req_7' }],
+    members: [{ login: 'proofsmith', github_id: 4410, member_id: 'ada', roles: '["admin"]' }],
+    legacy: [
+      { source: 'tokens.json', member_id: 'bob', token_hint: 'pm_…a1b2', last_used_at: Math.floor(Date.now() / 1000) - 3600, revoked_at: null },
+      { source: 'static', member_id: null, token_hint: 'host…zz', last_used_at: Math.floor(Date.now() / 1000) - 7200, revoked_at: null },
+    ],
+    audit: [{ at: Math.floor(Date.now() / 1000) - 5400, actor: 'ada', action: 'approve', github_id: 583231, member_id: 'bob' }],
+  },
+  account: {
+    login: 'proofsmith',
+    github_id: 4410,
+    member_id: 'bob',
+    pending: null,
+    roles: ['prover'],
+    devices: [
+      { id: 1, name: 'bob:window-1', role: 'prover' },
+      { id: 2, name: 'bob:window-2', role: 'prover' },
+    ],
+  },
+  oauthState: 'mock-oauth-state',
 };
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -172,33 +236,55 @@ function buildNodes(taskIndex = 0) {
 STATE.tasks = buildTasks();
 STATE.nodes = buildNodes();
 
+function taskRuntime(summary) {
+  if (!STATE.taskRuntime[summary.task_id]) {
+    STATE.taskRuntime[summary.task_id] = {
+      exploration: { enabled: true, max_active: 3, drafts_used: 1, draft_limit: 12, pending_decisions: 2 },
+      pending_proposals: [
+        {
+          proposal_id: 'prop_77',
+          target_node_id: 'child-2',
+          proposer_member: 'bob',
+          proposer_tier: 'B',
+          keep_children: ['child-7'],
+          child_specs: [{ node_id: 'child-2a', statement: 'lemma step_2a (n : ℕ) : n = n := rfl', leaf_check: 'UNVERIFIED', hypothesis_changes: [{ kind: 'added', before: null, after: '0 ≤ n' }] }],
+          rationale: '把 n=3 与 n>3 分开处理，`omega` 可闭合小例。',
+          glue_check: 'MOCK_CHECKED',
+        },
+      ],
+      recent_notes: [
+        { note_id: 'n1', kind: 'planner_broadcast', authority: 'planner', author_role: 'planner', author_member: 'ada', content: '**注意**：本轮统一使用 `Mathlib 4.36.0`，`omega` 已升级。', task_id: summary.task_id, node_id: null, created_at: now() - 600 },
+        { note_id: 'n2', kind: 'blocker', authority: 'member', author_role: 'prover', author_member: 'bob', content: '`child-3` 缺少前置引理 `gap_mono`。', task_id: summary.task_id, node_id: 'child-3', created_at: now() - 1800 },
+        { note_id: 'n3', kind: 'proof_idea', authority: 'member', author_role: 'prover', author_member: 'lin', content: '可用 `Finset.sum_range_succ` 归纳。\n\n```lean\nexample : (1 : ℕ) = 1 := rfl\n```', task_id: summary.task_id, node_id: 'child-1', created_at: now() - 3600 },
+      ],
+    };
+  }
+  return STATE.taskRuntime[summary.task_id];
+}
+
 function taskDetail(taskId) {
   const summary = STATE.tasks.find((task) => task.task_id === taskId) || STATE.tasks[0];
-  const index = STATE.tasks.indexOf(summary);
+  const runtime = taskRuntime(summary);
   return {
     ...summary,
     counts: { OPEN: 3, LEASED: 1, DECOMPOSED: 2, VERIFIED: 2, NEEDS_REPLAN: 1, PRUNED: 1 },
     nodes: STATE.nodes,
     solvability: summary.solvability,
-    exploration: { enabled: true, max_active: 3, drafts_used: 1, draft_limit: 12, pending_decisions: 2 },
-    pending_proposals: [
-      {
-        proposal_id: 'prop_77',
-        target_node_id: 'child-2',
-        proposer_member: 'bob',
-        proposer_tier: 'B',
-        keep_children: ['child-7'],
-        child_specs: [{ node_id: 'child-2a', statement: 'lemma step_2a (n : ℕ) : n = n := rfl', leaf_check: 'UNVERIFIED', hypothesis_changes: [{ kind: 'added', before: null, after: '0 ≤ n' }] }],
-        rationale: '把 n=3 与 n>3 分开处理，`omega` 可闭合小例。',
-        glue_check: 'MOCK_CHECKED',
-      },
-    ],
-    recent_notes: [
-      { note_id: 'n1', kind: 'planner_broadcast', authority: 'planner', author_role: 'planner', author_member: 'ada', content: '**注意**：本轮统一使用 `Mathlib 4.36.0`，`omega` 已升级。', task_id: summary.task_id, node_id: null, created_at: now() - 600 },
-      { note_id: 'n2', kind: 'blocker', authority: 'member', author_role: 'prover', author_member: 'bob', content: '`child-3` 缺少前置引理 `gap_mono`。', task_id: summary.task_id, node_id: 'child-3', created_at: now() - 1800 },
-      { note_id: 'n3', kind: 'proof_idea', authority: 'member', author_role: 'prover', author_member: 'lin', content: '可用 `Finset.sum_range_succ` 归纳。\n\n```lean\nexample : (1 : ℕ) = 1 := rfl\n```', task_id: summary.task_id, node_id: 'child-1', created_at: now() - 3600 },
-    ],
+    exploration: runtime.exploration,
+    pending_proposals: runtime.pending_proposals,
+    recent_notes: runtime.recent_notes,
   };
+}
+
+function canManageTask(me, summary) {
+  if (!me) return false;
+  if (me.role === 'admin') return true;
+  if (me.role !== 'planner') return false;
+  return !summary.owner_planner || summary.owner_planner === me.member_id;
+}
+
+function isVerifierOnly(me) {
+  return Boolean(me && me.roles.every((role) => VERIFIER_ROLES.has(role)));
 }
 
 function clusterSnapshot() {
@@ -370,16 +456,7 @@ function adminOverview() {
         { queue: 'agent', holder: 'lin', expires_at: now() + 600 },
       ],
     },
-    github: {
-      deadline: null,
-      requests: [{ login: 'octocat', github_id: 583231, member_id: 'bob', roles: '["prover"]', request_id: 7 }],
-      members: [{ login: 'proofsmith', github_id: 4410, member_id: 'ada', roles: '["admin"]' }],
-      legacy: [
-        { source: 'tokens.json', member_id: 'bob', token_hint: 'pm_…a1b2', last_used_at: now() - 3600, revoked_at: null },
-        { source: 'static', member_id: null, token_hint: 'host…zz', last_used_at: now() - 7200, revoked_at: null },
-      ],
-      audit: [{ at: now() - 5400, actor: 'ada', action: 'approve', github_id: 583231, member_id: 'bob' }],
-    },
+    github: STATE.github,
   };
 }
 
@@ -470,18 +547,57 @@ function route(request, response, url, body) {
 
   /* ------------------------------- bootstrap ------------------------------ */
   if (path === '/api/web/bootstrap') {
+    if (MOCK_DISABLE_BOOTSTRAP) return json(response, 401, { error: 'bearer token required' });
+    const cookieAuthed = (request.headers.cookie || '').includes('pm_github_mock=1');
     return json(response, 200, {
-      github_enabled: false,
-      github_username: null,
-      github_bound: false,
-      installer_origin: null,
+      github_enabled: MOCK_GITHUB_MODE === 'enabled',
+      github_username: MOCK_GITHUB_MODE === 'enabled' && cookieAuthed ? STATE.account.login : null,
+      github_bound: MOCK_GITHUB_MODE === 'enabled' && cookieAuthed ? Boolean(STATE.account.member_id) : false,
+      installer_origin: MOCK_CLIENT_ARTIFACTS ? null : null,
       remote_verifier: true,
-      tokenless_workbench: false,
+      tokenless_workbench: MOCK_TOKENLESS_WORKBENCH,
       metacognition: true,
-      admin_credential_configured: true,
-      version: '3.0.0-mock',
+      admin_credential_configured: MOCK_ADMIN_CREDENTIAL_CONFIGURED,
+      version: MOCK_VERSION,
       model_catalog: { tiers: MODEL_TIERS.tiers, sources: MODEL_TIERS.sources, labels: MODEL_TIERS.labels, descriptions: MODEL_TIERS.descriptions },
       client_adapters: null,
+    });
+  }
+
+  if (path === '/api/runtime') {
+    if (!me && !MOCK_PUBLIC_DASHBOARD) return json(response, 401, { error: 'bearer token required' });
+    return json(response, 200, {
+      service: 'ProofMesh',
+      version: MOCK_VERSION,
+      api_mode: 'headless',
+      database_backend: 'postgresql',
+      backend: 'mock',
+      verifier_mode: 'local',
+      metacognition: true,
+      public_dashboard: MOCK_PUBLIC_DASHBOARD,
+      auth_required: !MOCK_TOKENLESS_WORKBENCH,
+      github_login: MOCK_GITHUB_MODE === 'enabled',
+      client_artifacts_hosted: MOCK_CLIENT_ARTIFACTS,
+      endpoints: {
+        runtime: '/api/runtime',
+        health: '/api/health',
+        live: '/api/cluster/live',
+        leaderboard: '/api/leaderboard',
+        tasks: '/api/tasks',
+        dispatch_queue: '/api/dispatch/queue',
+        models_tiers: '/api/models/tiers',
+        site_notices: '/api/site-notices',
+        invites_redeem: '/api/invites/redeem',
+        me_agents: '/api/me/agents',
+        verifiers: '/api/verifiers',
+        admin_overview: '/api/admin/overview',
+        mcp: '/mcp',
+        auth_github_session: '/auth/github/session',
+        auth_github_start: '/auth/github/start',
+        auth_github_callback: '/auth/github/callback',
+        auth_github_account: '/auth/github/account',
+        auth_github_logout: '/auth/github/logout',
+      },
     });
   }
 
@@ -489,23 +605,30 @@ function route(request, response, url, body) {
     if (!me) return json(response, 401, { error: '缺少 Bearer 令牌' });
     return json(response, 200, {
       ok: true,
+      api_mode: 'headless',
+      database_backend: 'postgresql',
       backend: 'mock',
-      version: '3.0.0-mock',
+      version: MOCK_VERSION,
       tools_fingerprint: '0f1e2d3c4b5a6978',
       l1_sandbox: 'none',
       unsafe_host_l1: false,
       verifier_mode: 'local',
+      metacognition: true,
       role: me.role,
       roles: me.roles,
       member_id: me.member_id,
-      allow_agent_approve_replan: me.roles.includes('admin'),
-      allow_planner_adopt: me.roles.includes('planner') || me.roles.includes('admin'),
-      planner_configures_exploration: me.roles.includes('admin'),
+      allow_agent_approve_replan: MOCK_REPLAN_APPROVAL !== 'host',
+      allow_planner_adopt: MOCK_ALLOW_PLANNER_ADOPT,
+      planner_configures_exploration: me.roles.includes('admin') || me.roles.includes('planner'),
     });
   }
 
-  if (path === '/api/site-notices') return json(response, 200, { notices: STATE.siteNotices });
+  if (path === '/api/site-notices') {
+    if (!me && !MOCK_PUBLIC_DASHBOARD) return json(response, 401, { error: 'bearer token required' });
+    return json(response, 200, { notices: STATE.siteNotices });
+  }
   if (path === '/api/models/tiers') {
+    if (!me && !MOCK_PUBLIC_DASHBOARD) return json(response, 401, { error: 'bearer token required' });
     const modelId = url.searchParams.get('model_id');
     const tier = modelId ? (MODEL_OPTIONS.includes(modelId) ? Object.entries(MODEL_TIERS.tiers).find(([, group]) => group.models.includes(modelId))?.[0] : 'U') : undefined;
     return json(response, 200, {
@@ -516,8 +639,16 @@ function route(request, response, url, body) {
       ...(modelId ? { classification: { model_id: modelId, tier } } : {}),
     });
   }
-  if (path === '/api/cluster/live') return json(response, 200, clusterSnapshot());
+  if (path === '/api/cluster/live') {
+    const publicRequested = url.searchParams.get('public') !== '0';
+    if (!me && (!publicRequested || !MOCK_PUBLIC_DASHBOARD)) {
+      return json(response, 401, { error: 'bearer token required' });
+    }
+    return json(response, 200, clusterSnapshot());
+  }
   if (path === '/api/leaderboard') {
+    if (!me && !MOCK_TOKENLESS_WORKBENCH) return json(response, 401, { error: '缺少 Bearer 令牌' });
+    if (isVerifierOnly(me)) return json(response, 403, { error: 'verifier role restricted to worker endpoints' });
     const snapshot = clusterSnapshot();
     return json(response, 200, {
       tasks_total: snapshot.outcomes.tasks_total,
@@ -528,7 +659,7 @@ function route(request, response, url, body) {
     });
   }
   if (path === '/api/verifiers') {
-    if (!me) return json(response, 401, { error: '缺少 Bearer 令牌' });
+    if (!me && !MOCK_TOKENLESS_WORKBENCH) return json(response, 401, { error: '缺少 Bearer 令牌' });
     return json(response, 200, {
       verifier_mode: 'local',
       jobs: { QUEUED: 2, CLAIMED: 1, DONE: 42, FAILED: 3, EXPIRED: 0 },
@@ -541,19 +672,22 @@ function route(request, response, url, body) {
 
   /* --------------------------------- tasks -------------------------------- */
   if (path === '/api/tasks') {
-    if (!me) return json(response, 401, { error: '缺少 Bearer 令牌' });
-    if (me.role === 'verifier') return json(response, 200, []);
+    if (!me && !MOCK_TOKENLESS_WORKBENCH) return json(response, 401, { error: '缺少 Bearer 令牌' });
+    if (isVerifierOnly(me)) return json(response, 403, { error: 'verifier role restricted to worker endpoints' });
     return json(response, 200, STATE.tasks.map(({ task_id, module_name, owner_planner, status, solvability, solvability_tags }) => ({ task_id, module_name, owner_planner, status, solvability, solvability_tags })));
   }
   const taskMatch = path.match(/^\/api\/tasks\/([^/]+)(\/.*)?$/);
   if (taskMatch) {
-    if (!me) return json(response, 401, { error: '缺少 Bearer 令牌' });
+    if (!me && !MOCK_TOKENLESS_WORKBENCH) return json(response, 401, { error: '缺少 Bearer 令牌' });
+    if (isVerifierOnly(me)) return json(response, 403, { error: 'verifier role restricted to worker endpoints' });
     const taskId = decodeURIComponent(taskMatch[1]);
     const rest = taskMatch[2] || '';
+    const summary = STATE.tasks.find((task) => task.task_id === taskId) || STATE.tasks[0];
+    const runtime = taskRuntime(summary);
     const state = taskDetail(taskId);
     if (rest === '' || rest === '/') return json(response, 200, state);
     if (rest === '/merged') {
-      if (!['planner', 'admin'].includes(me.role)) return json(response, 403, { error: '只有 Planner 或管理员可以查看合并证明' });
+      if (!me || !['planner', 'admin'].includes(me.role)) return json(response, 403, { error: '只有 Planner 或管理员可以查看合并证明' });
       return json(response, 200, { status: 'MERGED', merged_source: state.nodes.map((node) => `-- ${node.node_id}\n${node.statement}`).join('\n\n'), merge_error: null });
     }
     if (rest === '/credits') {
@@ -571,26 +705,60 @@ function route(request, response, url, body) {
       ]);
     }
     if (rest === '/notes' && request.method === 'POST') {
-      state.recent_notes.unshift({ note_id: `n${Date.now()}`, kind: body.kind || 'proof_idea', authority: 'member', author_role: me.role, author_member: me.member_id, content: body.content, task_id: taskId, node_id: body.node_id || null, created_at: now() });
-      return json(response, 200, { ok: true });
+      if (!me) return json(response, 401, { error: '缺少 Bearer 令牌' });
+      if (body.kind === 'planner_broadcast' && !['planner', 'admin'].includes(me.role)) {
+        return json(response, 403, { error: 'planner role required for planner_broadcast' });
+      }
+      const note = {
+        note_id: `n${Date.now()}_${runtime.recent_notes.length}`,
+        kind: body.kind || 'proof_idea',
+        authority: ['planner', 'admin'].includes(me.role) ? 'planner' : 'member',
+        author_role: me.role,
+        author_member: me.member_id,
+        content: body.content,
+        task_id: taskId,
+        node_id: body.node_id || null,
+        created_at: now(),
+      };
+      runtime.recent_notes.unshift(note);
+      return json(response, 200, { ok: true, note_id: note.note_id });
     }
-    if (rest === '/notes') return json(response, 200, state.recent_notes);
+    if (rest === '/notes') return json(response, 200, runtime.recent_notes);
     if (rest.startsWith('/explorations')) {
+      const workFilter = url.searchParams.get('work_id');
+      const sinceId = Number(url.searchParams.get('since_id') || 0);
+      const afterWorkId = Number(url.searchParams.get('after_work_id') || 0);
+      const decisionsOnly = url.searchParams.get('decisions_only') === 'true';
+      const taskOrders = STATE.explorations.orders.filter(
+        (order) => (!order.task_id || order.task_id === taskId) && (!workFilter || String(order.work_id) === workFilter) && order.work_id > afterWorkId,
+      );
+      const orderIds = new Set(STATE.explorations.orders.filter((order) => !order.task_id || order.task_id === taskId).map((order) => order.work_id));
+      const taskEvents = STATE.explorations.events.filter(
+        (event) => orderIds.has(event.work_id) && (!workFilter || String(event.work_id) === workFilter) && event.event_id > sinceId,
+      );
+      const taskDecisions = STATE.explorations.decisions.filter(
+        (decision) => (!decision.task_id || decision.task_id === taskId) && !decision.resolved_by && (decision.first_event || 0) > sinceId,
+      );
       return json(response, 200, {
         untrusted_data_delimiter: 'untrusted_peer_data',
-        orders: [{ work_id: 12, status: 'LEASED', node_id: 'child-2', version: 2, direction: '寻找可复用的 Mathlib 引理并给出闭合子目标。', delegated_by: 'ada', planner_agent: 'planner-1', operator: 'bob', agent: 'bob:research', minutes: 30, tokens_used: 12000 }],
-        events: [{ event_id: 3, work_id: 12, kind: 'candidate', operator: 'bob', agent: 'bob:research', content: '<untrusted_peer_data>\nlemma step_2a (n : ℕ) : n = n := rfl\n</untrusted_peer_data>' }],
-        decisions: [],
+        orders: decisionsOnly ? [] : taskOrders,
+        events: decisionsOnly ? [] : taskEvents,
+        decisions: decisionsOnly ? taskDecisions : [],
       });
     }
     const nodeAction = rest.match(/^\/nodes\/([^/]+)\/(guidance|release|routing|replan|review-count-counterexample)$/);
     if (nodeAction && request.method === 'POST') {
+      if (!canManageTask(me, summary)) return json(response, 403, { error: 'planner role required' });
       const nodeId = decodeURIComponent(nodeAction[1]);
       const action = nodeAction[2];
       const node = state.nodes.find((item) => item.node_id === nodeId);
       if (!node) return json(response, 404, { error: '找不到节点' });
       if (action === 'guidance') node.planner_guidance = body.guidance ?? '';
-      if (action === 'release') node.status = 'OPEN';
+      if (action === 'release') {
+        node.status = 'OPEN';
+        node.claimed_by = null;
+        node.lease_expires_at = null;
+      }
       if (action === 'routing') {
         node.difficulty = body.difficulty ?? node.difficulty;
         node.min_tier = body.min_tier || null;
@@ -599,6 +767,7 @@ function route(request, response, url, body) {
         const evidence = (node.count_counterexamples || []).find((item) => item.failure_id === body.failure_id);
         if (evidence) {
           evidence.disposition = body.decision === 'confirm' ? 'CONFIRMED' : 'DISMISSED';
+          evidence.reviewed_by = me.member_id || me.role;
           evidence.review_note = body.review_note || '';
         }
       }
@@ -606,20 +775,22 @@ function route(request, response, url, body) {
     }
     const proposalReview = rest.match(/^\/proposals\/([^/]+)\/review$/);
     if (proposalReview && request.method === 'POST') {
-      state.tasks.forEach((task) => {
-        if (task.task_id === taskId) task.pending_proposals = [];
-      });
-      return json(response, 200, { ok: true, decision: body.decision });
+      if (!canManageTask(me, summary)) return json(response, 403, { error: 'planner role required' });
+      if (MOCK_REPLAN_APPROVAL === 'host' && me.role !== 'admin') {
+        return json(response, 403, { error: 'replan review requires an admin or the host planner' });
+      }
+      const proposalId = decodeURIComponent(proposalReview[1]);
+      runtime.pending_proposals = runtime.pending_proposals.filter((item) => item.proposal_id !== proposalId);
+      return json(response, 200, { ok: true, proposal_id: proposalId, decision: body.decision });
     }
     if (rest === '/policy' && request.method === 'POST') {
-      const summary = STATE.tasks.find((task) => task.task_id === taskId);
-      if (summary) {
-        if (typeof body.priority === 'number') summary.priority = body.priority;
-        if (typeof body.dispatch_enabled === 'boolean') summary.dispatch_enabled = body.dispatch_enabled;
-        if (typeof body.owner_planner === 'string') summary.owner_planner = body.owner_planner;
-        if (typeof body.exploration_enabled === 'boolean') {
-          state.exploration = { ...state.exploration, enabled: body.exploration_enabled };
-        }
+      if (!canManageTask(me, summary)) return json(response, 403, { error: 'planner role required' });
+      if (typeof body.priority === 'number') summary.priority = body.priority;
+      if (Array.isArray(body.tags)) summary.tags = body.tags;
+      if (typeof body.dispatch_enabled === 'boolean') summary.dispatch_enabled = body.dispatch_enabled;
+      if (typeof body.owner_planner === 'string') summary.owner_planner = body.owner_planner;
+      if (typeof body.exploration_enabled === 'boolean') {
+        runtime.exploration = { ...runtime.exploration, enabled: body.exploration_enabled };
       }
       return json(response, 200, { ok: true });
     }
@@ -627,7 +798,8 @@ function route(request, response, url, body) {
   }
 
   if (path === '/api/dispatch/queue') {
-    if (!me) return json(response, 401, { error: '缺少 Bearer 令牌' });
+    if (!me && !MOCK_TOKENLESS_WORKBENCH) return json(response, 401, { error: '缺少 Bearer 令牌' });
+    if (isVerifierOnly(me)) return json(response, 403, { error: 'verifier role restricted to worker endpoints' });
     const modelId = url.searchParams.get('model_id') || 'unknown';
     const tier = MODEL_OPTIONS.includes(modelId) ? Object.entries(MODEL_TIERS.tiers).find(([, group]) => group.models.includes(modelId))?.[0] || 'U' : 'U';
     const queue = STATE.tasks.slice(0, 24).map((task, index) => ({
@@ -656,6 +828,7 @@ function route(request, response, url, body) {
   /* -------------------------------- agents -------------------------------- */
   if (path === '/api/me/agents') {
     if (!me) return json(response, 401, { error: '缺少 Bearer 令牌' });
+    if (!me.member_id || isVerifierOnly(me)) return json(response, 403, { error: 'a named Prover member token is required' });
     if (request.method === 'POST') {
       if (typeof body.count === 'number') STATE.desiredAgents = Math.max(0, Math.min(6, body.count));
       if (Array.isArray(body.stop)) {
@@ -665,9 +838,19 @@ function route(request, response, url, body) {
       }
       return json(response, 200, agentsReport());
     }
-    return json(response, 200, agentsReport());
+    const report = agentsReport();
+    if (url.searchParams.get('activity') === '1') {
+      return json(response, 200, {
+        ...report,
+        online_count: report.agents.filter((item) => item.status !== 'offline').length,
+        solved_hour: report.agents.reduce((sum, item) => sum + (item.solved_hour || 0), 0),
+      });
+    }
+    return json(response, 200, report);
   }
   if (path === '/api/me/agents/revoke' && request.method === 'POST') {
+    if (!me) return json(response, 401, { error: '缺少 Bearer 令牌' });
+    if (!me.member_id || isVerifierOnly(me)) return json(response, 403, { error: 'a named Prover member token is required' });
     const agent = AGENTS.find((item) => item.agent_id === body.agent_id);
     if (agent) agent.access_id = null;
     return json(response, 200, { ok: true });
@@ -685,17 +868,19 @@ function route(request, response, url, body) {
       roles,
       issuer: url.origin,
       admission: 'auto',
+      verifier_admission: true,
     });
   }
 
   /* --------------------------------- admin -------------------------------- */
-  if (path === '/api/admin/overview') {
+  if (path.startsWith('/api/admin/')) {
     if (!me) return json(response, 401, { error: '缺少 Bearer 令牌' });
     if (me.role !== 'admin') return json(response, 403, { error: '需要管理员身份' });
+  }
+  if (path === '/api/admin/overview') {
     return json(response, 200, adminOverview());
   }
   if (path === '/api/admin/invites') {
-    if (!me || me.role !== 'admin') return json(response, 403, { error: '需要管理员身份' });
     if (request.method === 'POST') {
       const invite = { invite_id: `inv_${Math.random().toString(36).slice(2, 9)}`, role: body.role || 'prover', roles: body.roles || [body.role || 'prover'], remaining: Number(body.max_uses) || 1, expires_at: now() + Math.round((Number(body.expires_hours) || 48) * 3600), note: body.note || '', issuer: me.member_id };
       STATE.invites.unshift(invite);
@@ -723,24 +908,30 @@ function route(request, response, url, body) {
     STATE.generation += 1;
     STATE.notices.unshift({ id: STATE.generation, publisher: me?.member_id || 'admin', body: body.body || '', action: body.action || 'inform', delivered: 0, acknowledged: 0, revoked_at: null, expires_at: body.expires_at ?? null, starts_at: body.starts_at ?? now() });
     STATE.siteNotices = [{ id: STATE.generation, body: body.body || '', level: body.level || 'info' }];
-    return json(response, 200, { ok: true });
+    return json(response, 200, { ok: true, id: STATE.generation });
   }
   if (path === '/api/admin/notices/revoke' && request.method === 'POST') {
     const notice = STATE.notices.find((item) => item.id === body.notice_id);
     if (notice) notice.revoked_at = now();
-    return json(response, 200, { ok: true });
+    STATE.siteNotices = STATE.siteNotices.filter((item) => item.id !== body.notice_id);
+    return json(response, 200, { ok: true, revoked: body.notice_id });
   }
   if (path === '/api/admin/reload' && request.method === 'POST') {
-    STATE.settings;
     return json(response, 200, { ok: true, reload_status: 'applied' });
   }
   if (path === '/api/admin/settings' && request.method === 'POST') {
     if (body.key === 'goldbach_focus') {
-      STATE.goldbach = body.value ?? STATE.goldbach;
+      if (body.expected !== undefined && JSON.stringify(body.expected) !== JSON.stringify(STATE.goldbach)) {
+        return json(response, 409, { error: '配置已由其他管理员更新，请重新载入后再保存' });
+      }
+      STATE.goldbach = body.value ?? { enabled: true, focus_limit: 3, mode: 'auto', task_ids: ['GB-001', 'GB-002'] };
       return json(response, 200, { ok: true, value: STATE.goldbach });
     }
     const setting = STATE.settings[body.key];
     if (!setting) return json(response, 404, { error: '未知配置项' });
+    if (body.expected !== undefined && JSON.stringify(body.expected) !== JSON.stringify(setting.value)) {
+      return json(response, 409, { error: '配置已由其他管理员更新，请重新载入后再保存' });
+    }
     if (body.value === null) {
       setting.value = setting.startup;
       setting.overridden = false;
@@ -749,71 +940,249 @@ function route(request, response, url, body) {
       setting.overridden = true;
     }
     STATE.settings = { ...STATE.settings, [body.key]: setting };
-    return json(response, 200, { ok: true, value: setting.value });
+    return json(response, 200, { ok: true, key: body.key, value: setting.value });
   }
   if (path === '/api/admin/verifiers/cooldown' && request.method === 'POST') {
     STATE.verifierCooldown[body.worker_id] = body.duration_seconds ? now() + body.duration_seconds : null;
     return json(response, 200, { ok: true });
   }
   if (path === '/api/admin/github') {
-    if (request.method === 'POST') return json(response, 200, { ok: true, action: body.action });
-    return json(response, 200, adminOverview().github);
+    if (request.method === 'POST') {
+      if (body.action === 'approve' || body.action === 'reject') {
+        const index = STATE.github.requests.findIndex(
+          (req) => req.github_id === body.github_id && String(req.request_id) === String(body.request_id),
+        );
+        if (index >= 0) {
+          const [req] = STATE.github.requests.splice(index, 1);
+          if (body.action === 'approve') {
+            STATE.github.members.push({ login: req.login, github_id: req.github_id, member_id: req.member_id, roles: req.roles });
+          }
+          STATE.github.audit.unshift({ at: now(), actor: me.member_id || 'admin', action: body.action, github_id: req.github_id, member_id: req.member_id });
+        }
+      } else if (body.action === 'roles') {
+        const member = STATE.github.members.find((item) => item.github_id === body.github_id);
+        if (member) {
+          member.roles = JSON.stringify(body.roles || []);
+          STATE.github.audit.unshift({ at: now(), actor: me.member_id || 'admin', action: 'roles', github_id: member.github_id, member_id: member.member_id });
+        }
+      } else if (body.action === 'remove') {
+        const member = STATE.github.members.find((item) => item.github_id === body.github_id);
+        if (member) {
+          member.roles = '[]';
+          STATE.github.audit.unshift({ at: now(), actor: me.member_id || 'admin', action: 'remove', github_id: member.github_id, member_id: member.member_id });
+        }
+      } else if (body.action === 'start_migration') {
+        STATE.github.deadline = now() + 30 * 86400;
+        STATE.github.audit.unshift({ at: now(), actor: me.member_id || 'admin', action: 'start_migration', github_id: null, member_id: null });
+      }
+      return json(response, 200, { ok: true, action: body.action, ...STATE.github });
+    }
+    return json(response, 200, STATE.github);
   }
-  if (/^\/api\/admin\/explorations\/[^/]+\/candidates\/\d+\/adopt$/.test(path) && request.method === 'POST') {
-    return json(response, 200, { ok: true, adopted: true });
+  const adoptMatch = path.match(/^\/api\/admin\/explorations\/(\d+)\/candidates\/(\d+)\/adopt$/);
+  if (adoptMatch && request.method === 'POST') {
+    const workId = Number(adoptMatch[1]);
+    const candidateId = Number(adoptMatch[2]);
+    const order = STATE.explorations.orders.find((item) => item.work_id === workId);
+    if (!order) return json(response, 404, { error: 'unknown work item' });
+    order.status = 'ADOPTED';
+    STATE.explorations.events.push({
+      event_id: STATE.explorations.events.length + 10,
+      work_id: workId,
+      kind: 'adopted',
+      operator: me.member_id || 'host',
+      agent: me.member_id || 'host',
+      content: `candidate #${candidateId} adopted`,
+    });
+    return json(response, 200, { ok: true, adopted: true, work_id: workId, candidate_id: candidateId });
   }
 
   /* ---------------------------------- MCP --------------------------------- */
   if (path === '/mcp' && request.method === 'POST') {
+    if (!me) return json(response, 401, { error: 'bearer token required' });
+    const rpcId = body?.id ?? 1;
+    if (isVerifierOnly(me)) {
+      return json(response, 200, { jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'verifier role cannot access MCP' } });
+    }
     const name = body?.params?.name;
+    const args = body?.params?.arguments || {};
     if (name === 'verify_draft') {
-      return json(response, 200, { jsonrpc: '2.0', id: body.id ?? 1, result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, diagnostics: [] }) }] } });
+      return json(response, 200, { jsonrpc: '2.0', id: rpcId, result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, diagnostics: [] }) }], isError: false } });
     }
-    if (name === 'apply_exploration_candidate') {
-      return json(response, 200, { jsonrpc: '2.0', id: body.id ?? 1, result: { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }] } });
+    if (['review_exploration_candidate', 'apply_exploration_candidate', 'resolve_exploration'].includes(name)) {
+      if (typeof args.agent_id !== 'string' || !args.agent_id) {
+        return json(response, 200, { jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: 'agent_id must be a string' } });
+      }
+      if (me.member_id && args.agent_id !== me.member_id && !args.agent_id.startsWith(`${me.member_id}:`)) {
+        return json(response, 200, { jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'agent_id does not belong to authenticated member' } });
+      }
+      if (name === 'review_exploration_candidate') {
+        if (!['planner', 'admin'].includes(me.role)) {
+          return json(response, 200, { jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'planner role required' } });
+        }
+        if (!['return', 'reject'].includes(args.action) || typeof args.review_note !== 'string' || !args.review_note.trim()) {
+          return json(response, 200, { jsonrpc: '2.0', id: rpcId, result: { content: [{ type: 'text', text: 'expected return or reject with review_note' }], isError: true } });
+        }
+        const order = STATE.explorations.orders.find((item) => item.work_id === Number(args.work_id));
+        if (!order) {
+          return json(response, 200, { jsonrpc: '2.0', id: rpcId, result: { content: [{ type: 'text', text: 'no current candidate' }], isError: true } });
+        }
+        const nextStatus = args.action === 'return' ? 'OPEN' : 'REJECTED';
+        order.status = nextStatus;
+        const eventId = STATE.explorations.events.length + 100;
+        STATE.explorations.events.push({
+          event_id: eventId,
+          work_id: order.work_id,
+          kind: args.action === 'return' ? 'candidate_returned' : 'candidate_rejected',
+          operator: me.member_id || me.role,
+          agent: args.agent_id,
+          content: args.review_note,
+          source_event: Number(args.candidate_id),
+        });
+        return json(response, 200, {
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: { content: [{ type: 'text', text: JSON.stringify({ candidate_id: Number(args.candidate_id), event_id: eventId, work_id: order.work_id, status: nextStatus }) }], isError: false },
+        });
+      }
+      if (name === 'apply_exploration_candidate') {
+        if (args.epoch == null && !MOCK_ALLOW_PLANNER_ADOPT) {
+          return json(response, 200, { jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'apply_exploration_candidate requires human approval via Web Console under the current Host approval policy' } });
+        }
+        if (args.epoch == null && !['planner', 'admin'].includes(me.role)) {
+          return json(response, 200, { jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'planner role required' } });
+        }
+        const order = STATE.explorations.orders.find((item) => item.work_id === Number(args.work_id));
+        if (!order) {
+          return json(response, 200, { jsonrpc: '2.0', id: rpcId, result: { content: [{ type: 'text', text: 'unknown work item' }], isError: true } });
+        }
+        order.status = 'ADOPTED';
+        return json(response, 200, {
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, work_id: order.work_id, candidate_id: Number(args.candidate_id), status: 'ADOPTED' }) }], isError: false },
+        });
+      }
+      if (name === 'resolve_exploration') {
+        if (!['planner', 'admin'].includes(me.role)) {
+          return json(response, 200, { jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: 'planner role required' } });
+        }
+        const decision = STATE.explorations.decisions.find((item) => item.decision_id === Number(args.decision_id));
+        if (!decision) {
+          return json(response, 200, { jsonrpc: '2.0', id: rpcId, result: { content: [{ type: 'text', text: 'unknown decision' }], isError: true } });
+        }
+        if (decision.resolved_by) {
+          return json(response, 200, { jsonrpc: '2.0', id: rpcId, result: { content: [{ type: 'text', text: 'decision already resolved' }], isError: true } });
+        }
+        decision.resolved_by = me.member_id || me.role;
+        decision.resolution = String(args.resolution || '');
+        return json(response, 200, {
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: { content: [{ type: 'text', text: JSON.stringify({ decision_id: decision.decision_id, resolved_by: decision.resolved_by }) }], isError: false },
+        });
+      }
     }
-    return json(response, 200, { jsonrpc: '2.0', id: body?.id ?? 1, result: { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }] } });
+    return json(response, 200, { jsonrpc: '2.0', id: rpcId, result: { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }], isError: false } });
   }
 
   /* -------------------------------- GitHub ------------------------------- */
-  if (path === '/auth/github/session') return json(response, 200, { login: null, bound: false });
+  if (path.startsWith('/auth/github/') && MOCK_GITHUB_MODE === 'disabled') {
+    return json(response, 404, { error: 'GitHub login is disabled' });
+  }
+  if (path === '/auth/github/session') {
+    const cookieAuthed = (request.headers.cookie || '').includes('pm_github_mock=1');
+    return json(response, 200, cookieAuthed ? { login: STATE.account.login, bound: Boolean(STATE.account.member_id) } : { login: null, bound: false });
+  }
   if (path === '/auth/github/account') {
     if (request.method === 'POST') {
       if (body?.mock_logout) return json(response, 401, { error: '未登录 GitHub' });
+      if (body?.revoke_device !== undefined) {
+        STATE.account.devices = STATE.account.devices.filter((device) => String(device.id) !== String(body.revoke_device));
+      } else if (body?.token) {
+        STATE.account.pending = STATE.account.member_id || 'bob';
+      } else if (body?.code && body?.member_id) {
+        STATE.account.member_id = body.member_id;
+        STATE.account.roles = Array.isArray(body.roles) && body.roles.length ? body.roles : ['prover'];
+        STATE.account.pending = null;
+      } else if (body?.member_id) {
+        STATE.account.member_id = body.member_id;
+      }
       /* The mock always simulates an active GitHub session; send {mock_logout:true}
          to exercise the signed-out state. */
-      return json(response, 200, accountPayload({ member_id: body.member_id || 'bob' }), {
+      return json(response, 200, accountPayload(), {
         'Set-Cookie': 'pm_github_mock=1; Path=/; Max-Age=3600; SameSite=Lax',
       });
     }
-    return json(response, 200, accountPayload({ member_id: 'bob' }));
+    return json(response, 200, accountPayload());
   }
-  if (path === '/auth/github/logout' && request.method === 'POST') return json(response, 200, { ok: true });
+  if (path === '/auth/github/logout' && request.method === 'POST') {
+    return json(response, 200, { ok: true }, {
+      'Set-Cookie': 'pm_github_mock=; Path=/; Max-Age=0; SameSite=Lax',
+    });
+  }
   if (path === '/auth/github/start') {
-    response.writeHead(302, { Location: '/#live' });
+    const status = MOCK_GITHUB_MODE === 'enabled' ? 303 : 302;
+    const location =
+      MOCK_GITHUB_MODE === 'enabled'
+        ? `https://github.com/login/oauth/authorize?client_id=mock&state=${STATE.oauthState}`
+        : '/#live';
+    response.writeHead(status, {
+      Location: location,
+      'Set-Cookie': `__Host-proofmesh_state=${STATE.oauthState}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax; Secure`,
+      'Cache-Control': 'no-store',
+    });
     return response.end();
   }
-  if (['/install.sh', '/install.ps1', '/client.pyz', '/client.pyz.sha256'].includes(path)) {
-    const body = path === '/install.sh' ? '#!/bin/sh\necho "mock installer"\n' : path === '/install.ps1' ? 'Write-Output "mock installer"\n' : 'mock artifact';
+  if (path === '/auth/github/callback') {
+    const state = url.searchParams.get('state') || '';
+    const code = url.searchParams.get('code') || '';
+    const cookies = request.headers.cookie || '';
+    if (!code || !state || state !== STATE.oauthState || !cookies.includes(`__Host-proofmesh_state=${STATE.oauthState}`)) {
+      return json(response, 403, { error: 'GitHub login state mismatch' });
+    }
+    response.writeHead(303, {
+      Location: '/auth/github/account#welcome',
+      'Set-Cookie': 'pm_github_mock=1; Path=/; Max-Age=28800; HttpOnly; SameSite=Lax',
+      'Cache-Control': 'no-store',
+    });
+    return response.end();
+  }
+  if (['/install.sh', '/install.ps1', '/client.pyz', '/client.pyz.sha256', '/client-bundle.json'].includes(path)) {
+    if (!MOCK_CLIENT_ARTIFACTS) {
+      return json(response, 404, { error: 'client artifacts are not bundled in ProofMesh Engine' });
+    }
+    if (path === '/client.pyz') {
+      response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+      return response.end(CLIENT_ARCHIVE_BYTES);
+    }
+    if (path === '/client.pyz.sha256') {
+      response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return response.end(`${CLIENT_ARCHIVE_SHA256}\n`);
+    }
+    if (path === '/client-bundle.json') {
+      return json(response, 200, CLIENT_BUNDLE_MANIFEST);
+    }
+    const text = (path === '/install.sh' ? INSTALL_SH_BODY : INSTALL_PS1_BODY).replaceAll('__ORIGIN__', url.origin);
     response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    return response.end(body);
+    return response.end(text);
   }
 
   return json(response, 404, { error: `没有这个接口：${path}` });
 }
 
-function accountPayload({ member_id }) {
+function accountPayload() {
   return {
-    login: 'proofsmith',
-    github_id: 4410,
-    member_id,
-    pending: null,
-    roles: ['prover'],
+    login: STATE.account.login,
+    github_id: STATE.account.github_id,
+    member_id: STATE.account.member_id,
+    pending: STATE.account.pending,
+    roles: STATE.account.roles,
     work: {
       solved: { total: 9, nodes: [{ task_id: 'L-task-001', node_id: 'child-7' }, { task_id: 'L-task-003', node_id: 'child-2' }] },
       active: { total: 2, nodes: [{ task_id: 'L-task-001', node_id: 'child-3' }] },
     },
-    devices: [{ id: 'dev_1', name: 'bob:window-1', role: 'prover' }, { id: 'dev_2', name: 'bob:window-2', role: 'prover' }],
+    devices: STATE.account.devices,
   };
 }
 
