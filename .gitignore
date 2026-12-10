@@ -6,4 +6,3 @@ shots/
 .vite/
 
 *.tsbuildinfo
-server/target/
