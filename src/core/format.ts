@@ -123,6 +123,12 @@ export function formatBytes(value: unknown, digits = 1): string {
     scaled /= 1024;
     unitIndex += 1;
   }
+  // Rounding can print 1023.96 KiB as "1,024 KiB"; promote to the next unit
+  // instead, the same way formatCompactTokens promotes "1000K" to "1M".
+  while (Number(scaled.toFixed(digits)) >= 1024 && unitIndex < BYTE_UNITS.length - 1) {
+    scaled /= 1024;
+    unitIndex += 1;
+  }
   return `${formatNumber(scaled, digits)} ${BYTE_UNITS[unitIndex]}`;
 }
 

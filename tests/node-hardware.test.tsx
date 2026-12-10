@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
-import { NodeHardwarePanel } from '../src/features/workbench/NodeHardware';
+import {
+  NO_LIMIT_OR_UNKNOWN,
+  NodeHardwarePanel,
+  UNKNOWN,
+} from '../src/features/workbench/NodeHardware';
 import { PoolPanel } from '../src/features/workbench/Panels';
-import { formatTimestamp } from '../src/core/format';
+import { formatTimestamp, truncate } from '../src/core/format';
 import type { WorkerHardware } from '../src/api/types';
 import type { PoolWorker, VerifierPool } from '../src/features/workbench/types';
 
@@ -152,9 +156,11 @@ describe('节点硬件 · 机器总量 vs 容器额度', () => {
     );
     const { machine, containerSide } = hardwareTables(container);
 
-    expect(rowValue(containerSide, 'memory.max')).toBe('未限制');
-    expect(rowValue(containerSide, 'cpu.max')).toBe('未限制');
-    expect(rowValue(containerSide, 'pids.max')).toBe('未限制');
+    // 引擎把 cgroup 的 max 和「读不到」都发成 null，前端无法区分，所以统一写
+    // 「未限制 / 未知」——只写「未限制」会把「读不到」谎报成「无上限」。
+    expect(rowValue(containerSide, 'memory.max')).toBe(NO_LIMIT_OR_UNKNOWN);
+    expect(rowValue(containerSide, 'cpu.max')).toBe(NO_LIMIT_OR_UNKNOWN);
+    expect(rowValue(containerSide, 'pids.max')).toBe(NO_LIMIT_OR_UNKNOWN);
     // 0 是真实计数，不是“未限制”
     expect(rowValue(containerSide, 'cpu.stat 节流次数')).toBe('0');
     expect(rowValue(containerSide, 'cpu.stat 节流时长')).toBe('0 ms');
@@ -181,22 +187,122 @@ describe('节点硬件 · 机器总量 vs 容器额度', () => {
     );
     const { containerSide } = hardwareTables(container);
 
+    // 方向 A：有 quota、缺 period —— 额度已知，周期未知。
     expect(rowValue(containerSide, 'cpu.max')).toBe('150,000 / 未知');
     expect(rowValue(containerSide, 'pids.max')).toBe('512');
     // cpu_throttle 整块缺失时如实显示未知，不显示 0
     expect(rowValue(containerSide, 'cpu.stat 节流次数')).toBe('未知');
     expect(rowValue(containerSide, 'cpu.stat 节流时长')).toBe('未知');
 
+    // 方向 B（原用例缺的那一半）：有 period、缺 quota —— 缺的是额度本身，
+    // 不能因为周期存在就编出一个核数。
+    const periodOnly: WorkerHardware = {
+      ...LIMITED,
+      container: { memory_max_bytes: null, cpu_quota: null, cpu_period: 100_000, pids_max: null },
+      cpu_throttle: null,
+    };
+    const second = render(
+      <NodeHardwarePanel workers={[worker({ hardware: periodOnly, hardware_at: STAMP })]} />,
+    );
+    const secondSide = hardwareTables(second.container).containerSide;
+    expect(rowValue(secondSide, 'cpu.max')).toBe(NO_LIMIT_OR_UNKNOWN);
+    expect(secondSide.textContent).not.toContain('核');
+
     const fractional: WorkerHardware = {
       ...LIMITED,
       container: { memory_max_bytes: 1_073_741_824, cpu_quota: 150_000, cpu_period: 100_000, pids_max: null },
     };
-    const second = render(
+    const third = render(
       <NodeHardwarePanel workers={[worker({ hardware: fractional, hardware_at: STAMP })]} />,
     );
-    const tables = hardwareTables(second.container);
+    const tables = hardwareTables(third.container);
     expect(rowValue(tables.containerSide, 'cpu.max')).toBe('150,000 / 100,000 · 1.5 核');
     expect(rowValue(tables.containerSide, 'memory.max')).toBe('1 GiB');
+  });
+
+  it('degrades dirty values through one 口径 instead of fabricating numbers', () => {
+    // 回归：limitText 曾经把 "800000" 转成数字，而 cpuMaxText / countText 只认
+    // number，于是 cpu_quota:"800000" + cpu_period:0 显示成「未限制」。现在所有
+    // 数值字段统一走 Number() 并保留类型校验（布尔/NaN/Infinity 一律不当数字）。
+    const coercible: WorkerHardware = {
+      collected_at: STAMP,
+      cpu: { model: 12345 as unknown as string, arch: 'x86_64', logical_cores: '8' as unknown as number },
+      memory: { total_bytes: '68719476736' as unknown as number, available_bytes: Number.NaN },
+      container: {
+        memory_max_bytes: '34359738368' as unknown as number,
+        cpu_quota: '800000' as unknown as number,
+        cpu_period: 0,
+        pids_max: '4096' as unknown as number,
+      },
+      cpu_throttle: { nr_throttled: '21736' as unknown as number, throttled_usec: Number.POSITIVE_INFINITY },
+      disk: { total_bytes: Number.POSITIVE_INFINITY, free_bytes: -1 },
+      system: { kernel: '6.8.0-45-generic', os: null },
+    };
+    const coerced = render(
+      <NodeHardwarePanel workers={[worker({ hardware: coercible, hardware_at: STAMP })]} />,
+    );
+    const { machine, containerSide } = hardwareTables(coerced.container);
+
+    expect(rowValue(machine, 'CPU 型号')).toBe('—'); // 非字符串不硬转
+    expect(rowValue(machine, '逻辑核')).toBe('8 核'); // 数字字符串按同一口径转换
+    expect(rowValue(machine, '内存总量')).toBe('64 GiB');
+    expect(rowValue(machine, '内存可用')).toBe('—'); // NaN
+    expect(rowValue(machine, '磁盘总量')).toBe('—'); // Infinity
+    expect(rowValue(machine, '磁盘可用')).toBe('—'); // 负数
+    expect(rowValue(machine, '发行版')).toBe('—'); // null
+
+    expect(rowValue(containerSide, 'memory.max')).toBe('32 GiB');
+    // 关键一条：quota 认得出来，period=0 不合法 → 标未知，而不是整格「未限制」。
+    expect(rowValue(containerSide, 'cpu.max')).toBe('800,000 / 未知');
+    expect(rowValue(containerSide, 'pids.max')).toBe('4,096');
+    expect(rowValue(containerSide, 'cpu.stat 节流次数')).toBe('21,736');
+    expect(rowValue(containerSide, 'cpu.stat 节流时长')).toBe('未知'); // Infinity → 不印 0
+
+    // 完全解析不动的字符串：有值但读不懂 → 「未知」，不是「未限制 / 未知」。
+    const garbage: WorkerHardware = {
+      ...LIMITED,
+      container: {
+        memory_max_bytes: 'lots' as unknown as number,
+        cpu_quota: 'lots' as unknown as number,
+        cpu_period: 'lots' as unknown as number,
+        pids_max: 'lots' as unknown as number,
+      },
+      cpu_throttle: { nr_throttled: 'lots' as unknown as number, throttled_usec: 'lots' as unknown as number },
+    };
+    const broken = render(
+      <NodeHardwarePanel workers={[worker({ hardware: garbage, hardware_at: STAMP })]} />,
+    );
+    const brokenSide = hardwareTables(broken.container).containerSide;
+    expect(rowValue(brokenSide, 'memory.max')).toBe(UNKNOWN);
+    expect(rowValue(brokenSide, 'cpu.max')).toBe(UNKNOWN);
+    expect(rowValue(brokenSide, 'pids.max')).toBe(UNKNOWN);
+    expect(rowValue(brokenSide, 'cpu.stat 节流次数')).toBe(UNKNOWN);
+    expect(rowValue(brokenSide, 'cpu.stat 节流时长')).toBe(UNKNOWN);
+    expect(brokenSide.textContent).not.toMatch(/NaN|Infinity|lots/);
+  });
+
+  it('truncates runaway text fields (defense in depth over the Engine limits)', () => {
+    // 引擎已按 120/32/64/120 截断上传值，但老 Host 或中间层可能塞整段文本；
+    // 4000 字符的 cpu.model 不能整段铺进表格。
+    const longModel = 'AMD EPYC '.repeat(400); // 3600 字符
+    const runaway: WorkerHardware = {
+      ...LIMITED,
+      cpu: { model: longModel, arch: 'a'.repeat(200), logical_cores: 4 },
+      system: { kernel: 'k'.repeat(300), os: 'd'.repeat(300) },
+    };
+    const { container } = render(
+      <NodeHardwarePanel workers={[worker({ hardware: runaway, hardware_at: STAMP })]} />,
+    );
+    const { machine } = hardwareTables(container);
+
+    expect(rowValue(machine, 'CPU 型号')).toBe(truncate(longModel.trim(), 120));
+    expect(rowValue(machine, 'CPU 型号')).toHaveLength(120);
+    expect(rowValue(machine, '架构')).toHaveLength(32);
+    expect(rowValue(machine, '系统内核')).toHaveLength(64);
+    expect(rowValue(machine, '发行版')).toHaveLength(120);
+    // 整段原文没有出现在 DOM 里。
+    expect(container.textContent).not.toContain(longModel.trim());
+    expect(container.textContent).not.toContain('k'.repeat(200));
   });
 
   it('is display-only: no controls, no score or weighting vocabulary', () => {

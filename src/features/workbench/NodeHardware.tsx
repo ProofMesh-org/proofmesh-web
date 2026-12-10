@@ -4,69 +4,93 @@
  * `hardware_at`（契约见 src/api/types.ts）；老 Host、无权限或匿名快照没有这两个
  * 键 —— 此时整节不渲染，既不留空表格也不打印 undefined。
  *
+ * 采集时间用 `hardware_at`：它是这一份快照的**采样时刻**（与
+ * `hardware.collected_at` 同义），不是心跳到达时刻；引擎的 15 秒心跳不会刷新它。
+ * 只有 Host 没回 `hardware_at` 时才退回 `hardware.collected_at`。
+ *
  * 红线：这里只展示原始配置。不参与调度决策、不做性能定级/评分、不给任何列表
  * 加权重，也不新增排序或筛选入口。
  */
 
 import { StatusId } from '@/components/StatusId';
-import { EMPTY, formatBytes, formatInteger, formatMillis, formatNumber, formatTimestamp } from '@/core/format';
+import { EMPTY, formatBytes, formatInteger, formatMillis, formatNumber, formatTimestamp, truncate } from '@/core/format';
 import type { WorkerHardware, WorkerHardwareContainer } from '@/api/types';
 import type { PoolWorker } from './types';
 
-/** cgroup 未设置上限时是 "max"（无限制），不是 0。 */
-export const UNLIMITED = '未限制';
-/** 字段缺失或格式非法时如实说明，而不是编一个数。 */
+/** cgroup 的 `max`（无上限）和「读不到」在引擎里都映射成 null，两者无法区分。
+ * 所以 null 不能写成「未限制」，只能写成「未限制 / 未知」。 */
+export const NO_LIMIT_OR_UNKNOWN = '未限制 / 未知';
+/** 有值但格式/类型不对时如实说明，而不是编一个数。 */
 export const UNKNOWN = '未知';
 
-function isNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
+/** 长文本上限，与引擎 hardware.py 的 TEXT_LIMITS 一致（前端再兜一层）。 */
+const TEXT_LIMITS = { model: 120, arch: 32, kernel: 64, os: 120 } as const;
+
+/** 数字或数字字符串 → 有限数；其余（null/undefined/''/布尔/NaN/Infinity）→ null。
+ *
+ * 引擎只发 JSON 整数，但整包也可能来自老 Host 或中间层，所以所有数值字段统一走
+ * 这一条口径：能确定是数就格式化，不能确定就不编数。 */
+function toFiniteNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value === 'boolean') return null;
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? n : null;
 }
 
-function text(value: unknown): string {
+/** 缺失（null/undefined/''）→「未限制 / 未知」；有值但不是有限数 →「未知」。 */
+function absentLabelOrUnknown(value: unknown): string {
+  return value === null || value === undefined || value === '' ? NO_LIMIT_OR_UNKNOWN : UNKNOWN;
+}
+
+function text(value: unknown, limit: number): string {
   if (typeof value !== 'string') return EMPTY;
-  return value.trim() || EMPTY;
+  const trimmed = value.trim();
+  return trimmed ? truncate(trimmed, limit) : EMPTY;
 }
 
 function countText(value: unknown): string {
-  return isNumber(value) ? formatInteger(value) : UNKNOWN;
+  const n = toFiniteNumber(value);
+  return n === null ? UNKNOWN : formatInteger(n);
 }
 
-/** `memory.max` / `pids.max`: null 表示容器没有该维度上限。 */
+/** `memory.max` / `pids.max`: null 表示「未限制或读不到」，引擎两者都发 null。 */
 export function limitText(value: unknown): string {
-  if (value === null || value === undefined || value === '') return UNLIMITED;
-  if (isNumber(value)) return formatInteger(value);
-  const coerced = Number(value);
-  return Number.isFinite(coerced) ? formatInteger(coerced) : EMPTY;
+  const n = toFiniteNumber(value);
+  return n === null ? absentLabelOrUnknown(value) : formatInteger(n);
 }
 
-/** `memory.max` 是字节额度：有值按 GiB 展示，null 表示不限制。 */
+/** `memory.max` 是字节额度：有值按 GiB 展示，null 表示不限制（或读不到）。 */
 export function limitBytesText(value: unknown): string {
-  if (value === null || value === undefined || value === '') return UNLIMITED;
-  return formatBytes(value);
+  const bytes = toFiniteNumber(value);
+  if (bytes === null) return absentLabelOrUnknown(value);
+  if (bytes < 0) return UNKNOWN;
+  return formatBytes(bytes);
 }
 
-/** `cpu.max` = "<quota> / <period>"，并折算成核数；quota 为 null 即不限制 CPU。 */
+/** `cpu.max` = "<quota> / <period>"，并折算成核数；quota 为 null 即不限制或读不到。 */
 export function cpuMaxText(container: WorkerHardwareContainer | null | undefined): string {
-  const quota = container?.cpu_quota;
-  const period = container?.cpu_period;
-  if (!isNumber(quota)) return UNLIMITED;
+  const quota = toFiniteNumber(container?.cpu_quota);
+  if (quota === null) return absentLabelOrUnknown(container?.cpu_quota);
   const quotaText = formatInteger(quota);
-  if (!isNumber(period) || period <= 0) return `${quotaText} / ${UNKNOWN}`;
+  const period = toFiniteNumber(container?.cpu_period);
+  if (period === null || period <= 0) return `${quotaText} / ${UNKNOWN}`;
   return `${quotaText} / ${formatInteger(period)} · ${formatNumber(quota / period, 2)} 核`;
 }
 
 /** `throttled_usec`（微秒）→ ms，与仓里其余时长口径一致。 */
 export function throttledMillisText(usec: unknown): string {
-  if (!isNumber(usec)) return UNKNOWN;
-  return formatMillis(usec / 1000);
+  const micros = toFiniteNumber(usec);
+  return micros === null ? UNKNOWN : formatMillis(micros / 1000);
 }
 
 function mhzText(value: unknown): string {
-  return isNumber(value) ? `${formatInteger(value)} MHz` : EMPTY;
+  const n = toFiniteNumber(value);
+  return n === null ? EMPTY : `${formatInteger(n)} MHz`;
 }
 
 function coresText(value: unknown): string {
-  return isNumber(value) ? `${formatInteger(value)} 核` : EMPTY;
+  const n = toFiniteNumber(value);
+  return n === null ? EMPTY : `${formatInteger(n)} 核`;
 }
 
 interface HardwareRow {
@@ -80,20 +104,24 @@ function machineRows(hardware: WorkerHardware): HardwareRow[] {
   const disk = hardware.disk ?? {};
   const system = hardware.system ?? {};
   const rows: HardwareRow[] = [
-    { label: 'CPU 型号', value: text(cpu.model) },
-    { label: '架构', value: text(cpu.arch) },
+    // 引擎已按 TEXT_LIMITS 截断上传值（model 120 / arch 32 / kernel 64 / os 120），
+    // 这里再截一次是纵深防御：老 Host 或中间层可能把整段 /proc/cpuinfo 塞进来。
+    { label: 'CPU 型号', value: text(cpu.model, TEXT_LIMITS.model) },
+    { label: '架构', value: text(cpu.arch, TEXT_LIMITS.arch) },
     { label: '逻辑核', value: coresText(cpu.logical_cores) },
   ];
   // 有物理核才显示这一行；拿不到（null/缺失）就不展示，也不写 0。
-  if (isNumber(cpu.physical_cores)) rows.push({ label: '物理核', value: coresText(cpu.physical_cores) });
+  if (toFiniteNumber(cpu.physical_cores) !== null) {
+    rows.push({ label: '物理核', value: coresText(cpu.physical_cores) });
+  }
   rows.push(
     { label: '主频', value: mhzText(cpu.mhz) },
     { label: '内存总量', value: formatBytes(memory.total_bytes) },
     { label: '内存可用', value: formatBytes(memory.available_bytes) },
     { label: '磁盘总量', value: formatBytes(disk.total_bytes) },
     { label: '磁盘可用', value: formatBytes(disk.free_bytes) },
-    { label: '系统内核', value: text(system.kernel) },
-    { label: '发行版', value: text(system.os) },
+    { label: '系统内核', value: text(system.kernel, TEXT_LIMITS.kernel) },
+    { label: '发行版', value: text(system.os, TEXT_LIMITS.os) },
   );
   return rows;
 }
@@ -111,8 +139,9 @@ function containerRows(hardware: WorkerHardware): HardwareRow[] {
 }
 
 function collectedText(worker: PoolWorker, hardware: WorkerHardware): string {
-  const stamp =
-    isNumber(worker.hardware_at) && worker.hardware_at > 0 ? worker.hardware_at : hardware.collected_at;
+  // `hardware_at` 是采样时刻，优先用它；Host 没回时退回 hardware.collected_at。
+  const preferred = toFiniteNumber(worker.hardware_at);
+  const stamp = preferred !== null && preferred > 0 ? preferred : hardware.collected_at;
   const formatted = formatTimestamp(stamp);
   return formatted === EMPTY ? '采集时间未知' : `采集于 ${formatted}`;
 }
@@ -169,6 +198,9 @@ export function NodeHardwarePanel({ workers }: { workers: PoolWorker[] }) {
       <h2>节点硬件 · 机器总量 vs 容器额度</h2>
       <p className="note">
         宿主机总量与容器 cgroup 额度分列展示，各自的采集时间标在节点上。仅作只读展示，不参与调度决策，也不做性能定级。
+        <br />
+        容器额度里的「未限制 / 未知」是同一个格子：cgroup 的 <code>max</code>（无上限）和「读不到」在引擎里都归一成空值，
+        前端无法区分，所以不写成「未限制」。
       </p>
       {nodes.map((worker) => (
         <NodeHardware key={worker.worker_id} worker={worker} />

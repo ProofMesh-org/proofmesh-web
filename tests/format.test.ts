@@ -90,4 +90,19 @@ describe('format helpers', () => {
     expect(formatBytes(-1)).toBe('—');
     expect(formatBytes(Number.NaN)).toBe('—');
   });
+
+  it('promotes a unit instead of rounding up to 1024', () => {
+    // 1_048_575 B 只差 1 字节到 1 MiB，舍入后必须进位而不是印 "1,024 KiB"。
+    expect(formatBytes(1_048_575)).toBe('1 MiB');
+    expect(formatBytes(1_073_741_823)).toBe('1 GiB');
+    // 舍入不会跨档时保持原档。
+    expect(formatBytes(1_048_576)).toBe('1 MiB');
+    expect(formatBytes(1_048_064)).toBe('1,023.5 KiB');
+    expect(formatBytes(1_048_063.9)).toBe('1,023.5 KiB');
+    expect(formatBytes(1023)).toBe('1,023 B');
+    expect(formatBytes(1023.96)).toBe('1 KiB');
+    expect(formatBytes(0)).toBe('0 B');
+    // digits = 0 时同样不能印出 "1,024"。
+    expect(formatBytes(1_048_575, 0)).toBe('1 MiB');
+  });
 });
