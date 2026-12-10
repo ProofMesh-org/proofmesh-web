@@ -5,6 +5,7 @@
  * the React console reads. When the real Engine API changes, this test is the
  * quickest way to see which fields the frontend still depends on.
  */
+import { createHash } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -19,6 +20,26 @@ const LEGACY_PORT = 8797;
 const LEGACY_BASE = `http://127.0.0.1:${LEGACY_PORT}`;
 let child;
 let legacyChild;
+
+async function startMockServer(port, extraEnv = {}) {
+  const proc = spawn(process.execPath, ['mock/server.mjs', '--port', String(port)], {
+    cwd: ROOT,
+    env: { ...process.env, ...extraEnv },
+    stdio: 'ignore',
+  });
+  const base = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    try {
+      const response = await fetch(`${base}/api/runtime`);
+      if (response.status === 200 || response.status === 401) return { proc, base };
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  proc.kill();
+  throw new Error(`mock server on port ${port} did not start`);
+}
 
 async function waitForServer(base = BASE) {
   for (let attempt = 0; attempt < 60; attempt += 1) {
@@ -148,8 +169,11 @@ describe('bootstrap & public reads', () => {
     assert.equal(current.status, 200);
     assert.equal(current.body.planner_can_approve_replan, true);
     assert.equal('allow_agent_approve_replan' in current.body, false);
+    /* 取值是部署级 replan_approval（Engine `server.py`: `replan_approval != "host"`），
+       不是成员角色；#49 引入 MOCK_REPLAN_APPROVAL 后，默认 'planner' 部署对任何成员都为 true。 */
     const prover = await get('/api/health', 'dev-prover');
-    assert.equal(prover.body.planner_can_approve_replan, false);
+    assert.equal(prover.body.planner_can_approve_replan, true);
+    assert.equal('allow_agent_approve_replan' in prover.body, false);
 
     const legacyResponse = await fetch(`${LEGACY_BASE}/api/health`, {
       headers: { Authorization: 'Bearer dev-admin' },
@@ -157,6 +181,21 @@ describe('bootstrap & public reads', () => {
     const legacy = await legacyResponse.json();
     assert.equal(legacy.allow_agent_approve_replan, true);
     assert.equal('planner_can_approve_replan' in legacy, false);
+  });
+
+  it('keeps the deployment-level switch behind the renamed field', async () => {
+    /* MOCK_REPLAN_APPROVAL=host（审批在 Host 侧）时，新字段名同样要如实降为 false。 */
+    const host = await startMockServer(8794, { MOCK_REPLAN_APPROVAL: 'host' });
+    try {
+      const response = await fetch(`${host.base}/api/health`, {
+        headers: { Authorization: 'Bearer dev-admin' },
+      });
+      const body = await response.json();
+      assert.equal(body.planner_can_approve_replan, false);
+      assert.equal('allow_agent_approve_replan' in body, false);
+    } finally {
+      host.proc.kill();
+    }
   });
 
   it('returns the catalog for the tier guide', async () => {
@@ -337,5 +376,236 @@ describe('mcp + github flows', () => {
     assert.equal(signedOut.status, 401);
     const session = await get('/auth/github/session', null);
     assert.deepEqual(session.body, { login: null, bound: false });
+  });
+});
+
+describe('itemized multi-role contract acceptance (#1)', () => {
+  it('enforces anonymous, verifier, prover, planner, and admin permission matrix across core endpoints', async () => {
+    // §1 public vs protected reads
+    assert.equal((await get('/api/runtime', null)).status, 200);
+    assert.equal((await get('/api/site-notices', null)).status, 200);
+    assert.equal((await get('/api/models/tiers', null)).status, 200);
+    assert.equal((await get('/api/cluster/live?public=1', null)).status, 200);
+    assert.equal((await get('/api/cluster/live?public=0', null)).status, 401);
+    assert.equal((await get('/api/health', null)).status, 401);
+    assert.equal((await get('/api/leaderboard', null)).status, 401);
+    assert.equal((await get('/api/verifiers', null)).status, 401);
+
+    // verifier role boundary (allowed on worker/health/live/verifiers, 403 on task/leaderboard/mcp/admin)
+    assert.equal((await get('/api/health', 'dev-verifier')).status, 200);
+    assert.equal((await get('/api/verifiers', 'dev-verifier')).status, 200);
+    assert.equal((await get('/api/tasks', 'dev-verifier')).status, 403);
+    assert.equal((await get('/api/leaderboard', 'dev-verifier')).status, 403);
+    assert.equal((await get('/api/dispatch/queue', 'dev-verifier')).status, 403);
+    assert.equal((await get('/api/me/agents', 'dev-verifier')).status, 403);
+    assert.equal((await get('/api/admin/overview', 'dev-verifier')).status, 403);
+    const verifierMcp = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'verify_draft', arguments: {} } }, 'dev-verifier');
+    assert.equal(verifierMcp.body.error.code, -32003);
+
+    // prover & planner cannot access admin endpoints (401 anonymous, 403 non-admin)
+    for (const adminPath of ['/api/admin/overview', '/api/admin/invites', '/api/admin/tokens']) {
+      assert.equal((await get(adminPath, null)).status, 401, `anonymous ${adminPath}`);
+      assert.equal((await get(adminPath, 'dev-prover')).status, 403, `prover ${adminPath}`);
+      assert.equal((await get(adminPath, 'dev-planner')).status, 403, `planner ${adminPath}`);
+      assert.equal((await get(adminPath, 'dev-admin')).status, 200, `admin ${adminPath}`);
+    }
+  });
+
+  it('persists workbench write operations across reload (policy, notes, routing, release, counterexample, proposal)', async () => {
+    // Non-owner planner (lin) cannot mutate ada-owned L-task-001, but CAN mutate lin-owned L-task-002
+    assert.equal((await post('/api/tasks/L-task-001/policy', { priority: 55 }, 'dev-planner')).status, 403);
+    assert.equal((await post('/api/tasks/L-task-002/policy', { priority: 88, dispatch_enabled: false, exploration_enabled: false }, 'dev-planner')).status, 200);
+    const reloadedTask2 = (await get('/api/tasks/L-task-002', 'dev-planner')).body;
+    assert.equal(reloadedTask2.priority, 88);
+    assert.equal(reloadedTask2.dispatch_enabled, false);
+    assert.equal(reloadedTask2.exploration.enabled, false);
+
+    // Prover can post non-broadcast notes (403 on planner_broadcast) and notes persist on reload
+    assert.equal((await post('/api/tasks/L-task-001/notes', { kind: 'planner_broadcast', node_id: null, content: 'forbidden' }, 'dev-prover')).status, 403);
+    assert.equal((await post('/api/tasks/L-task-001/notes', { kind: 'proof_idea', node_id: 'child-1', content: 'persisted proof note' }, 'dev-prover')).status, 200);
+    const notesReloaded = (await get('/api/tasks/L-task-001', 'dev-prover')).body.recent_notes;
+    assert.ok(notesReloaded.some((note) => note.content === 'persisted proof note'));
+
+    // Node routing, release, counterexample review persist across reload
+    assert.equal((await post('/api/tasks/L-task-001/nodes/child-1/routing', { difficulty: 'chore', min_tier: 'S' }, 'dev-admin')).status, 200);
+    assert.equal((await post('/api/tasks/L-task-001/nodes/child-3/release', {}, 'dev-admin')).status, 200);
+    assert.equal(
+      (await post('/api/tasks/L-task-001/nodes/child-7/review-count-counterexample', { failure_id: 91, decision: 'confirm', review_note: 'verified n=8' }, 'dev-admin')).status,
+      200,
+    );
+    const detailAfterNodes = (await get('/api/tasks/L-task-001', 'dev-admin')).body;
+    const child1 = detailAfterNodes.nodes.find((node) => node.node_id === 'child-1');
+    const child3 = detailAfterNodes.nodes.find((node) => node.node_id === 'child-3');
+    const child7 = detailAfterNodes.nodes.find((node) => node.node_id === 'child-7');
+    assert.equal(child1.difficulty, 'chore');
+    assert.equal(child1.min_tier, 'S');
+    assert.equal(child3.status, 'OPEN');
+    assert.equal(child7.count_counterexamples[0].disposition, 'CONFIRMED');
+    assert.equal(child7.count_counterexamples[0].review_note, 'verified n=8');
+
+    // Proposal review persists and removes the reviewed proposal
+    assert.equal((await post('/api/tasks/L-task-001/proposals/prop_77/review', { decision: 'reject', small_case: '', counterexample: 'n=7', review_note: 'edge case' }, 'dev-prover')).status, 403);
+    assert.equal((await post('/api/tasks/L-task-001/proposals/prop_77/review', { decision: 'reject', small_case: '', counterexample: 'n=7', review_note: 'edge case' }, 'dev-admin')).status, 200);
+    const detailAfterProposal = (await get('/api/tasks/L-task-001', 'dev-admin')).body;
+    assert.equal(detailAfterProposal.pending_proposals.length, 0);
+  });
+
+  it('verifies exploration adoption and all 3 MCP tools (parameters, roles, state transitions)', async () => {
+    // Missing/non-string agent_id rejected with JSON-RPC -32602
+    const badAgent = await post('/mcp', {
+      jsonrpc: '2.0',
+      id: 10,
+      method: 'tools/call',
+      params: { name: 'review_exploration_candidate', arguments: { work_id: 12, candidate_id: 3, action: 'return', review_note: 'fix', agent_id: null } },
+    }, 'dev-admin');
+    assert.equal(badAgent.body.error.code, -32602);
+
+    // Prover denied planner MCP tools (-32003)
+    const proverReview = await post('/mcp', {
+      jsonrpc: '2.0',
+      id: 11,
+      method: 'tools/call',
+      params: { name: 'review_exploration_candidate', arguments: { work_id: 12, candidate_id: 3, action: 'return', review_note: 'fix', agent_id: 'bob' } },
+    }, 'dev-prover');
+    assert.equal(proverReview.body.error.code, -32003);
+
+    // 1) review_exploration_candidate (return -> OPEN)
+    const reviewed = await post('/mcp', {
+      jsonrpc: '2.0',
+      id: 12,
+      method: 'tools/call',
+      params: { name: 'review_exploration_candidate', arguments: { work_id: 13, candidate_id: 4, action: 'return', review_note: 'add base case', agent_id: 'lin' } },
+    }, 'dev-planner');
+    assert.equal(reviewed.body.result.isError, false);
+    assert.equal(JSON.parse(reviewed.body.result.content[0].text).status, 'OPEN');
+
+    // 2) apply_exploration_candidate via MCP (planner -> ADOPTED)
+    const applied = await post('/mcp', {
+      jsonrpc: '2.0',
+      id: 13,
+      method: 'tools/call',
+      params: { name: 'apply_exploration_candidate', arguments: { work_id: 13, candidate_id: 4, agent_id: 'lin' } },
+    }, 'dev-planner');
+    assert.equal(applied.body.result.isError, false);
+    assert.equal(JSON.parse(applied.body.result.content[0].text).status, 'ADOPTED');
+
+    // 3) resolve_exploration via MCP (resolves obstacle decision and removes from pending decisions)
+    const resolved = await post('/mcp', {
+      jsonrpc: '2.0',
+      id: 14,
+      method: 'tools/call',
+      params: { name: 'resolve_exploration', arguments: { decision_id: 22, resolution: 'switch proof direction', agent_id: 'lin' } },
+    }, 'dev-planner');
+    assert.equal(resolved.body.result.isError, false);
+    assert.equal(JSON.parse(resolved.body.result.content[0].text).resolved_by, 'lin');
+    const pendingAfterResolve = (await get('/api/tasks/L-task-002/explorations?decisions_only=true&limit=30&since_id=0', 'dev-planner')).body;
+    assert.equal(pendingAfterResolve.decisions.length, 0);
+
+    // 4) Admin REST adoption endpoint (prover 403, admin 200 -> ADOPTED)
+    assert.equal((await post('/api/admin/explorations/12/candidates/3/adopt', {}, 'dev-prover')).status, 403);
+    assert.equal((await post('/api/admin/explorations/12/candidates/3/adopt', {}, 'dev-admin')).status, 200);
+    const expAfterAdopt = (await get('/api/tasks/L-task-001/explorations?limit=30&after_work_id=0', 'dev-admin')).body;
+    assert.equal(expAfterAdopt.orders.find((order) => order.work_id === 12).status, 'ADOPTED');
+  });
+
+  it('verifies admin mutations (notice publish+revoke, invite/token revoke+trust, settings 409, reload, github actions)', async () => {
+    // Publish & revoke notice
+    const published = await post('/api/admin/notices', { audience: 'human', public: true, level: 'warning', action: 'inform', body: 'acceptance notice', request_key: 'rk-1' }, 'dev-admin');
+    assert.equal(published.status, 200);
+    const revoked = await post('/api/admin/notices/revoke', { notice_id: published.body.id }, 'dev-admin');
+    assert.equal(revoked.status, 200);
+    const siteNotices = (await get('/api/site-notices', null)).body;
+    assert.equal(siteNotices.notices.some((item) => item.id === published.body.id), false);
+
+    // Token trust & revoke + invite revoke
+    assert.equal((await post('/api/admin/tokens/tok_dyn2/trust', { trusted: true }, 'dev-admin')).status, 200);
+    assert.equal((await post('/api/admin/tokens/tok_dyn2/revoke', {}, 'dev-admin')).status, 200);
+    const tokens = (await get('/api/admin/tokens', 'dev-admin')).body;
+    const tok = tokens.find((item) => item.token_id === 'tok_dyn2');
+    assert.equal(tok.active, false);
+    assert.ok(tok.roles.includes('trusted_verifier'));
+
+    assert.equal((await post('/api/admin/invites/inv_beta02/revoke', {}, 'dev-admin')).status, 200);
+    const invites = (await get('/api/admin/invites', 'dev-admin')).body;
+    assert.equal(invites.find((item) => item.invite_id === 'inv_beta02').remaining, 0);
+
+    // Optimistic concurrency 409 on stale expected setting
+    assert.equal((await post('/api/admin/settings', { key: 'max_concurrency', expected: 999, value: 8 }, 'dev-admin')).status, 409);
+
+    // Reload + GitHub admin actions
+    assert.equal((await post('/api/admin/reload', {}, 'dev-admin')).status, 200);
+    assert.equal((await post('/api/admin/github', { action: 'approve', github_id: 583231, request_id: 'req_7' }, 'dev-admin')).status, 200);
+    assert.equal((await post('/api/admin/github', { action: 'start_migration' }, 'dev-admin')).status, 200);
+    const overviewAfter = (await get('/api/admin/overview', 'dev-admin')).body;
+    assert.ok(overviewAfter.github.deadline > Math.floor(Date.now() / 1000));
+    assert.ok(overviewAfter.github.members.some((item) => item.github_id === 583231));
+  });
+
+  it('verifies client installer scripts, zipapp archive, sha256 digest, and client-bundle.json alignment', async () => {
+    const [shRes, ps1Res, pyzRes, shaRes, manifestRes] = await Promise.all([
+      fetch(`${BASE}/install.sh`),
+      fetch(`${BASE}/install.ps1`),
+      fetch(`${BASE}/client.pyz`),
+      fetch(`${BASE}/client.pyz.sha256`),
+      fetch(`${BASE}/client-bundle.json`),
+    ]);
+
+    assert.equal(shRes.status, 200);
+    assert.equal(ps1Res.status, 200);
+    assert.equal(pyzRes.status, 200);
+    assert.equal(shaRes.status, 200);
+    assert.equal(manifestRes.status, 200);
+
+    const shText = await shRes.text();
+    const ps1Text = await ps1Res.text();
+    const pyzBytes = Buffer.from(await pyzRes.arrayBuffer());
+    const shaText = (await shaRes.text()).trim();
+    const manifest = await manifestRes.json();
+
+    assert.ok(shText.includes(`${BASE}/client.pyz`), 'install.sh must substitute canonical origin');
+    assert.ok(ps1Text.includes(BASE), 'install.ps1 must substitute canonical origin');
+    const actualHash = createHash('sha256').update(pyzBytes).digest('hex');
+    assert.equal(shaText, actualHash);
+    assert.equal(manifest.schema, 1);
+    assert.equal(manifest.files['client.pyz'].sha256, actualHash);
+    assert.equal(manifest.files['client.pyz'].size, pyzBytes.length);
+  });
+
+  it('verifies OAuth redirects (enabled mode) and GitHub-disabled headless fallback (disabled mode)', async () => {
+    const enabled = await startMockServer(8796, { MOCK_GITHUB_MODE: 'enabled' });
+    const disabled = await startMockServer(8795, { MOCK_GITHUB_MODE: 'disabled', MOCK_DISABLE_BOOTSTRAP: '1' });
+    try {
+      // GitHub-enabled OAuth start (303) & callback (303 -> /auth/github/account#welcome + 403 on bad state)
+      const startRes = await fetch(`${enabled.base}/auth/github/start`, { redirect: 'manual' });
+      assert.equal(startRes.status, 303);
+      assert.ok(startRes.headers.get('location')?.startsWith('https://github.com/login/oauth/authorize'));
+      const stateCookie = startRes.headers.get('set-cookie') || '';
+      assert.ok(stateCookie.includes('__Host-proofmesh_state='));
+
+      const badCb = await fetch(`${enabled.base}/auth/github/callback?state=wrong&code=abc`, { redirect: 'manual' });
+      assert.equal(badCb.status, 403);
+
+      const goodCb = await fetch(`${enabled.base}/auth/github/callback?state=mock-oauth-state&code=abc`, {
+        redirect: 'manual',
+        headers: { Cookie: '__Host-proofmesh_state=mock-oauth-state' },
+      });
+      assert.equal(goodCb.status, 303);
+      assert.equal(goodCb.headers.get('location'), '/auth/github/account#welcome');
+
+      // GitHub-disabled headless mode: /api/web/bootstrap 401 -> /api/runtime 200 (github_login:false), /auth/github/* 404
+      const bootRes = await fetch(`${disabled.base}/api/web/bootstrap`);
+      assert.equal(bootRes.status, 401);
+      const runtimeRes = await fetch(`${disabled.base}/api/runtime`);
+      assert.equal(runtimeRes.status, 200);
+      const runtime = await runtimeRes.json();
+      assert.equal(runtime.github_login, false);
+      assert.equal(runtime.api_mode, 'headless');
+      assert.equal((await fetch(`${disabled.base}/auth/github/session`)).status, 404);
+      assert.equal((await fetch(`${disabled.base}/auth/github/start`, { redirect: 'manual' })).status, 404);
+      assert.equal((await fetch(`${disabled.base}/auth/github/callback`, { redirect: 'manual' })).status, 404);
+    } finally {
+      enabled.proc.kill();
+      disabled.proc.kill();
+    }
   });
 });

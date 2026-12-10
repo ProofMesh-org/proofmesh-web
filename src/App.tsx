@@ -147,6 +147,7 @@ export default function App() {
       <BrowserRouter>
         <SessionProvider>
           <Routes>
+            <Route path="/auth/github/account" element={<AccountPage />} />
             <Route path="/account" element={<AccountPage />} />
             <Route path="/join" element={<JoinRedirect />} />
             <Route path="/join/form" element={<JoinRedirect />} />

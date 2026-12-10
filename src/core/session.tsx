@@ -19,7 +19,7 @@ import {
 } from 'react';
 import { ApiClient, errorMessage } from '@/api/client';
 import { paths, reads } from '@/api/endpoints';
-import { TOKEN_LIFETIME_MS, tokenStorageKey, type ModelCatalog } from '@/api/config';
+import { TOKEN_LIFETIME_MS, apiBase, tokenStorageKey, type ModelCatalog } from '@/api/config';
 import type { BootstrapResponse, HostHealth } from '@/api/types';
 import { POLL_INTERVAL_MS } from '@/api/config';
 import { useQuery } from './hooks';
@@ -125,32 +125,42 @@ export const BOOTSTRAP_DEFAULTS: BootstrapResponse = {
   admin_credential_configured: true,
 };
 
-async function resolveBootstrap(client: ApiClient): Promise<BootstrapResponse> {
+export async function resolveBootstrap(client: ApiClient): Promise<BootstrapResponse> {
   const pre = window.__PROOFMESH_CONFIG__?.bootstrap;
   if (pre) return { ...BOOTSTRAP_DEFAULTS, ...pre };
   try {
     const data = await reads.bootstrap(client);
     return { ...BOOTSTRAP_DEFAULTS, ...data };
   } catch {
-    /* The Host predates /api/web/bootstrap: fall back to probe endpoints. */
+    /* The Host predates /api/web/bootstrap: fall back to /api/runtime and public probes. */
   }
-  /* Older Hosts (and every Host before this contract) answer 401 for unknown
-     /api/* paths, so derive the deployment facts from public reads instead. */
-  const [session, catalog, snapshot] = await Promise.all([
-    reads.githubSession(client).catch(() => null),
+  const [runtimeInfo, catalog, snapshot] = await Promise.all([
+    reads.runtime(client).catch(() => null),
     reads.modelTiers(client).catch(() => null),
     reads.clusterLive(client, true).catch(() => null),
   ]);
+  /* Skip /auth/github/session when /api/runtime explicitly reports GitHub login disabled. */
+  const session =
+    runtimeInfo?.github_login === false
+      ? null
+      : await reads.githubSession(client).catch(() => null);
   const verifiers = (snapshot as { online?: { verifiers?: { verifier_mode?: string; mode?: string } } } | null)
     ?.online?.verifiers;
-  const runtime = (snapshot as { runtime?: { version?: string } } | null)?.runtime;
+  const liveRuntime = (snapshot as { runtime?: { version?: string } } | null)?.runtime;
+  const inferredOrigin =
+    runtimeInfo?.client_artifacts_hosted
+      ? apiBase() || (typeof location !== 'undefined' ? location.origin : null)
+      : null;
   return {
     ...BOOTSTRAP_DEFAULTS,
-    github_enabled: Boolean(session?.login),
+    github_enabled: runtimeInfo ? Boolean(runtimeInfo.github_login) : session !== null,
     github_username: session?.login ?? null,
     github_bound: Boolean(session?.bound),
-    remote_verifier: (verifiers?.verifier_mode ?? verifiers?.mode) === 'remote',
-    version: runtime?.version,
+    installer_origin: inferredOrigin,
+    remote_verifier: (runtimeInfo?.verifier_mode ?? verifiers?.verifier_mode ?? verifiers?.mode) === 'remote',
+    tokenless_workbench: runtimeInfo ? !runtimeInfo.auth_required : false,
+    metacognition: Boolean(runtimeInfo?.metacognition),
+    version: runtimeInfo?.version ?? liveRuntime?.version,
     model_catalog: catalog,
   };
 }

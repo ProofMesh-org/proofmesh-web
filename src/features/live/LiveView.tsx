@@ -31,7 +31,7 @@ function alertClass(severity: string): string {
 
 export function LiveView({ sub }: { sub: string }) {
   const api = useApi();
-  const { connected, authEpoch } = useSession();
+  const { connected, canOpenWorkbench, authEpoch } = useSession();
   const { setStatus } = useUI();
   /* 点击“查看待重规划任务”时递增，TaskProgress 收到后自动勾选筛选。 */
   const [needsReplanSignal, setNeedsReplanSignal] = useState(0);
@@ -190,7 +190,8 @@ export function LiveView({ sub }: { sub: string }) {
     ? [openTask.module_name.split('.').pop() || openTask.module_name, `${openTask.open_nodes} 个节点待认领`]
     : null;
 
-  const modeLabel = online?.verifiers?.mode === 'remote' ? '远程验证' : online?.verifiers?.mode === 'local' ? '本地验证' : '';
+  const verifierMode = online?.verifiers?.verifier_mode ?? online?.verifiers?.mode;
+  const modeLabel = verifierMode === 'remote' ? '远程验证' : verifierMode === 'local' ? '本地验证' : '';
   const backendLabel = runtime?.backend === 'mock' ? '模拟后端' : runtime?.backend || '';
 
   return (
@@ -412,7 +413,7 @@ export function LiveView({ sub }: { sub: string }) {
         <div className="observatory-grid">
           <TaskProgress
             tasks={tasks}
-            canOpenWorkbench={connected}
+            canOpenWorkbench={canOpenWorkbench}
             needsReplanSignal={needsReplanSignal}
             sourceTaskProgress={
               outcomes

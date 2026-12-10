@@ -139,15 +139,15 @@ export interface GithubRequest {
   login: string;
   github_id: number;
   member_id: string;
-  roles: string;
-  request_id?: number;
+  roles: string | string[];
+  request_id?: string | number;
 }
 
 export interface GithubBinding {
   login: string;
   github_id: number;
   member_id: string;
-  roles: string;
+  roles: string | string[];
 }
 
 export interface GithubLegacyRow {

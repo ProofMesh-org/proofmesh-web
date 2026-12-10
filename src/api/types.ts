@@ -5,6 +5,21 @@
  * snapshots that are only meaningful inside one view.
  */
 
+export interface HostRuntime {
+  service?: string;
+  version?: string;
+  api_mode?: string;
+  database_backend?: string;
+  backend?: string;
+  verifier_mode?: 'local' | 'remote' | string;
+  metacognition?: boolean;
+  public_dashboard?: boolean;
+  auth_required?: boolean;
+  github_login?: boolean;
+  client_artifacts_hosted?: boolean;
+  endpoints?: Record<string, string>;
+}
+
 export interface HostHealth {
   ok: boolean;
   backend: string;
@@ -115,6 +130,9 @@ export interface RedeemResponse {
   member_id: string;
   role: string;
   roles: string[];
+  issuer?: string | null;
+  admission?: string | null;
+  verifier_admission?: boolean | null;
   invite?: InviteRecord;
 }
 

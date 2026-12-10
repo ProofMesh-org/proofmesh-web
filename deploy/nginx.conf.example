@@ -15,8 +15,8 @@ server {
   root /srv/proofmesh-web/current;
   index index.html;
 
-  # SPA entry points: /, /account, /join, /join/form all render index.html
-  # (react-router resolves the route client-side).
+  # SPA entry points: /, /live, /status, /admin, /join, /join/form, /account and
+  # GET /auth/github/account all render index.html (react-router resolves client-side).
   location / {
     try_files $uri /index.html;
   }
@@ -30,8 +30,21 @@ server {
     add_header Cache-Control "no-store";
   }
 
-  # Host surface, unchanged from the Engine deployment: REST, MCP, GitHub session,
-  # installer, member client download, and optional update manifest.
+  # Same-origin split on /auth/github/account:
+  #   GET  /auth/github/account → Web SPA page (also handles OAuth callback #welcome)
+  #   POST /auth/github/account → ProofMesh Host JSON account handler
+  location = /auth/github/account {
+    error_page 418 = @proofmesh_host;
+    if ($request_method = POST) { return 418; }
+    try_files /index.html =404;
+  }
+
+  location @proofmesh_host {
+    include snippets/proofmesh-host.conf;
+  }
+
+  # Host surface, unchanged from the Engine deployment: REST, MCP, GitHub OAuth/session,
+  # installer scripts, member client archive/digest, and optional update manifest.
   location ^~ /api/    { include snippets/proofmesh-host.conf; }
   location = /mcp      { include snippets/proofmesh-host.conf; }
   location ^~ /auth/github/ { include snippets/proofmesh-host.conf; }

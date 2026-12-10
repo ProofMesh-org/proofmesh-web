@@ -2,6 +2,7 @@ import type { ProxyOptions } from 'vite';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
+import { authAccountBypass } from './src/api/proxy';
 
 /**
  * The React bundle is a pure static client: every byte of data comes from the
@@ -13,7 +14,6 @@ const target = process.env.VITE_API_TARGET || 'http://127.0.0.1:8799';
 
 const hostPaths = [
   '/api',
-  '/auth',
   '/mcp',
   '/install.sh',
   '/install.ps1',
@@ -22,26 +22,34 @@ const hostPaths = [
   '^/client-bundle\\.json(?:\\?|$)',
 ];
 
+function buildProxy(): Record<string, ProxyOptions> {
+  const entries: Record<string, ProxyOptions> = Object.fromEntries(
+    hostPaths.map((path) => [
+      path,
+      { target, changeOrigin: false, ws: false } as ProxyOptions,
+    ]),
+  );
+  /* Same-origin contract: GET /auth/github/account renders the Web account page,
+     while POST /auth/github/account and all other /auth/github/* routes go to Host. */
+  entries['/auth'] = {
+    target,
+    changeOrigin: false,
+    ws: false,
+    bypass: authAccountBypass,
+  };
+  return entries;
+}
+
 export default defineConfig({
   plugins: [react()],
   server: {
     port: 4173,
     strictPort: false,
-    proxy: Object.fromEntries(
-      hostPaths.map((path) => [
-        path,
-        { target, changeOrigin: false, ws: false } as ProxyOptions,
-      ]),
-    ),
+    proxy: buildProxy(),
   },
   preview: {
     port: 4174,
-    proxy: Object.fromEntries(
-      hostPaths.map((path) => [
-        path,
-        { target, changeOrigin: false, ws: false } as ProxyOptions,
-      ]),
-    ),
+    proxy: buildProxy(),
   },
   resolve: {
     alias: {
