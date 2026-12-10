@@ -141,9 +141,19 @@ export interface WorkerHardwareCpu {
 
 export interface WorkerHardwareMemory {
   total_bytes?: number | null;
+  /** null = 读不到（`/proc/meminfo` 没有 MemAvailable 或整份读不到），**键仍然存在**。
+   * 与「真实可用 0 字节」是两件事，展示层写「未知」，不能印 0。 */
   available_bytes?: number | null;
 }
 
+/** 容器 cgroup 额度。四个键一律是 `int | null`，null 的语义是**未限制或读不到**：
+ *
+ * - cgroup v2 里 `memory.max` / `cpu.max` / `pids.max` 写 `max` 表示无上限 → null；
+ * - 同一个键读不到（无该文件、整层 cgroup v1）也 → null；
+ * - cgroup v1 节点没有统一的 `cpu.max`，引擎宁可整块发 null 也不猜。
+ *
+ * 前端无法区分这两种 null，所以文案统一写「未限制 / 未知」，不能只写「未限制」。
+ */
 export interface WorkerHardwareContainer {
   memory_max_bytes?: number | null;
   cpu_quota?: number | null;
@@ -151,6 +161,9 @@ export interface WorkerHardwareContainer {
   pids_max?: number | null;
 }
 
+/** `cpu.stat` 节流计数。两个键在引擎里**总是存在**，读不到时值是 null
+ * （cgroup v1 或 cpu.stat 不可读），整块本身也可能为 null（老 Host）。
+ * 展示层对 null 写「未知」：真实节流 0 次要显示 `0`，两者不能混。 */
 export interface WorkerHardwareCpuThrottle {
   nr_throttled?: number | null;
   throttled_usec?: number | null;
@@ -158,6 +171,7 @@ export interface WorkerHardwareCpuThrottle {
 
 export interface WorkerHardwareDisk {
   total_bytes?: number | null;
+  /** null = 读不到（`shutil.disk_usage` 失败），展示层写「未知」，不是 0 字节。 */
   free_bytes?: number | null;
 }
 

@@ -42,10 +42,18 @@ function absentLabelOrUnknown(value: unknown): string {
   return value === null || value === undefined || value === '' ? NO_LIMIT_OR_UNKNOWN : UNKNOWN;
 }
 
+/** 机器侧的文本字段：读不到（引擎给 null）或类型不对，都写「未知」而不是空白。 */
 function text(value: unknown, limit: number): string {
-  if (typeof value !== 'string') return EMPTY;
+  if (typeof value !== 'string') return UNKNOWN;
   const trimmed = value.trim();
-  return trimmed ? truncate(trimmed, limit) : EMPTY;
+  return trimmed ? truncate(trimmed, limit) : UNKNOWN;
+}
+
+/** 机器侧字节数：null 表示读不到（例如 meminfo 没有 MemAvailable），显示「未知」。
+ * 「真实可用 0 字节」必须仍显示 `0 B`，两者不能混。 */
+function bytesText(value: unknown): string {
+  const n = toFiniteNumber(value);
+  return n === null || n < 0 ? UNKNOWN : formatBytes(n);
 }
 
 function countText(value: unknown): string {
@@ -85,12 +93,12 @@ export function throttledMillisText(usec: unknown): string {
 
 function mhzText(value: unknown): string {
   const n = toFiniteNumber(value);
-  return n === null ? EMPTY : `${formatInteger(n)} MHz`;
+  return n === null ? UNKNOWN : `${formatInteger(n)} MHz`;
 }
 
 function coresText(value: unknown): string {
   const n = toFiniteNumber(value);
-  return n === null ? EMPTY : `${formatInteger(n)} 核`;
+  return n === null ? UNKNOWN : `${formatInteger(n)} 核`;
 }
 
 interface HardwareRow {
@@ -116,10 +124,11 @@ function machineRows(hardware: WorkerHardware): HardwareRow[] {
   }
   rows.push(
     { label: '主频', value: mhzText(cpu.mhz) },
-    { label: '内存总量', value: formatBytes(memory.total_bytes) },
-    { label: '内存可用', value: formatBytes(memory.available_bytes) },
-    { label: '磁盘总量', value: formatBytes(disk.total_bytes) },
-    { label: '磁盘可用', value: formatBytes(disk.free_bytes) },
+    // 这四个字节数都可能是 null（读不到），统一写「未知」而不是 0 或空白。
+    { label: '内存总量', value: bytesText(memory.total_bytes) },
+    { label: '内存可用', value: bytesText(memory.available_bytes) },
+    { label: '磁盘总量', value: bytesText(disk.total_bytes) },
+    { label: '磁盘可用', value: bytesText(disk.free_bytes) },
     { label: '系统内核', value: text(system.kernel, TEXT_LIMITS.kernel) },
     { label: '发行版', value: text(system.os, TEXT_LIMITS.os) },
   );
@@ -222,7 +231,7 @@ export function NodeHardwarePanel({ workers }: { workers: PoolWorker[] }) {
         宿主机总量与容器 cgroup 额度分列展示，各自的采集时间标在节点上。本块与上方表格同页展示。仅作只读展示，不参与调度决策，也不做性能定级。
         <br />
         容器额度里的「未限制 / 未知」是同一个格子：cgroup 的 <code>max</code>（无上限）和「读不到」在引擎里都归一成空值，
-        前端无法区分，所以不写成「未限制」。
+        前端无法区分，所以不写成「未限制」。机器侧读不到的字段写「未知」，真实计数 0 仍显示 0。
       </p>
       {nodes.map((worker) => (
         <NodeHardware key={worker.worker_id} worker={worker} />

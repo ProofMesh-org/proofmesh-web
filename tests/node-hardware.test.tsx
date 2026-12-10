@@ -257,12 +257,61 @@ describe('节点硬件 · 机器总量 vs 容器额度', () => {
     expect(containerSide.textContent).not.toContain('GiB');
     expect(machine.textContent).not.toContain('未限制');
 
-    // 拿不到的机器字段保持既有“—”占位；没有物理核就不显示这一行
-    expect(rowValue(machine, '内存可用')).toBe('—');
-    expect(rowValue(machine, '磁盘可用')).toBe('—');
+    // 拿不到的机器字段写「未知」而不是 0 或空白（引擎对读不到的值给 null，
+    // 与「真实 0」必须能区分）；没有物理核就不显示这一行。
+    expect(rowValue(machine, '内存可用')).toBe(UNKNOWN);
+    expect(rowValue(machine, '磁盘可用')).toBe(UNKNOWN);
     expect(rowValue(machine, '物理核')).toBeNull();
-    expect(rowValue(machine, '主频')).toBe('—');
+    expect(rowValue(machine, '主频')).toBe(UNKNOWN);
     expect(container.textContent).not.toMatch(/undefined|null|\[object Object\]/);
+  });
+
+  it('shows 未知 for unreadable counters but keeps real zeros as 0', () => {
+    // 引擎 HW-1 口径：cpu_throttle 与 memory.available_bytes 的键始终存在，cgroup v2
+    // 不可用或读不到时值为 null。「读不到」与「真实 0」必须能区分开。
+    const unreadable: WorkerHardware = {
+      ...LIMITED,
+      memory: { total_bytes: 68_719_476_736, available_bytes: null },
+      cpu_throttle: { nr_throttled: null, throttled_usec: null },
+    };
+    const missing = render(
+      <NodeHardwarePanel workers={[worker({ hardware: unreadable, hardware_at: STAMP })]} />,
+    );
+    const missingTables = hardwareTables(missing.container);
+    expect(rowValue(missingTables.machine, '内存可用')).toBe(UNKNOWN);
+    expect(rowValue(missingTables.machine, '内存总量')).toBe('64 GiB');
+    expect(rowValue(missingTables.containerSide, 'cpu.stat 节流次数')).toBe(UNKNOWN);
+    expect(rowValue(missingTables.containerSide, 'cpu.stat 节流时长')).toBe(UNKNOWN);
+    // 不得把「读不到」印成 0 或 0 ms。
+    expect(rowValue(missingTables.containerSide, 'cpu.stat 节流次数')).not.toBe('0');
+    expect(rowValue(missingTables.machine, '内存可用')).not.toBe('0 B');
+    expect(missing.container.textContent).not.toMatch(/undefined|null|NaN|\[object Object\]/);
+    cleanup();
+
+    // 整块 cpu_throttle 为 null（老 Host）同样写未知。
+    const noBlock = render(
+      <NodeHardwarePanel workers={[worker({ hardware: { ...LIMITED, cpu_throttle: null }, hardware_at: STAMP })]} />,
+    );
+    const noBlockSide = hardwareTables(noBlock.container).containerSide;
+    expect(rowValue(noBlockSide, 'cpu.stat 节流次数')).toBe(UNKNOWN);
+    expect(rowValue(noBlockSide, 'cpu.stat 节流时长')).toBe(UNKNOWN);
+    cleanup();
+
+    // 同一台机器上真实的 0 次节流仍然是 0（对照组，证明上面的「未知」不是把 0 抹掉）。
+    const realZero = render(
+      <NodeHardwarePanel
+        workers={[
+          worker({
+            hardware: { ...LIMITED, cpu_throttle: { nr_throttled: 0, throttled_usec: 0 } },
+            hardware_at: STAMP,
+          }),
+        ]}
+      />,
+    );
+    const realZeroSide = hardwareTables(realZero.container).containerSide;
+    expect(rowValue(realZeroSide, 'cpu.stat 节流次数')).toBe('0');
+    expect(rowValue(realZeroSide, 'cpu.stat 节流时长')).toBe('0 ms');
+    cleanup();
   });
 
   it('keeps a known cpu quota and marks the missing period unknown, and vice versa', () => {
@@ -332,13 +381,13 @@ describe('节点硬件 · 机器总量 vs 容器额度', () => {
     );
     const { machine, containerSide } = hardwareTables(coerced.container);
 
-    expect(rowValue(machine, 'CPU 型号')).toBe('—'); // 非字符串不硬转
+    expect(rowValue(machine, 'CPU 型号')).toBe(UNKNOWN); // 非字符串不硬转
     expect(rowValue(machine, '逻辑核')).toBe('8 核'); // 数字字符串按同一口径转换
     expect(rowValue(machine, '内存总量')).toBe('64 GiB');
-    expect(rowValue(machine, '内存可用')).toBe('—'); // NaN
-    expect(rowValue(machine, '磁盘总量')).toBe('—'); // Infinity
-    expect(rowValue(machine, '磁盘可用')).toBe('—'); // 负数
-    expect(rowValue(machine, '发行版')).toBe('—'); // null
+    expect(rowValue(machine, '内存可用')).toBe(UNKNOWN); // NaN
+    expect(rowValue(machine, '磁盘总量')).toBe(UNKNOWN); // Infinity
+    expect(rowValue(machine, '磁盘可用')).toBe(UNKNOWN); // 负数
+    expect(rowValue(machine, '发行版')).toBe(UNKNOWN); // null
 
     expect(rowValue(containerSide, 'memory.max')).toBe('32 GiB');
     // 关键一条：quota 认得出来，period=0 不合法 → 标未知，而不是整格「未限制」。
