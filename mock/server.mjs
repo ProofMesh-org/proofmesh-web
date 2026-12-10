@@ -230,6 +230,24 @@ function unlimitedHardware() {
   };
 }
 
+/* HW-4：硬件是设备指纹，引擎按 scope 裁剪（verifier_pool.hardware_visible）：
+ * 匿名/公开视角一个 hardware 键都没有，管理员看全部，普通成员只看自己的节点。
+ * mock 按同一规则裁剪，否则任何 token 都能看到别人的机器规格，开发时看不出
+ * 「无权限 → 整节隐藏」这条真实路径。 */
+function hardwareVisible(worker, me) {
+  if (!me) return false;
+  if (me.role === 'admin') return true;
+  return worker.member_id != null && worker.member_id === me.member_id;
+}
+
+/** 看不见的节点连键都不发（不是 null），与引擎一致。 */
+function withoutHardware(worker) {
+  const visible = { ...worker };
+  delete visible.hardware;
+  delete visible.hardware_at;
+  return visible;
+}
+
 function clusterSnapshot() {
   const tasks = STATE.tasks;
   const members = ['ada', 'bob', 'lin', 'vera', 'chen', 'dana', 'eli', 'fay', 'gus', 'hana', 'ivan', 'jo'];
@@ -545,6 +563,9 @@ function route(request, response, url, body) {
       ...(modelId ? { classification: { model_id: modelId, tier } } : {}),
     });
   }
+  /* 大屏快照按「匿名公开视角」的形态回：worker 明细在 leaderboards.verifiers，
+   * 且不含任何硬件字段（HW-4 红线）。真实 Host 对已认证管理员会把硬件随
+   * leaderboards.verifiers 下发，但 mock 一律按公开形态回，宁少不漏。 */
   if (path === '/api/cluster/live') return json(response, 200, clusterSnapshot());
   if (path === '/api/leaderboard') {
     const snapshot = clusterSnapshot();
@@ -558,15 +579,18 @@ function route(request, response, url, body) {
   }
   if (path === '/api/verifiers') {
     if (!me) return json(response, 401, { error: '缺少 Bearer 令牌' });
+    const workers = [
+      { worker_id: 'worker-01', status: 'ONLINE', backend: 'mock', member_id: 'vera', active_jobs: 1, max_concurrency: 4, jobs_completed: 120, jobs_failed: 3, total_compile_ms: 112800, trusted: true, capabilities: { only_own: false }, hardware: sampleHardware(), hardware_at: now() - 45 },
+      { worker_id: 'worker-02', status: 'ONLINE', backend: 'lean', member_id: 'chen', active_jobs: 0, max_concurrency: 2, jobs_completed: 41, jobs_failed: 6, total_compile_ms: 86100, trusted: false, capabilities: { only_own: true }, hardware: unlimitedHardware(), hardware_at: now() - 900 },
+      /* 老 Host / 匿名视角：没有 hardware 键，前端必须整节隐藏。 */
+      { worker_id: 'worker-03', status: 'STALE', backend: 'lean', member_id: 'lin', active_jobs: 0, max_concurrency: 1, jobs_completed: 0, jobs_failed: 0, total_compile_ms: 0, trusted: false, capabilities: { only_own: true } },
+    ];
     return json(response, 200, {
       verifier_mode: 'local',
       jobs: { QUEUED: 2, CLAIMED: 1, DONE: 42, FAILED: 3, EXPIRED: 0 },
-      workers: [
-        { worker_id: 'worker-01', status: 'ONLINE', backend: 'mock', member_id: 'vera', active_jobs: 1, max_concurrency: 4, jobs_completed: 120, jobs_failed: 3, total_compile_ms: 112800, trusted: true, capabilities: { only_own: false }, hardware: sampleHardware(), hardware_at: now() - 45 },
-        { worker_id: 'worker-02', status: 'ONLINE', backend: 'lean', member_id: 'chen', active_jobs: 0, max_concurrency: 2, jobs_completed: 41, jobs_failed: 6, total_compile_ms: 86100, trusted: false, capabilities: { only_own: true }, hardware: unlimitedHardware(), hardware_at: now() - 900 },
-        /* 老 Host / 匿名视角：没有 hardware 键，前端必须整节隐藏。 */
-        { worker_id: 'worker-03', status: 'STALE', backend: 'lean', member_id: 'lin', active_jobs: 0, max_concurrency: 1, jobs_completed: 0, jobs_failed: 0, total_compile_ms: 0, trusted: false, capabilities: { only_own: true } },
-      ],
+      // 用 dev-admin（ada）看全部；dev-verifier（vera）只看到 worker-01；
+      // dev-prover（bob）一个都看不到，用来复现「无权限 → 整节隐藏」。
+      workers: workers.map((worker) => (hardwareVisible(worker, me) ? worker : withoutHardware(worker))),
     });
   }
 

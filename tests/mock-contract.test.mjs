@@ -102,6 +102,29 @@ describe('bootstrap & public reads', () => {
     assert.ok(reused, 'a matching If-None-Match must answer 304');
   });
 
+  it('never carries hardware in the anonymous cluster snapshot (HW-4)', async () => {
+    // 红线回归：匿名大屏一个 hardware 字样都不能有。硬件是设备指纹，只能出现在
+    // /api/verifiers（按 scope 裁剪）里，不能漏进公开快照。
+    const response = await fetch(`${BASE}/api/cluster/live`);
+    const raw = await response.text();
+    assert.equal(response.status, 200);
+    assert.ok(!raw.includes('hardware'), 'anonymous cluster snapshot leaked a hardware key');
+    assert.ok(!raw.includes('hardware_at'), 'anonymous cluster snapshot leaked hardware_at');
+
+    const snapshot = JSON.parse(raw);
+    // 结构上也再查一遍：worker 明细挂在 leaderboards.verifiers，而不是
+    // online.verifiers.workers（那个键不存在）。
+    assert.ok(Array.isArray(snapshot.leaderboards?.verifiers));
+    assert.ok(!('workers' in (snapshot.online?.verifiers ?? {})));
+    for (const worker of snapshot.leaderboards.verifiers) {
+      assert.ok(!('hardware' in worker), `${worker.worker_id} exposed hardware anonymously`);
+      assert.ok(!('hardware_at' in worker), `${worker.worker_id} exposed hardware_at anonymously`);
+    }
+    // 匿名读不到受保护的 pool 端点。
+    const denied = await get('/api/verifiers', null);
+    assert.equal(denied.status, 401);
+  });
+
   it('rejects protected reads without a token', async () => {
     const { status, body } = await get('/api/health', null);
     assert.equal(status, 401);
@@ -153,6 +176,25 @@ describe('workbench reads', () => {
       pool.body.workers.some((worker) => !('hardware' in worker)),
       'mock keeps an old-Host worker without hardware',
     );
+  });
+
+  it('scopes node hardware to the caller like verifier_pool.hardware_visible', async () => {
+    // 管理员看全部；成员只看自己节点的硬件；别人的节点连键都不发（不是 null）。
+    const admin = await get('/api/verifiers');
+    assert.deepEqual(
+      admin.body.workers.map((worker) => (worker.hardware ? worker.worker_id : null)),
+      ['worker-01', 'worker-02', null],
+    );
+
+    const own = await get('/api/verifiers', 'dev-verifier'); // vera 拥有 worker-01
+    const byId = new Map(own.body.workers.map((worker) => [worker.worker_id, worker]));
+    assert.ok(byId.get('worker-01').hardware, 'a member must still see their own hardware');
+    assert.equal(typeof byId.get('worker-01').hardware_at, 'number');
+    assert.ok(!('hardware' in byId.get('worker-02')), 'a member must not see another member hardware');
+    assert.ok(!('hardware_at' in byId.get('worker-02')));
+
+    const stranger = await get('/api/verifiers', 'dev-prover'); // bob 不拥有任何 worker
+    assert.ok(stranger.body.workers.every((worker) => !('hardware' in worker)));
   });
 
   it('hides merged proofs from non-planners', async () => {
