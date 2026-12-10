@@ -16,7 +16,7 @@
     "test:api": "node --test tests/mock-contract.test.mjs"
   },
   "dependencies": {
-    "katex": "^0.16.22",
+    "katex": "^0.19.1",
     "markdown-it": "^14.1.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
