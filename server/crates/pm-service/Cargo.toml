@@ -1,0 +1,11 @@
+[package]
+name = "pm-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+pm-data = { path = "../pm-data" }
+pm-model = { path = "../pm-model" }
+serde_json.workspace = true
