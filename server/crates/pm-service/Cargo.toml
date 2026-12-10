@@ -9,3 +9,4 @@ async-trait.workspace = true
 pm-data = { path = "../pm-data" }
 pm-model = { path = "../pm-model" }
 serde_json.workspace = true
+tokio = { version = "1", features = ["macros", "sync", "time"] }
