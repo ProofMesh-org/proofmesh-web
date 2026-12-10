@@ -39,25 +39,15 @@ struct Cli {
 
 /// Placeholder service wiring for Phase 0 skeleton until pm-data/pm-service implementations land.
 struct StubServices {
-    config: RuntimeConfig,
+    _config: RuntimeConfig,
 }
 
 #[async_trait]
 impl BootstrapService for StubServices {
     async fn bootstrap(&self, _auth: &AuthIdentity) -> Result<BootstrapPayload, DomainError> {
-        Ok(BootstrapPayload {
-            github_enabled: self.config.github_enabled,
-            github_username: None,
-            github_bound: false,
-            installer_origin: self.config.installer_origin.clone(),
-            remote_verifier: self.config.remote_verifier,
-            tokenless_workbench: self.config.tokenless_workbench,
-            metacognition: self.config.metacognition,
-            admin_credential_configured: self.config.admin_credential_configured,
-            version: Some(env!("CARGO_PKG_VERSION").to_string()),
-            model_catalog: None,
-            client_adapters: None,
-        })
+        Err(DomainError::ServiceUnavailable(
+            "upstream host gateway not yet wired".into(),
+        ))
     }
 
     async fn health(&self, _auth: &AuthIdentity) -> Result<HostHealth, DomainError> {
@@ -198,7 +188,7 @@ async fn main() {
         admin_credential_configured: false,
     };
 
-    let services = Arc::new(StubServices { config });
+    let services = Arc::new(StubServices { _config: config });
     let state = AppState {
         bootstrap: services.clone(),
         live: services.clone(),

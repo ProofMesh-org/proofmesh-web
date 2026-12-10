@@ -53,11 +53,12 @@ impl IntoResponse for HttpError {
             DomainError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg, None),
             DomainError::Conflict(msg) => (StatusCode::CONFLICT, msg, None),
             DomainError::RateLimited(msg) => (StatusCode::TOO_MANY_REQUESTS, msg, None),
-            DomainError::ServiceUnavailable(msg) => (
+            DomainError::ReloadPending(msg) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 msg,
                 Some("pending".to_string()),
             ),
+            DomainError::ServiceUnavailable(msg) => (StatusCode::SERVICE_UNAVAILABLE, msg, None),
             DomainError::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg, None),
         };
         (
@@ -196,8 +197,47 @@ mod tests {
         let resp = HttpError(DomainError::Unauthorized("missing token".into())).into_response();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 
-        let resp = HttpError(DomainError::ServiceUnavailable("reloading".into())).into_response();
+        let resp = HttpError(DomainError::ReloadPending("reloading".into())).into_response();
         assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let resp = HttpError(DomainError::ServiceUnavailable("unwired".into())).into_response();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn unwired_bootstrap_returns_503() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let svc = Arc::new(DummyServices);
+        let router = build_router(AppState {
+            bootstrap: svc.clone(),
+            live: svc.clone(),
+            workbench: svc.clone(),
+            admin: svc.clone(),
+            account: svc.clone(),
+            mcp: svc,
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let mut stream = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        stream
+            .write_all(
+                b"GET /api/web/bootstrap HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .expect("write");
+        let mut buf = String::new();
+        stream.read_to_string(&mut buf).await.expect("read");
+        server.abort();
+
+        assert!(buf.starts_with("HTTP/1.1 503 Service Unavailable"), "{buf}");
+        assert!(!buf.contains("reload_status"), "{buf}");
     }
 
     #[test]

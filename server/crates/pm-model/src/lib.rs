@@ -193,6 +193,8 @@ pub enum DomainError {
     Conflict(String),
     #[error("rate limited: {0}")]
     RateLimited(String),
+    #[error("reload pending: {0}")]
+    ReloadPending(String),
     #[error("service unavailable: {0}")]
     ServiceUnavailable(String),
     #[error("internal error: {0}")]
@@ -207,9 +209,8 @@ impl From<DataError> for DomainError {
             DataError::NotFound(msg) => Self::NotFound(msg),
             DataError::Conflict(msg) => Self::Conflict(msg),
             DataError::RateLimited(msg) => Self::RateLimited(msg),
-            DataError::ReloadPending(msg) | DataError::UpstreamUnavailable(msg) => {
-                Self::ServiceUnavailable(msg)
-            }
+            DataError::ReloadPending(msg) => Self::ReloadPending(msg),
+            DataError::UpstreamUnavailable(msg) => Self::ServiceUnavailable(msg),
             DataError::UpstreamTimeout(msg)
             | DataError::InvalidResponse(msg)
             | DataError::Internal(msg) => Self::Internal(msg),
@@ -225,7 +226,11 @@ mod tests {
     fn data_error_maps_to_domain_error() {
         assert_eq!(
             DomainError::from(DataError::ReloadPending("pending".into())),
-            DomainError::ServiceUnavailable("pending".into())
+            DomainError::ReloadPending("pending".into())
+        );
+        assert_eq!(
+            DomainError::from(DataError::UpstreamUnavailable("down".into())),
+            DomainError::ServiceUnavailable("down".into())
         );
         assert_eq!(
             DomainError::from(DataError::Unauthorized("bad token".into())),
