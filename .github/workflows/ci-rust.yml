@@ -1,0 +1,38 @@
+name: Rust BFF CI
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - "server/**"
+      - ".github/workflows/ci-rust.yml"
+  pull_request:
+    paths:
+      - "server/**"
+      - ".github/workflows/ci-rust.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server -> target
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Check crate layer boundaries
+        run: python3 scripts/check-layers.py
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run tests
+        run: cargo test --workspace
