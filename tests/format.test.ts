@@ -42,9 +42,11 @@ describe('format helpers', () => {
     expect(fromDateTimeLocal(local)).toBe(stamp);
   });
 
-  it('formats unix seconds as a locale timestamp', () => {
+  it('formats unix seconds using the local calendar year', () => {
     expect(formatTimestamp(0)).toBe('—');
-    expect(formatTimestamp(1_767_225_600)).toMatch(/2026/);
+    const localNewYear = new Date(2026, 0, 1).getTime() / 1000;
+    expect(formatTimestamp(localNewYear - 1)).toMatch(/\b2025\b/);
+    expect(formatTimestamp(localNewYear)).toMatch(/\b2026\b/);
   });
 
   it('splits module names at the last dot', () => {
