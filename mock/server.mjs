@@ -9,12 +9,19 @@
  * Run:  node mock/server.mjs [--port 8799]
  * Auth: any request with `Authorization: Bearer <token>` is accepted.
  *       `dev-admin` → admin+planner, `dev-prover` → prover, `dev-verifier` → verifier.
+ *
+ * BRK-5: `/api/health` serves `planner_can_approve_replan` (the Engine's new name).
+ *       `MOCK_LEGACY_HEALTH=1 node mock/server.mjs` serves the pre-BRK-5
+ *       `allow_agent_approve_replan` instead, to exercise the console's
+ *       one-release compatibility path against an "unupgraded Host".
  */
 
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 
 const PORT = Number(process.argv.includes('--port') ? process.argv[process.argv.indexOf('--port') + 1] : process.env.PORT || 8799);
+/** BRK-5 旧字段模式：模拟尚未升级、仍返回 allow_agent_approve_replan 的 Host。 */
+const LEGACY_HEALTH_FIELD = process.env.MOCK_LEGACY_HEALTH === '1';
 const HOST_STARTED_AT = Math.floor(Date.now() / 1000) - 5 * 3600 - 17 * 60;
 
 const TOKENS = {
@@ -545,7 +552,9 @@ function route(request, response, url, body) {
       role: me.role,
       roles: me.roles,
       member_id: me.member_id,
-      allow_agent_approve_replan: me.roles.includes('admin'),
+      ...(LEGACY_HEALTH_FIELD
+        ? { allow_agent_approve_replan: me.roles.includes('admin') }
+        : { planner_can_approve_replan: me.roles.includes('admin') }),
       allow_planner_adopt: me.roles.includes('planner') || me.roles.includes('admin'),
       planner_configures_exploration: me.roles.includes('admin'),
     });

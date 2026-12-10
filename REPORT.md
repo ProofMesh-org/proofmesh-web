@@ -248,9 +248,11 @@ Engine 的 `update()` 是「一个 15s 轮询重渲染全部」，React 侧改�
 {"ok":true,"backend":"mock","version":"3.0.0-mock","tools_fingerprint":"0f1e…",
  "l1_sandbox":"none","unsafe_host_l1":false,"verifier_mode":"local",
  "role":"admin","roles":["admin","planner"],"member_id":"ada",
- "allow_agent_approve_replan":true,"allow_planner_adopt":true,
+ "planner_can_approve_replan":true,"allow_planner_adopt":true,
  "planner_configures_exploration":true}
 ```
+
+> BRK-5：Engine 把 `allow_agent_approve_replan` 改名为 `planner_can_approve_replan`（不留别名）。前端优先读新字段，仍兼容旧字段一个版本（见 §8 第 7 条）；`mock/server.mjs` 默认返回新字段，`MOCK_LEGACY_HEALTH=1` 可复现旧 Host 响应。
 
 用途：身份徽标（`roles.join('+') · member_id · backend`）、角色门禁（verifier 角色没有任务列表）、提案审批权限、探索开关权限、Host 版本（更新横幅）。
 
@@ -525,6 +527,7 @@ node --test tests/mock-contract.test.mjs
 4. **无浏览器 e2e 自动化**：仓库内是单元测试 + mock 契约测试 + 手工截图；Playwright 未引入（避免额外 100 MB 浏览器下载）。
 5. **MCP 工具目录**：前端不提供 `tools/list` 浏览界面（Engine 也没有）；只在探索面板按名调用 4 个工具。
 6. **受保护视图需要成员令牌**：真实 dev Host 对 /api/health、/api/tasks 等返回 401，联调只覆盖了公共只读视图（§7.4）。GitHub 设备授权流由后端页面完成（`/auth/github/start` 跳转），前端只负责入口与个人中心；`/auth/github/callback` 不经过 SPA。
+7. **BRK-5 审批字段的兼容窗口**：Engine 把 `/api/health` 的 `allow_agent_approve_replan` 改名为 `planner_can_approve_replan` 且不留别名；控制台用 `health.planner_can_approve_replan ?? health.allow_agent_approve_replan ?? false` 读，兼容旧 Host 一个版本，下一个大版本删除旧字段分支。窗口内未用真实旧版 Host 联调，只由单测与 `MOCK_LEGACY_HEALTH=1` 的 mock 覆盖。
 
 ---
 

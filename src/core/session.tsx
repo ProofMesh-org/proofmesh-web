@@ -350,6 +350,23 @@ export function canManageTask(
   return owner === (memberId ?? health.member_id);
 }
 
+/**
+ * 提案审批（「采纳重拆 / 拒绝」）入口是否可见。
+ *
+ * BRK-5：Engine 把 `allow_agent_approve_replan` 改名为
+ * `planner_can_approve_replan`，且没有留别名。客户端优先读新字段，并在一个
+ * 版本内回退到旧字段，避免滚动升级期间（新控制台 + 旧 Host）静默丢失入口。
+ * 两个字段都缺时按 false 处理，不报错。
+ */
+export function canApproveProposals(health: HostHealth | null | undefined): boolean {
+  if (!health) return false;
+  return Boolean(
+    health.role === 'admin' ||
+      health.member_id === null ||
+      (health.planner_can_approve_replan ?? health.allow_agent_approve_replan ?? false),
+  );
+}
+
 /** Engine `canOpenWorkbench` also honours the tokenless-workbench deployment flag. */
 export function workbenchAllowed(connected: boolean, tokenless: boolean): boolean {
   return connected || tokenless;

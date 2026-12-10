@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useApi, useSession, canManageTask } from '@/core/session';
+import { useApi, useSession, canApproveProposals, canManageTask } from '@/core/session';
 import { POLL_INTERVAL_MS } from '@/api/config';
 import { commands, reads } from '@/api/endpoints';
 import { errorMessage, type ApiError } from '@/api/client';
@@ -528,9 +528,7 @@ export function WorkbenchView({ taskId }: { taskId: string }) {
               proposals={task.pending_proposals || []}
               nodes={nodes}
               canManage={canManage}
-              canApprove={Boolean(
-                health && (health.role === 'admin' || health.member_id === null || health.allow_agent_approve_replan),
-              )}
+              canApprove={canApproveProposals(health)}
               onRefresh={() => taskQuery.refresh()}
             />
             <RunsPanel runs={runsQuery.data ?? []} />

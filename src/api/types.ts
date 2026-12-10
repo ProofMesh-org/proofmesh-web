@@ -16,6 +16,9 @@ export interface HostHealth {
   role: string;
   roles: string[];
   member_id: string | null;
+  /** BRK-5：Engine 已把审批字段改名为 planner_can_approve_replan（不留别名）。 */
+  planner_can_approve_replan?: boolean;
+  /** 旧 Host 在滚动升级窗口内仍会返回；下一个大版本移除。 */
   allow_agent_approve_replan?: boolean;
   allow_planner_adopt?: boolean;
   planner_configures_exploration?: boolean;

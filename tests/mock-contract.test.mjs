@@ -14,12 +14,16 @@ import { dirname, resolve } from 'node:path';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 8798;
 const BASE = `http://127.0.0.1:${PORT}`;
+/* BRK-5：另起一个 MOCK_LEGACY_HEALTH=1 的实例，验证旧 Host 响应形状仍可被覆盖。 */
+const LEGACY_PORT = 8797;
+const LEGACY_BASE = `http://127.0.0.1:${LEGACY_PORT}`;
 let child;
+let legacyChild;
 
-async function waitForServer() {
+async function waitForServer(base = BASE) {
   for (let attempt = 0; attempt < 60; attempt += 1) {
     try {
-      const response = await fetch(`${BASE}/api/web/bootstrap`);
+      const response = await fetch(`${base}/api/web/bootstrap`);
       if (response.ok) return;
     } catch {
       /* not up yet */
@@ -50,10 +54,18 @@ before(async () => {
     cwd: ROOT,
     stdio: 'ignore',
   });
-  await waitForServer();
+  legacyChild = spawn(process.execPath, ['mock/server.mjs', '--port', String(LEGACY_PORT)], {
+    cwd: ROOT,
+    stdio: 'ignore',
+    env: { ...process.env, MOCK_LEGACY_HEALTH: '1' },
+  });
+  await Promise.all([waitForServer(), waitForServer(LEGACY_BASE)]);
 });
 
-after(() => child?.kill());
+after(() => {
+  child?.kill();
+  legacyChild?.kill();
+});
 
 describe('bootstrap & public reads', () => {
   it('exposes the deployment flags the console needs', async () => {
@@ -129,6 +141,22 @@ describe('bootstrap & public reads', () => {
     const { status, body } = await get('/api/health', null);
     assert.equal(status, 401);
     assert.ok(body.error);
+  });
+
+  it('serves the BRK-5 approval flag and keeps the legacy switch', async () => {
+    const current = await get('/api/health');
+    assert.equal(current.status, 200);
+    assert.equal(current.body.planner_can_approve_replan, true);
+    assert.equal('allow_agent_approve_replan' in current.body, false);
+    const prover = await get('/api/health', 'dev-prover');
+    assert.equal(prover.body.planner_can_approve_replan, false);
+
+    const legacyResponse = await fetch(`${LEGACY_BASE}/api/health`, {
+      headers: { Authorization: 'Bearer dev-admin' },
+    });
+    const legacy = await legacyResponse.json();
+    assert.equal(legacy.allow_agent_approve_replan, true);
+    assert.equal('planner_can_approve_replan' in legacy, false);
   });
 
   it('returns the catalog for the tier guide', async () => {
