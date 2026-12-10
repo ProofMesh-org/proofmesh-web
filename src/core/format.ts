@@ -104,6 +104,28 @@ export function formatMegabytes(value: unknown): string {
   return `${formatNumber(n, 1)} MB`;
 }
 
+const BYTE_UNITS: ReadonlyArray<string> = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+
+/**
+ * Bytes → binary unit label ("512 B", "1.5 KiB", "15.6 GiB").
+ *
+ * Hardware totals arrive as raw byte counts (HW-1); the node detail reads them as
+ * GiB/TiB so a 32 GiB machine does not print as 34359738368. Negative and
+ * non-finite inputs stay "—" like every other formatter here.
+ */
+export function formatBytes(value: unknown, digits = 1): string {
+  if (value === null || value === undefined || value === '') return EMPTY;
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n) || n < 0) return EMPTY;
+  let unitIndex = 0;
+  let scaled = n;
+  while (scaled >= 1024 && unitIndex < BYTE_UNITS.length - 1) {
+    scaled /= 1024;
+    unitIndex += 1;
+  }
+  return `${formatNumber(scaled, digits)} ${BYTE_UNITS[unitIndex]}`;
+}
+
 /** Unix seconds (Host convention) → local locale string. */
 export function formatTimestamp(seconds: unknown): string {
   const n = typeof seconds === 'number' ? seconds : Number(seconds);

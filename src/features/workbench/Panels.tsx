@@ -19,6 +19,7 @@ import { LeanBlock } from '@/components/LeanBlock';
 import { MarkdownBody, MarkdownEditor } from '@/components/MarkdownPreview';
 import { solvabilityTitle } from '@/components/Solvability';
 import { formatInteger, formatTimestamp, utf8Bytes } from '@/core/format';
+import { NodeHardwarePanel } from './NodeHardware';
 import type {
   Credits,
   DispatchQueue,
@@ -781,6 +782,7 @@ export function PoolPanel({ pool }: { pool: VerifierPool | null }) {
         onPage={pager.setPage}
         onSize={pager.changeSize}
       />
+      <NodeHardwarePanel workers={workers} />
     </section>
   );
 }

@@ -5,6 +5,8 @@
  * protected Host returns a redacted public snapshot when anonymous.
  */
 
+import type { WorkerHardwareFields } from '@/api/types';
+
 export interface RoleCounts {
   planner: number;
   prover: number;
@@ -27,9 +29,19 @@ export interface LiveVerifiersInfo {
   total_slots: number;
   jobs?: Record<string, number>;
   online_workers?: number;
+  /** Worker objects leaked into the public snapshot; hardware is stripped there. */
+  workers?: LiveVerifierWorker[];
   build_details?: Array<Record<string, unknown>>;
   queue_metrics?: Record<string, Record<string, Record<string, number>>>;
   capacity?: Record<string, Record<string, number>>;
+}
+
+/** Hardware-bearing worker shape under `online.verifiers.workers`. */
+export interface LiveVerifierWorker extends WorkerHardwareFields {
+  worker_id: string;
+  status?: string;
+  backend?: string;
+  member_id?: string | null;
 }
 
 export interface LiveOnline {
@@ -85,7 +97,7 @@ export interface LeaderboardMember {
   self_reported_tokens: number;
 }
 
-export interface WorkerRow {
+export interface WorkerRow extends WorkerHardwareFields {
   status: string;
   worker_id: string;
   member_id?: string | null;

@@ -115,4 +115,72 @@ export interface RedeemResponse {
   invite?: InviteRecord;
 }
 
+/* ------------------------------ worker hardware ---------------------------
+ *
+ * HW-1..HW-5: a verifier worker may report its machine and its cgroup quota.
+ * The keys appear on worker objects from `GET /api/verifiers` (`workers[]`) and
+ * from `GET /api/cluster/live` (`online.verifiers.workers[]`) only when the
+ * caller is an admin or the worker's own member — the anonymous public snapshot
+ * carries no hardware at all (HW-4), so every field here is optional and the
+ * whole block may be missing on older Hosts.
+ *
+ * `memory.total_bytes` and `disk.total_bytes` are the *machine* totals;
+ * `container.*` is what the worker's container actually got from cgroup. They
+ * are different quantities and are displayed separately (HW-5); nothing in the
+ * console derives a score, a weight or a schedule from either.
+ */
+
+export interface WorkerHardwareCpu {
+  model?: string | null;
+  arch?: string | null;
+  logical_cores?: number | null;
+  physical_cores?: number | null;
+  mhz?: number | null;
+}
+
+export interface WorkerHardwareMemory {
+  total_bytes?: number | null;
+  available_bytes?: number | null;
+}
+
+export interface WorkerHardwareContainer {
+  memory_max_bytes?: number | null;
+  cpu_quota?: number | null;
+  cpu_period?: number | null;
+  pids_max?: number | null;
+}
+
+export interface WorkerHardwareCpuThrottle {
+  nr_throttled?: number | null;
+  throttled_usec?: number | null;
+}
+
+export interface WorkerHardwareDisk {
+  total_bytes?: number | null;
+  free_bytes?: number | null;
+}
+
+export interface WorkerHardwareSystem {
+  kernel?: string | null;
+  os?: string | null;
+}
+
+export interface WorkerHardware {
+  collected_at?: number | null;
+  cpu?: WorkerHardwareCpu | null;
+  memory?: WorkerHardwareMemory | null;
+  container?: WorkerHardwareContainer | null;
+  cpu_throttle?: WorkerHardwareCpuThrottle | null;
+  disk?: WorkerHardwareDisk | null;
+  system?: WorkerHardwareSystem | null;
+}
+
+/** Optional hardware pair attached to a worker object; both keys are absent when
+ * the Host does not collect hardware or the caller may not see this node. */
+export interface WorkerHardwareFields {
+  hardware?: WorkerHardware | null;
+  /** float unix seconds — when the worker last collected the snapshot. */
+  hardware_at?: number | null;
+}
+
 export type Json = Record<string, unknown>;

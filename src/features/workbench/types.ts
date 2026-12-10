@@ -1,6 +1,7 @@
 /* Shapes read by 任务工作台 (`GET /api/tasks/<id>` and friends). */
 
 import type { SolvabilityInfo } from '@/components/Solvability';
+import type { WorkerHardwareFields } from '@/api/types';
 
 export interface HypothesisChange {
   kind: 'added' | 'removed' | 'weakened' | string;
@@ -166,10 +167,13 @@ export interface VerificationRow {
   peak_rss_mb?: number | null;
 }
 
-export interface PoolWorker {
+/** One verifier node. `hardware` / `hardware_at` are described in
+ * src/api/types.ts and stay absent for anonymous callers and older Hosts. */
+export interface PoolWorker extends WorkerHardwareFields {
   worker_id: string;
   status: string;
   backend?: string;
+  member_id?: string | null;
   active_jobs: number;
   max_concurrency: number;
   jobs_completed: number;

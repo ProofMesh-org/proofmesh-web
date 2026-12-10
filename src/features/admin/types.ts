@@ -1,6 +1,7 @@
 /* Admin overview payloads (GET /api/admin/overview). */
 
 import type { ClusterAlert, LiveRuntime, LiveOnline, LiveOutcomes } from '../live/types';
+import type { WorkerHardwareFields } from '@/api/types';
 
 export interface SettingControl {
   key: string;
@@ -97,7 +98,7 @@ export interface WorkerSelfcheck {
   checks?: Record<string, WorkerSelfcheckCheck | null> | null;
 }
 
-export interface AdminWorker {
+export interface AdminWorker extends WorkerHardwareFields {
   worker_id?: string | null;
   status?: string | null;
   trusted?: boolean | null;
