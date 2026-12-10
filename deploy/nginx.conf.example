@@ -31,13 +31,14 @@ server {
   }
 
   # Host surface, unchanged from the Engine deployment: REST, MCP, GitHub session,
-  # installer and member client download.
+  # installer, member client download, and optional update manifest.
   location ^~ /api/    { include snippets/proofmesh-host.conf; }
   location = /mcp      { include snippets/proofmesh-host.conf; }
   location ^~ /auth/github/ { include snippets/proofmesh-host.conf; }
   location = /install.sh   { include snippets/proofmesh-host.conf; }
   location = /install.ps1  { include snippets/proofmesh-host.conf; }
   location ^~ /client.pyz  { include snippets/proofmesh-host.conf; }
+  location = /client-bundle.json { include snippets/proofmesh-host.conf; }
 
   # snippets/proofmesh-host.conf:
   #   proxy_pass http://127.0.0.1:8765;

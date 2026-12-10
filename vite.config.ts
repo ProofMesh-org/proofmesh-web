@@ -19,6 +19,7 @@ const hostPaths = [
   '/install.ps1',
   '/client.pyz',
   '/client.pyz.sha256',
+  '^/client-bundle\\.json(?:\\?|$)',
 ];
 
 export default defineConfig({
