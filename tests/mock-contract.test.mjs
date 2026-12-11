@@ -8,61 +8,44 @@
 import { createHash } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 8798;
-const BASE = `http://127.0.0.1:${PORT}`;
-/* BRK-5：另起一个 MOCK_LEGACY_HEALTH=1 的实例，验证旧 Host 响应形状仍可被覆盖。 */
-const LEGACY_PORT = 8797;
-const LEGACY_BASE = `http://127.0.0.1:${LEGACY_PORT}`;
-let child;
-let legacyChild;
+const mockProcesses = new Set();
+let base;
+let legacyBase;
 
-async function startMockServer(port, extraEnv = {}) {
-  const proc = spawn(process.execPath, ['mock/server.mjs', '--port', String(port)], {
+async function startMockServer(extraEnv = {}) {
+  const proc = fork(resolve(ROOT, 'mock/server.mjs'), ['--port', '0'], {
     cwd: ROOT,
-    env: { ...process.env, ...extraEnv },
-    stdio: 'ignore',
+    env: { ...process.env, ...extraEnv, MOCK_HOST: '127.0.0.1' },
+    execArgv: [],
+    stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
   });
-  const base = `http://127.0.0.1:${port}`;
-  for (let attempt = 0; attempt < 60; attempt += 1) {
-    try {
-      const response = await fetch(`${base}/api/runtime`);
-      if (response.status === 200 || response.status === 401) return { proc, base };
-    } catch {
-      /* not up yet */
-    }
-    await new Promise((r) => setTimeout(r, 100));
+  mockProcesses.add(proc);
+  proc.once('close', () => mockProcesses.delete(proc));
+  try {
+    const [{ port }] = await once(proc, 'message', { signal: AbortSignal.timeout(6_000) });
+    assert.ok(Number.isInteger(port) && port > 0, 'mock must report its assigned port');
+    return `http://127.0.0.1:${port}`;
+  } catch (cause) {
+    proc.kill();
+    throw new Error('mock server did not report a listening port', { cause });
   }
-  proc.kill();
-  throw new Error(`mock server on port ${port} did not start`);
-}
-
-async function waitForServer(base = BASE) {
-  for (let attempt = 0; attempt < 60; attempt += 1) {
-    try {
-      const response = await fetch(`${base}/api/web/bootstrap`);
-      if (response.ok) return;
-    } catch {
-      /* not up yet */
-    }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error('mock server did not start');
 }
 
 async function get(path, token = 'dev-admin') {
-  const response = await fetch(BASE + path, {
+  const response = await fetch(base + path, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   return { status: response.status, headers: response.headers, body: await response.json() };
 }
 
 async function post(path, body, token = 'dev-admin') {
-  const response = await fetch(BASE + path, {
+  const response = await fetch(base + path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(body ?? {}),
@@ -71,21 +54,15 @@ async function post(path, body, token = 'dev-admin') {
 }
 
 before(async () => {
-  child = spawn(process.execPath, ['mock/server.mjs', '--port', String(PORT)], {
-    cwd: ROOT,
-    stdio: 'ignore',
-  });
-  legacyChild = spawn(process.execPath, ['mock/server.mjs', '--port', String(LEGACY_PORT)], {
-    cwd: ROOT,
-    stdio: 'ignore',
-    env: { ...process.env, MOCK_LEGACY_HEALTH: '1' },
-  });
-  await Promise.all([waitForServer(), waitForServer(LEGACY_BASE)]);
+  [base, legacyBase] = await Promise.all([startMockServer(), startMockServer({ MOCK_LEGACY_HEALTH: '1' })]);
 });
 
-after(() => {
-  child?.kill();
-  legacyChild?.kill();
+after(async () => {
+  await Promise.all([...mockProcesses].map(async (proc) => {
+    const closed = once(proc, 'close');
+    proc.kill();
+    await closed;
+  }));
 });
 
 describe('bootstrap & public reads', () => {
@@ -124,11 +101,11 @@ describe('bootstrap & public reads', () => {
     // 的 server_time 同样在动）。所以在同一秒内取一对重试几次，避免用例随机红。
     let reused = null;
     for (let attempt = 0; attempt < 5 && !reused; attempt += 1) {
-      const first = await fetch(`${BASE}/api/cluster/live`);
+      const first = await fetch(`${base}/api/cluster/live`);
       const etag = first.headers.get('etag');
       await first.arrayBuffer();
       assert.ok(etag, 'cluster/live must advertise an ETag');
-      const second = await fetch(`${BASE}/api/cluster/live`, { headers: { 'If-None-Match': etag } });
+      const second = await fetch(`${base}/api/cluster/live`, { headers: { 'If-None-Match': etag } });
       await second.arrayBuffer();
       if (second.status === 304) reused = second;
     }
@@ -138,7 +115,7 @@ describe('bootstrap & public reads', () => {
   it('never carries hardware in the anonymous cluster snapshot (HW-4)', async () => {
     // 红线回归：匿名大屏一个 hardware 字样都不能有。硬件是设备指纹，只能出现在
     // /api/verifiers（按 scope 裁剪）里，不能漏进公开快照。
-    const response = await fetch(`${BASE}/api/cluster/live`);
+    const response = await fetch(`${base}/api/cluster/live`);
     const raw = await response.text();
     assert.equal(response.status, 200);
     assert.ok(!raw.includes('hardware'), 'anonymous cluster snapshot leaked a hardware key');
@@ -175,7 +152,7 @@ describe('bootstrap & public reads', () => {
     assert.equal(prover.body.planner_can_approve_replan, true);
     assert.equal('allow_agent_approve_replan' in prover.body, false);
 
-    const legacyResponse = await fetch(`${LEGACY_BASE}/api/health`, {
+    const legacyResponse = await fetch(`${legacyBase}/api/health`, {
       headers: { Authorization: 'Bearer dev-admin' },
     });
     const legacy = await legacyResponse.json();
@@ -185,17 +162,13 @@ describe('bootstrap & public reads', () => {
 
   it('keeps the deployment-level switch behind the renamed field', async () => {
     /* MOCK_REPLAN_APPROVAL=host（审批在 Host 侧）时，新字段名同样要如实降为 false。 */
-    const host = await startMockServer(8794, { MOCK_REPLAN_APPROVAL: 'host' });
-    try {
-      const response = await fetch(`${host.base}/api/health`, {
-        headers: { Authorization: 'Bearer dev-admin' },
-      });
-      const body = await response.json();
-      assert.equal(body.planner_can_approve_replan, false);
-      assert.equal('allow_agent_approve_replan' in body, false);
-    } finally {
-      host.proc.kill();
-    }
+    const hostBase = await startMockServer({ MOCK_REPLAN_APPROVAL: 'host' });
+    const response = await fetch(`${hostBase}/api/health`, {
+      headers: { Authorization: 'Bearer dev-admin' },
+    });
+    const body = await response.json();
+    assert.equal(body.planner_can_approve_replan, false);
+    assert.equal('allow_agent_approve_replan' in body, false);
   });
 
   it('returns the catalog for the tier guide', async () => {
@@ -543,11 +516,11 @@ describe('itemized multi-role contract acceptance (#1)', () => {
 
   it('verifies client installer scripts, zipapp archive, sha256 digest, and client-bundle.json alignment', async () => {
     const [shRes, ps1Res, pyzRes, shaRes, manifestRes] = await Promise.all([
-      fetch(`${BASE}/install.sh`),
-      fetch(`${BASE}/install.ps1`),
-      fetch(`${BASE}/client.pyz`),
-      fetch(`${BASE}/client.pyz.sha256`),
-      fetch(`${BASE}/client-bundle.json`),
+      fetch(`${base}/install.sh`),
+      fetch(`${base}/install.ps1`),
+      fetch(`${base}/client.pyz`),
+      fetch(`${base}/client.pyz.sha256`),
+      fetch(`${base}/client-bundle.json`),
     ]);
 
     assert.equal(shRes.status, 200);
@@ -562,8 +535,8 @@ describe('itemized multi-role contract acceptance (#1)', () => {
     const shaText = (await shaRes.text()).trim();
     const manifest = await manifestRes.json();
 
-    assert.ok(shText.includes(`${BASE}/client.pyz`), 'install.sh must substitute canonical origin');
-    assert.ok(ps1Text.includes(BASE), 'install.ps1 must substitute canonical origin');
+    assert.ok(shText.includes(`${base}/client.pyz`), 'install.sh must substitute canonical origin');
+    assert.ok(ps1Text.includes(base), 'install.ps1 must substitute canonical origin');
     const actualHash = createHash('sha256').update(pyzBytes).digest('hex');
     assert.equal(shaText, actualHash);
     assert.equal(manifest.schema, 1);
@@ -572,40 +545,37 @@ describe('itemized multi-role contract acceptance (#1)', () => {
   });
 
   it('verifies OAuth redirects (enabled mode) and GitHub-disabled headless fallback (disabled mode)', async () => {
-    const enabled = await startMockServer(8796, { MOCK_GITHUB_MODE: 'enabled' });
-    const disabled = await startMockServer(8795, { MOCK_GITHUB_MODE: 'disabled', MOCK_DISABLE_BOOTSTRAP: '1' });
-    try {
-      // GitHub-enabled OAuth start (303) & callback (303 -> /auth/github/account#welcome + 403 on bad state)
-      const startRes = await fetch(`${enabled.base}/auth/github/start`, { redirect: 'manual' });
-      assert.equal(startRes.status, 303);
-      assert.ok(startRes.headers.get('location')?.startsWith('https://github.com/login/oauth/authorize'));
-      const stateCookie = startRes.headers.get('set-cookie') || '';
-      assert.ok(stateCookie.includes('__Host-proofmesh_state='));
+    const [enabledBase, disabledBase] = await Promise.all([
+      startMockServer({ MOCK_GITHUB_MODE: 'enabled' }),
+      startMockServer({ MOCK_GITHUB_MODE: 'disabled', MOCK_DISABLE_BOOTSTRAP: '1' }),
+    ]);
+    // GitHub-enabled OAuth start (303) & callback (303 -> /auth/github/account#welcome + 403 on bad state)
+    const startRes = await fetch(`${enabledBase}/auth/github/start`, { redirect: 'manual' });
+    assert.equal(startRes.status, 303);
+    assert.ok(startRes.headers.get('location')?.startsWith('https://github.com/login/oauth/authorize'));
+    const stateCookie = startRes.headers.get('set-cookie') || '';
+    assert.ok(stateCookie.includes('__Host-proofmesh_state='));
 
-      const badCb = await fetch(`${enabled.base}/auth/github/callback?state=wrong&code=abc`, { redirect: 'manual' });
-      assert.equal(badCb.status, 403);
+    const badCb = await fetch(`${enabledBase}/auth/github/callback?state=wrong&code=abc`, { redirect: 'manual' });
+    assert.equal(badCb.status, 403);
 
-      const goodCb = await fetch(`${enabled.base}/auth/github/callback?state=mock-oauth-state&code=abc`, {
-        redirect: 'manual',
-        headers: { Cookie: '__Host-proofmesh_state=mock-oauth-state' },
-      });
-      assert.equal(goodCb.status, 303);
-      assert.equal(goodCb.headers.get('location'), '/auth/github/account#welcome');
+    const goodCb = await fetch(`${enabledBase}/auth/github/callback?state=mock-oauth-state&code=abc`, {
+      redirect: 'manual',
+      headers: { Cookie: '__Host-proofmesh_state=mock-oauth-state' },
+    });
+    assert.equal(goodCb.status, 303);
+    assert.equal(goodCb.headers.get('location'), '/auth/github/account#welcome');
 
-      // GitHub-disabled headless mode: /api/web/bootstrap 401 -> /api/runtime 200 (github_login:false), /auth/github/* 404
-      const bootRes = await fetch(`${disabled.base}/api/web/bootstrap`);
-      assert.equal(bootRes.status, 401);
-      const runtimeRes = await fetch(`${disabled.base}/api/runtime`);
-      assert.equal(runtimeRes.status, 200);
-      const runtime = await runtimeRes.json();
-      assert.equal(runtime.github_login, false);
-      assert.equal(runtime.api_mode, 'headless');
-      assert.equal((await fetch(`${disabled.base}/auth/github/session`)).status, 404);
-      assert.equal((await fetch(`${disabled.base}/auth/github/start`, { redirect: 'manual' })).status, 404);
-      assert.equal((await fetch(`${disabled.base}/auth/github/callback`, { redirect: 'manual' })).status, 404);
-    } finally {
-      enabled.proc.kill();
-      disabled.proc.kill();
-    }
+    // GitHub-disabled headless mode: /api/web/bootstrap 401 -> /api/runtime 200 (github_login:false), /auth/github/* 404
+    const bootRes = await fetch(`${disabledBase}/api/web/bootstrap`);
+    assert.equal(bootRes.status, 401);
+    const runtimeRes = await fetch(`${disabledBase}/api/runtime`);
+    assert.equal(runtimeRes.status, 200);
+    const runtime = await runtimeRes.json();
+    assert.equal(runtime.github_login, false);
+    assert.equal(runtime.api_mode, 'headless');
+    assert.equal((await fetch(`${disabledBase}/auth/github/session`)).status, 404);
+    assert.equal((await fetch(`${disabledBase}/auth/github/start`, { redirect: 'manual' })).status, 404);
+    assert.equal((await fetch(`${disabledBase}/auth/github/callback`, { redirect: 'manual' })).status, 404);
   });
 });

@@ -1,6 +1,6 @@
 /* Per-node 指导意见 editor (Engine `editGuidance` + `#guidance-dialog`). */
 
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useApi } from '@/core/session';
 import { commands } from '@/api/endpoints';
 import { errorMessage, checkVerificationResult } from '@/api/client';
@@ -26,21 +26,23 @@ export function GuidanceDialog({
   const api = useApi();
   const { toast } = useUI();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const activeRequest = useRef<GuidanceRequest | null>(null);
   const [value, setValue] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    activeRequest.current = request;
     const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (request) {
+    if (request && dialog) {
       setValue(request.guidance || '');
       setError('');
       setPending(false);
       if (!dialog.open) dialog.showModal();
-    } else if (dialog.open) {
+    } else if (dialog?.open) {
       dialog.close();
     }
+    return () => { activeRequest.current = null; };
   }, [request]);
 
   const save = async () => {
@@ -56,13 +58,15 @@ export function GuidanceDialog({
         guidance: value,
       });
       checkVerificationResult(result);
-      toast('指导意见已保存');
+      toast(activeRequest.current === request ? '指导意见已保存' : `${request.nodeId} 的指导意见已保存`);
       onSaved(request.nodeId, value);
-      onClose();
+      if (activeRequest.current === request) onClose();
     } catch (caught) {
-      setError(errorMessage(caught));
+      const message = errorMessage(caught);
+      if (activeRequest.current === request) setError(message);
+      else toast(`未能保存 ${request.nodeId} 的指导意见：${message}`, 'danger');
     } finally {
-      setPending(false);
+      if (activeRequest.current === request) setPending(false);
     }
   };
 

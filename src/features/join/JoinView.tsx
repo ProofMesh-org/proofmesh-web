@@ -442,6 +442,19 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
               Host 使用远程验证时还可兼任 Verifier（提供算力）。
             </p>
           </div>
+          {onInstallerHost && (
+            <p className="note" id="researcher-install-guide">
+              Researcher 参与已开启的协同探索。加入团队时选 Prover，安装角色选「Prover（仅注册交互式 MCP，不启动后台服务）」。
+              配置所用客户端后，用 Researcher 开工提示词开始探索。
+            </p>
+          )}
+          {remoteVerifier && (
+            <p className="note" id="verifier-install-guide">
+              Verifier 默认只接本人草稿。只加入 Verifier 的成员没有提交草稿的权限，Worker 在线也可能无单。
+              Host 开启共享草稿准入且 Worker 通过准入后，可接同一基线的团队草稿。
+              正式作业需要管理员授予可信算力，并将 Worker 配置为团队共享。
+            </p>
+          )}
           <div className="row">
             <CopyButton value={prompt} label="已复制加入提示词">
               复制加入提示词
@@ -545,7 +558,7 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
           <article id="redeem-result" className="verified" hidden={!redeemed}>
             <strong>此令牌仅展示一次，请立即保存到本机环境变量 PROOFMESH_TOKEN，切勿发到群里。</strong>
             <p id="redeem-verifier-scope" hidden={!(redeemed?.roles.length === 1 && redeemed.roles[0] === 'draft_verifier')}>
-              本次签发的纯 Verifier 令牌仅可验证本人草稿，且无法自行提交草稿。Worker 即使在线，也可能一直没有作业。要接手团队作业，请管理员设为可信算力后以 <code>--no-only-own</code> 重启；若 Host 已启用共享草稿准入，也可用 <code>--no-only-own --admission shared</code> 通过准入后验证同一基线的团队草稿。
+              本次签发的纯 Verifier 令牌仅可验证本人草稿，且无法自行提交草稿。Worker 即使在线，也可能一直没有作业。正式作业需管理员授予可信算力，再以 <code>--no-only-own</code> 启用团队共享。若 Host 已启用共享草稿准入，可用 <code>--no-only-own --admission shared</code> 通过准入后验证同一基线的团队草稿。
             </p>
             <pre id="redeem-token">{redeemed?.token ?? ''}</pre>
             <CopyButton value={redeemed?.token ?? ''} label="已复制个人令牌">

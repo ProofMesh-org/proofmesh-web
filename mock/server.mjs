@@ -1257,8 +1257,8 @@ function accountPayload() {
   };
 }
 
-createServer(async (request, response) => {
-  const url = new URL(request.url, `http://${request.headers.host || `127.0.0.1:${PORT}`}`);
+const server = createServer(async (request, response) => {
+  const url = new URL(request.url, `http://${request.headers.host || `127.0.0.1:${request.socket.localPort}`}`);
   response.mockRequest = request;
   const body = request.method === 'POST' ? await readBody(request) : {};
   const started = Date.now();
@@ -1270,8 +1270,12 @@ createServer(async (request, response) => {
     const ms = Date.now() - started;
     console.log(`${request.method} ${url.pathname}${url.search} → ${response.statusCode} (${ms}ms)`);
   }
-}).listen(PORT, HOST, () => {
-  console.log(`ProofMesh mock API listening on http://${HOST}:${PORT}`);
+});
+
+server.listen(PORT, HOST, () => {
+  const { port } = server.address();
+  process.send?.({ port });
+  console.log(`ProofMesh mock API listening on http://${HOST}:${port}`);
   console.log('Tokens: dev-admin (admin+planner), dev-planner, dev-prover, dev-verifier');
   if (HOST !== '127.0.0.1' && HOST !== 'localhost') {
     console.log(`WARNING: bound to ${HOST} with published dev tokens; restrict via MOCK_HOST or a firewall.`);
