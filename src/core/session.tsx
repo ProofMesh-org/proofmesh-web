@@ -48,6 +48,7 @@ export interface SessionValue {
   setToken: (value: string) => void;
   forgetToken: () => void;
   signOutGithub: () => Promise<void>;
+  logoutError: string | null;
   refreshHealth: () => void;
   reloadBootstrap: () => void;
 }
@@ -186,6 +187,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [modelCatalog, setModelCatalog] = useState<ModelCatalog | null>(
     window.__PROOFMESH_CONFIG__?.bootstrap?.model_catalog ?? null,
   );
+  const bootstrapRequestRef = useRef(0);
+  const githubSessionRequestRef = useRef(0);
+  const githubIdentityRef = useRef(
+    `${bootstrap.github_username ?? ''}:${bootstrap.github_bound ? 'bound' : 'unbound'}`,
+  );
+  const [logoutError, setLogoutError] = useState<string | null>(null);
 
   const tokenRef = useRef(token);
   tokenRef.current = token;
@@ -203,26 +210,33 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const refreshBootstrap = useCallback(() => {
+    const requestId = ++bootstrapRequestRef.current;
     setBootstrapReady(false);
     resolveBootstrap(client)
       .then((resolved) => {
+        if (requestId !== bootstrapRequestRef.current) return;
         setBootstrap(resolved);
         setBootstrapError(null);
         if (resolved.model_catalog) setModelCatalog(resolved.model_catalog);
-        if (resolved.github_username) {
+        if (resolved.github_username && tokenRef.current) {
           writeStoredToken('');
+          tokenRef.current = '';
           setTokenState('');
+          client.invalidate();
+          setAuthEpoch((epoch) => epoch + 1);
         }
       })
-      .catch((error) => setBootstrapError(errorMessage(error)))
-      .finally(() => setBootstrapReady(true));
+      .catch((error) => {
+        if (requestId === bootstrapRequestRef.current) setBootstrapError(errorMessage(error));
+      })
+      .finally(() => {
+        if (requestId === bootstrapRequestRef.current) setBootstrapReady(true);
+      });
   }, [client]);
 
   useEffect(() => {
     refreshBootstrap();
   }, [refreshBootstrap]);
-
-
 
   const setToken = useCallback(
     (value: string) => {
@@ -241,6 +255,53 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const forgetToken = useCallback(() => setToken(''), [setToken]);
 
+  const refreshGithubSession = useCallback(async () => {
+    if (!bootstrap.github_enabled) return;
+    const requestId = ++githubSessionRequestRef.current;
+    try {
+      const session = await reads.githubSession(client, { noCache: true });
+      if (requestId !== githubSessionRequestRef.current) return;
+      const login = typeof session.login === 'string' ? session.login : null;
+      const bound = Boolean(session.bound);
+      const identityKey = `${login ?? ''}:${bound ? 'bound' : 'unbound'}`;
+      const identityChanged = identityKey !== githubIdentityRef.current;
+      githubIdentityRef.current = identityKey;
+      setBootstrap((current) => ({
+        ...current,
+        github_username: login,
+        github_bound: bound,
+      }));
+      let authChanged = identityChanged;
+      if (login && tokenRef.current) {
+        writeStoredToken('');
+        tokenRef.current = '';
+        setTokenState('');
+        authChanged = true;
+      }
+      if (authChanged) {
+        client.invalidate();
+        setAuthEpoch((epoch) => epoch + 1);
+      }
+    } catch {
+      /* GitHub login can be disabled or unavailable on older Hosts. */
+    }
+  }, [bootstrap.github_enabled, client]);
+
+  useEffect(() => {
+    if (!bootstrapReady) return;
+    // Refresh immediately so server-rendered bootstrap identity cannot go stale
+    // between a callback redirect and the first client render.
+    void refreshGithubSession();
+    const refresh = () => void refreshGithubSession();
+    window.addEventListener('focus', refresh);
+    window.addEventListener('pageshow', refresh);
+    return () => {
+      githubSessionRequestRef.current += 1;
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('pageshow', refresh);
+    };
+  }, [refreshGithubSession, bootstrapReady]);
+
   const connected = Boolean(bootstrap.github_bound || token);
 
   const healthQuery = useQuery<HostHealth>({
@@ -253,12 +314,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const health = healthQuery.data;
 
   const signOutGithub = useCallback(async () => {
+    setLogoutError(null);
     try {
       await client.post(paths.githubLogout(), {});
-    } finally {
-      writeStoredToken('');
-      location.assign('/');
+    } catch (error) {
+      // Keep the live identity and credentials when the Host rejects logout.
+      const message = errorMessage(error);
+      setLogoutError(message);
+      throw error;
     }
+    writeStoredToken('');
+    tokenRef.current = '';
+    setTokenState('');
+    client.invalidate();
+    githubIdentityRef.current = ':unbound';
+    setBootstrap((current) => ({ ...current, github_username: null, github_bound: false }));
+    setAuthEpoch((epoch) => epoch + 1);
+    location.replace('/');
   }, [client]);
 
   useEffect(() => {
@@ -309,6 +381,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setToken,
       forgetToken,
       signOutGithub,
+      logoutError,
       refreshHealth: healthQuery.refresh,
       reloadBootstrap: refreshBootstrap,
     }),
@@ -333,6 +406,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setToken,
       forgetToken,
       signOutGithub,
+      logoutError,
       refreshBootstrap,
     ],
   );

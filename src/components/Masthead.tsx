@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { useSession } from '@/core/session';
+import { useOptionalUI } from '@/core/ui';
 import { paths } from '@/api/endpoints';
 import { useTheme } from '@/core/theme';
 import { BrandMark, GithubMark, SunMoonGlyph } from './icons';
@@ -76,8 +77,15 @@ export interface MastheadProps {
 }
 
 export function Masthead({ hostVersion, showAuthForm = true }: MastheadProps) {
-  const { bootstrap, signOutGithub } = useSession();
+  const { bootstrap, signOutGithub, logoutError } = useSession();
+  const ui = useOptionalUI();
   const githubUser = bootstrap.github_username;
+
+  useEffect(() => {
+    // Logout failures leave the current identity visible and use the shared
+    // status line so the user can retry without losing their session.
+    if (logoutError) ui?.setStatus(logoutError);
+  }, [logoutError, ui]);
 
   return (
     <header className="masthead">
@@ -95,7 +103,7 @@ export function Masthead({ hostVersion, showAuthForm = true }: MastheadProps) {
             <a href={paths.githubAccount()} id="github-username">
               {githubUser}
             </a>
-            <button type="button" id="github-logout" onClick={() => void signOutGithub()}>
+            <button type="button" id="github-logout" onClick={() => void signOutGithub().catch(() => undefined)}>
               登出
             </button>
           </div>
