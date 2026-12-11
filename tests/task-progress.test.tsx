@@ -75,4 +75,31 @@ describe('任务进度 board', () => {
     const checkbox = screen.getByRole('checkbox', { name: '仅显示待重规划任务' }) as HTMLInputElement;
     expect(checkbox.checked).toBe(true);
   });
+
+  it('clears search and 仅显示可解任务 before applying the alert filter', () => {
+    const board = (signal: number) => (
+      <TaskProgress
+        tasks={Array.from({ length: 7 }, (_, index) => task(index))}
+        canOpenWorkbench={false}
+        sourceTaskProgress="任务进度来自 /api/cluster/live"
+        sourceHandoffs="交接统计来自 /api/cluster/live"
+        needsReplanSignal={signal}
+      />
+    );
+    const view = render(board(0));
+    const search = view.container.querySelector('#live-task-search') as HTMLInputElement;
+    const ready = screen.getByRole('checkbox', { name: '仅显示可解任务' }) as HTMLInputElement;
+    fireEvent.change(search, { target: { value: 'Part' } });
+    fireEvent.click(ready);
+    expect(search.value).toBe('Part');
+    expect(ready.checked).toBe(true);
+
+    view.rerender(board(1));
+
+    expect(search.value).toBe('');
+    expect(ready.checked).toBe(false);
+    expect(
+      (screen.getByRole('checkbox', { name: '仅显示待重规划任务' }) as HTMLInputElement).checked,
+    ).toBe(true);
+  });
 });

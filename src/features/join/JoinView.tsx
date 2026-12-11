@@ -701,7 +701,7 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
         <h3>成员令牌列表</h3>
         <DataTable
           id="admin-tokens"
-          columns={['成员', '角色', '状态', '来源', '操作']}
+          columns={[{ label: '成员', entity: true }, '角色', '状态', '来源', '操作']}
           rows={(tokensQuery.data ?? []).map((token) => [
             token.member_id,
             (token.roles || []).join('+'),

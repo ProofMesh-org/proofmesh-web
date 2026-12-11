@@ -634,7 +634,7 @@ export function MergedProofPanel({
 /* -------------------------------- credits -------------------------------- */
 
 const CREDIT_COLUMNS = [
-  '成员',
+  { label: '成员', entity: true },
   '得分',
   '占比',
   '验证叶子',

@@ -26,7 +26,7 @@ export interface TaskProgressProps {
   canOpenWorkbench: boolean;
   sourceTaskProgress: string;
   sourceHandoffs: string;
-  /** 递增时自动勾选“仅显示待重规划任务”（来自概览告警按钮）。 */
+  /** 递增时先清空下方全部筛选（复选框 + 关键词），再只勾选“仅显示待重规划任务”（来自概览告警按钮）。 */
   needsReplanSignal?: number;
 }
 
@@ -42,7 +42,12 @@ export function TaskProgress({
   const [search, setSearch] = useState('');
 
   useEffect(() => {
-    if (needsReplanSignal > 0) setNeedsReplanOnly(true);
+    if (needsReplanSignal <= 0) return;
+    /* 告警按钮的意图是“只看得到待重规划任务”。用户可能已经提前勾了别的复选框、
+       或填了关键词，叠加起来会把列表过滤成空，所以先清掉全部筛选，再只勾选目标项。 */
+    setSearch('');
+    setReadyTasksOnly(false);
+    setNeedsReplanOnly(true);
   }, [needsReplanSignal]);
 
   const visible = useMemo(() => {

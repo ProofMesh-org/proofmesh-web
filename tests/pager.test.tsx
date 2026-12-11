@@ -90,4 +90,46 @@ describe('DataTable', () => {
     expect(container.querySelector('table')).toBeNull();
     expect(container.querySelector('p.note')?.textContent).toBe('暂无记录');
   });
+
+  it('marks only end-aligned columns with num on th and td', () => {
+    const { container } = render(
+      <DataTable
+        columns={['成员', { label: '得分', align: 'end' }]}
+        rows={[['ada', '42']]}
+      />,
+    );
+    const headers = container.querySelectorAll('thead th');
+    const cells = container.querySelectorAll('tbody td');
+    expect(headers[0].classList.contains('num')).toBe(false);
+    expect(headers[1].classList.contains('num')).toBe(true);
+    expect(cells[0].classList.contains('num')).toBe(false);
+    expect(cells[1].classList.contains('num')).toBe(true);
+  });
+
+  it('opens the full first-column name in a dialog', () => {
+    const longName = 'verylongmembername32charactersxx';
+    const { container } = render(
+      <DataTable
+        columns={[{ label: '成员', entity: true }, '得分']}
+        rows={[[longName, '42']]}
+      />,
+    );
+    expect(container.querySelector('.table-wrap')?.classList.contains('table-pin-first')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(longName) }));
+    const dialog = screen.getByRole('dialog', { name: '完整名称' });
+    expect(dialog).toHaveTextContent(longName);
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    expect(screen.queryByRole('dialog', { name: '完整名称' })).toBeNull();
+  });
+
+  it('makes a non-first entity column clickable', () => {
+    render(
+      <DataTable
+        columns={['成员', { label: '模型', entity: true }]}
+        rows={[['ada', <span key="model" data-entity="gpt-6.2-astra">gpt-6.2-astra [S]</span>]]}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /gpt-6\.2-astra/ }));
+    expect(screen.getByRole('dialog', { name: '完整名称' })).toHaveTextContent('gpt-6.2-astra');
+  });
 });

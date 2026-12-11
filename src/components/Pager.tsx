@@ -5,7 +5,7 @@
  * stylesheet's sibling rules apply. `sizes` may include 'all' (任务列表的“全部”).
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, isValidElement, type ReactNode } from 'react';
 import { clamp } from '@/core/format';
 import { TableScroll } from './TableScroll';
 
@@ -114,13 +114,36 @@ export function Pager({ total, page, pageSize, totalPages, visible, onPage, onSi
   );
 }
 
+/** 列定义：纯标签，或带对齐/实体名称语义的列。 */
+export interface ColumnSpec {
+  label: string;
+  /** `end` = 数值列右对齐（样式在 app.css 的 `.table-wrap .num`）。 */
+  align?: 'start' | 'end';
+  /** 具体实体名称（用户/模型/节点 ID）；手机端可截断并点击查看全名。 */
+  entity?: boolean;
+}
+
+export type DataTableColumn = string | ColumnSpec;
+
+function cellLabel(cell: ReactNode): string | null {
+  if (typeof cell === 'string' || typeof cell === 'number') return String(cell);
+  if (isValidElement(cell)) {
+    const props = cell.props as { id?: unknown; 'data-entity'?: unknown };
+    if (typeof props.id === 'string' && props.id) return props.id;
+    if (typeof props['data-entity'] === 'string' && props['data-entity']) {
+      return props['data-entity'];
+    }
+  }
+  return null;
+}
+
 export interface DataTableProps {
   /** Container id — keeps DOM ids the stylesheet references (`#queue`, `#live-members`, ...). */
   id?: string;
   className?: string;
   /** Class applied to the inner <table> (e.g. `queue-table`, `runs-table`). */
   tableClassName?: string;
-  columns: string[];
+  columns: DataTableColumn[];
   rows: ReactNode[][];
   empty?: ReactNode;
   pageSize?: PageSize;
@@ -144,23 +167,36 @@ export function DataTable({
   nowrap = false,
 }: DataTableProps) {
   const pager = usePager(rows.length, { defaultSize: pageSize, sizes });
+  const [openName, setOpenName] = useState<string | null>(null);
   useEffect(() => {
     pager.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey]);
+  useEffect(() => {
+    if (!openName) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenName(null);
+    };
+    document.addEventListener('keydown', close);
+    return () => document.removeEventListener('keydown', close);
+  }, [openName]);
   const visible = slicePage(rows, pager);
+  const specs = columns.map((column) => (typeof column === 'string' ? { label: column } : column));
+  const alignClass = (index: number) => (specs[index]?.align === 'end' ? 'num' : undefined);
+  const pinFirst = specs[0]?.entity === true;
+  const wrapperClass = [className, pinFirst ? 'table-pin-first' : ''].filter(Boolean).join(' ');
   return (
     <>
-      <TableScroll id={id} className={className} nowrap={nowrap}>
+      <TableScroll id={id} className={wrapperClass || undefined} nowrap={nowrap}>
         {rows.length === 0 ? (
           typeof empty === 'string' ? <p className="note">{empty}</p> : empty
         ) : (
           <table className={tableClassName}>
             <thead>
               <tr>
-                {columns.map((label, index) => (
-                  <th key={`${label}-${index}`} scope="col">
-                    {label}
+                {specs.map((spec, index) => (
+                  <th key={`${spec.label}-${index}`} scope="col" className={alignClass(index)}>
+                    {spec.label}
                   </th>
                 ))}
               </tr>
@@ -168,9 +204,34 @@ export function DataTable({
             <tbody>
               {visible.map((row, rowIndex) => (
                 <tr key={rowIndex}>
-                  {row.map((cell, cellIndex) => (
-                    <td key={cellIndex}>{cell}</td>
-                  ))}
+                  {row.map((cell, cellIndex) => {
+                    const label = specs[cellIndex]?.entity ? cellLabel(cell) : null;
+                    return (
+                      <td key={cellIndex} className={alignClass(cellIndex)}>
+                        {label ? (
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            aria-haspopup="dialog"
+                            className="entity-cell"
+                            title={label}
+                            aria-label={`${label}；点击查看全名`}
+                            onClick={() => setOpenName(label)}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault();
+                                setOpenName(label);
+                              }
+                            }}
+                          >
+                            {cell}
+                          </span>
+                        ) : (
+                          cell
+                        )}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -187,6 +248,34 @@ export function DataTable({
         onSize={pager.changeSize}
         sizes={sizes}
       />
+      {openName ? (
+        <div
+          className="name-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label="完整名称"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setOpenName(null);
+          }}
+        >
+          <div className="name-sheet-card">
+            <strong className="name-sheet-value">{openName}</strong>
+            <div className="name-sheet-actions">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(openName).catch(() => undefined);
+                }}
+              >
+                复制
+              </button>
+              <button type="button" onClick={() => setOpenName(null)}>
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </>
   );
 }

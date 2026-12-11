@@ -154,7 +154,7 @@ export function Observatory({ snapshot }: { snapshot: LiveSnapshot | null }) {
   ) =>
     rows.map((row) => [
       key === 'model_id' ? (
-        <span>
+        <span data-entity={row.model_id || ''}>
           {`${row.model_id || ''} `}
           <TierBadge tier={row.model_tier} />
         </span>
@@ -199,7 +199,7 @@ export function Observatory({ snapshot }: { snapshot: LiveSnapshot | null }) {
         <DataTable
           id="live-provers"
           nowrap
-          columns={['成员', '模型', '档位', '租约']}
+          columns={[{ label: '成员', entity: true }, { label: '模型', entity: true }, '档位', { label: '租约', align: 'end' }]}
           rows={provers.map((prover) => [
             prover.member,
             prover.model_id || 'unknown',
@@ -218,17 +218,17 @@ export function Observatory({ snapshot }: { snapshot: LiveSnapshot | null }) {
           id="live-members"
           nowrap
           columns={[
-            '成员',
-            '得分',
-            '占比',
-            '叶子',
-            '拆分',
-            '交接',
-            '探索记录',
-            '活跃分钟',
-            '核验次数',
-            '探索 Token',
-            '自报 Token',
+            { label: '成员', entity: true },
+            { label: '得分', align: 'end' },
+            { label: '占比', align: 'end' },
+            { label: '叶子', align: 'end' },
+            { label: '拆分', align: 'end' },
+            { label: '交接', align: 'end' },
+            { label: '探索记录', align: 'end' },
+            { label: '活跃分钟', align: 'end' },
+            { label: '核验次数', align: 'end' },
+            { label: '探索 Token', align: 'end' },
+            { label: '自报 Token', align: 'end' },
           ]}
           rows={(leaderboards?.members ?? []).map((member) => [
             <StatusId key={`${member.member}-status`} id={member.member} online={Boolean(member.online)} />,
@@ -256,14 +256,14 @@ export function Observatory({ snapshot }: { snapshot: LiveSnapshot | null }) {
           id="live-workers"
           nowrap
           columns={[
-            '节点 ID',
-            '成员',
+            { label: '节点 ID', entity: true },
+            { label: '成员', entity: true },
             '后端',
             '版本',
             '模式',
-            '忙 / 总槽位',
-            '完成 / 失败',
-            '平均 ms',
+            { label: '忙 / 总槽位', align: 'end' },
+            { label: '完成 / 失败', align: 'end' },
+            { label: '平均 ms', align: 'end' },
           ]}
           rows={workers.map((worker) => [
             <StatusId
@@ -285,7 +285,7 @@ export function Observatory({ snapshot }: { snapshot: LiveSnapshot | null }) {
           <DataTable
             id="worker-modules"
             nowrap
-            columns={['节点 ID', 'L1 模块数', 'L2 模块数', '已缓存版本']}
+            columns={[{ label: '节点 ID', entity: true }, { label: 'L1 模块数', align: 'end' }, { label: 'L2 模块数', align: 'end' }, '已缓存版本']}
             rows={inventories.map((worker) => [
               <StatusId
                 key={`${worker.worker_id}-module-status`}
@@ -306,7 +306,15 @@ export function Observatory({ snapshot }: { snapshot: LiveSnapshot | null }) {
           <DataTable
             id="live-models"
             nowrap
-            columns={['模型', '已验证叶子', '拆分', '探索记录', '活跃分钟', '探索 Token', '自报 Token']}
+            columns={[
+              { label: '模型', entity: true },
+              { label: '已验证叶子', align: 'end' },
+              { label: '拆分', align: 'end' },
+              { label: '探索记录', align: 'end' },
+              { label: '活跃分钟', align: 'end' },
+              { label: '探索 Token', align: 'end' },
+              { label: '自报 Token', align: 'end' },
+            ]}
             rows={efficiencyRows(leaderboards?.models ?? [], 'model_id')}
           />
         </section>
@@ -315,7 +323,15 @@ export function Observatory({ snapshot }: { snapshot: LiveSnapshot | null }) {
           <DataTable
             id="live-harnesses"
             nowrap
-            columns={['客户端', '已验证叶子', '拆分', '探索记录', '活跃分钟', '探索 Token', '自报 Token']}
+            columns={[
+              { label: '客户端', entity: true },
+              { label: '已验证叶子', align: 'end' },
+              { label: '拆分', align: 'end' },
+              { label: '探索记录', align: 'end' },
+              { label: '活跃分钟', align: 'end' },
+              { label: '探索 Token', align: 'end' },
+              { label: '自报 Token', align: 'end' },
+            ]}
             rows={efficiencyRows(leaderboards?.harnesses ?? [], 'harness')}
           />
         </section>

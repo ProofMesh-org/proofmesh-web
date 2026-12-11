@@ -222,7 +222,7 @@ function BroadcastForm({ report, onPublished }: { report: BroadcastReport | null
       </p>
       <DataTable
         id="notice-history"
-        columns={['ID', '发布者', '正文', '动作', '送达 / 确认', '状态']}
+        columns={['ID', { label: '发布者', entity: true }, '正文', '动作', '送达 / 确认', '状态']}
         rows={(report?.notices ?? []).map((notice) => [
           notice.id,
           notice.publisher,
@@ -476,8 +476,8 @@ export function AdminView() {
             nowrap
             columns={
               config?.advanced_worker_authorization
-                ? ['节点', '信任', '占用 / 容量', '版本', '健康', '最近自检', '冷静期', '操作', '整题证书权限']
-                : ['节点', '信任', '占用 / 容量', '版本', '健康', '最近自检', '冷静期', '操作']
+                ? [{ label: '节点', entity: true }, '信任', '占用 / 容量', '版本', '健康', '最近自检', '冷静期', '操作', '整题证书权限']
+                : [{ label: '节点', entity: true }, '信任', '占用 / 容量', '版本', '健康', '最近自检', '冷静期', '操作']
             }
             rows={(workers ?? []).map((worker) => {
               const cells = [

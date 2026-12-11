@@ -133,7 +133,7 @@ export function GithubTeam({ report, onChanged }: { report: GithubReport; onChan
       <h3>待审核绑定申请</h3>
       <DataTable
         id="github-requests"
-        columns={['GitHub', '数字 ID', '申请绑定成员', '角色', '核准', '拒绝']}
+        columns={[{ label: 'GitHub', entity: true }, '数字 ID', { label: '申请绑定成员', entity: true }, '角色', '核准', '拒绝']}
         rows={report.requests.map((request) => [
           request.login,
           request.github_id,
@@ -146,7 +146,7 @@ export function GithubTeam({ report, onChanged }: { report: GithubReport; onChan
       <h3>已绑定成员</h3>
       <DataTable
         id="github-members"
-        columns={['GitHub', '数字 ID', '成员', '角色', '操作']}
+        columns={[{ label: 'GitHub', entity: true }, '数字 ID', { label: '成员', entity: true }, '角色', '操作']}
         rows={report.members.map((member) => [
           member.login,
           member.github_id,
