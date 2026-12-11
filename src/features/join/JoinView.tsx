@@ -185,7 +185,8 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
       const url = inviteBaseUrl(base);
       const mcp = `${url}/mcp`;
       const onInstallerHost = Boolean(installerOrigin) && url === installerOrigin;
-      const useWizard = onInstallerHost && (!participant || automatic);
+      const standaloneVerifier = verifier && !participant && (onInstallerHost || bootstrap.github_enabled);
+      const useWizard = standaloneVerifier || (onInstallerHost && (!participant || automatic));
       const usingInvite = !onInstallerHost && credential === 'invite';
       if (!isValidMemberId(memberValue)) {
         throw new Error(MEMBER_ID_ERROR);
@@ -210,13 +211,16 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
       let manualTokenNoteHidden = false;
 
       if (useWizard) {
-        joinCommand = verifier && !participant ? linux + ' -s -- --role verifier --verifier-mode docker' : linux;
-        windowsCommand = verifier && !participant
-          ? `& ([scriptblock]::Create((irm ${installerOrigin}/install.ps1))) -Role verifier -VerifierMode docker`
+        const release = 'https://github.com/ProofMesh-org/proofmesh-client/releases/download/v2.16.0';
+        joinCommand = standaloneVerifier
+          ? `curl -fsSL ${release}/install-verifier.sh | sh -s -- ${shellQuote(url)}`
+          : linux;
+        windowsCommand = standaloneVerifier
+          ? `& ([scriptblock]::Create((irm ${release}/install-verifier.ps1))) -TeamUrl '${url.replaceAll("'", "''")}'`
           : windows;
         provideCommand = /Win/i.test(navigator.platform) ? windowsCommand : joinCommand;
         provideHelp = verifier && !participant
-          ? '启动 Docker 后运行此命令，向导会登录、拉取镜像、检查 Mathlib 并启动 Worker。'
+          ? '启动 Docker 后运行此命令，按提示完成 GitHub 授权。首次拉取约 3 GiB，只启动一个 Verifier。普通权限仅验证本人草稿，可信算力可申请团队 L1 准入。'
           : '在本机运行安装向导，选择 Prover 和实际使用的模型。';
         attachFieldHidden = true;
         manualTokenNoteHidden = true;
@@ -293,13 +297,17 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
       if (verifier && !participant && useWizard) {
         lines.push('请在参与者机器上启动 Docker，执行上面的 Verifier 安装命令。等待容器通过 Mathlib 预检，再在团队看板确认 Worker 心跳与自检结果。');
       }
-      if (verifier && !onInstallerHost) {
+      if (verifier && !onInstallerHost && !standaloneVerifier) {
         lines.push(
           `在运行 Worker 的 Linux 环境设置 ${usingInvite ? 'PROOFMESH_INVITE_TOKEN' : 'PROOFMESH_TOKEN'}，执行 Worker 命令。用成员令牌检查 ${url}/api/health 中的身份和 ${url}/api/verifiers 中的 Worker 心跳。`,
           '纯 Verifier 通过邀请取得 draft_verifier 时默认仅限本人草稿；要贡献共享算力，请管理员在成员令牌列表设为可信算力，再用 --no-only-own 重启 Worker。',
         );
       }
-      if (useWizard) lines.unshift(prompt, '');
+      if (standaloneVerifier) {
+        lines.unshift(provideHelp, provideCommand, '');
+      } else if (useWizard) {
+        lines.unshift(prompt, '');
+      }
       const agentPrompt = participant && !modelValue ? '' : lines.join('\n');
 
       const adminCommand = `proofmesh init-tokens ${roleList
@@ -832,7 +840,7 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
               onChange={(event) => setTask(event.target.value)}
             />
           </label>
-          <label id="worker-credential-field" hidden={onInstallerHost || !verifierSelected}>
+          <label id="worker-credential-field" hidden={onInstallerHost || !verifierSelected || (roleMode === 'verifier' && bootstrap.github_enabled)}>
             Worker 凭据
             <select
               id="worker-credential"
@@ -843,7 +851,7 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
               <option value="invite">邀请兑换令牌（PROOFMESH_INVITE_TOKEN）</option>
             </select>
           </label>
-          <label id="own-field" hidden={onInstallerHost || !verifierSelected}>
+          <label id="own-field" hidden={onInstallerHost || !verifierSelected || (roleMode === 'verifier' && bootstrap.github_enabled)}>
             <input
               type="checkbox"
               id="invite-own"
