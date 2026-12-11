@@ -4344,3 +4344,254 @@ html {
   .scroll-rail,
   .scroll-hint { display: none !important; }
 }
+
+/* ==========================================================================
+   Proof Spine tree (#69)
+   --------------------------------------------------------------------------
+   Flat rows + a fixed-width gutter. Depth never consumes content width; it is
+   drawn as rails, an elbow and an L-depth chip inside `--spine-gutter`.
+   `--spine-gutter` must stay in sync with SPINE_METRICS in
+   src/features/workbench/spine.ts (wide 60px / compact 40px).
+   ========================================================================== */
+#nodes.spine-tree {
+  --spine-gutter: 60px;
+  gap: 4px;
+}
+#nodes.spine-tree .proof-node {
+  position: relative;
+  margin: 0;
+  --d: 0;
+  background: color-mix(in srgb, var(--tint) calc(min(var(--d), 10) * 2.1%), var(--panel));
+}
+#nodes.spine-tree .proof-node::before { display: none; }
+/* Status-coloured left ribbon, extended into the 4px row gap. */
+#nodes.spine-tree .proof-node::after {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: -4px;
+  bottom: -4px;
+  width: 4px;
+  background: var(--status-color, var(--field-border));
+  pointer-events: none;
+}
+#nodes.spine-tree .proof-node > summary {
+  display: grid;
+  grid-template-columns: var(--spine-gutter) minmax(0, 1fr);
+  gap: 0;
+  padding: 13px 20px 13px 0;
+  align-items: start;
+  position: static;
+  cursor: pointer;
+}
+#nodes.spine-tree .proof-node > summary::after { top: 20px; inset-inline-end: 20px; }
+
+/* Spine layer: band, rails, trunk, elbow. */
+#nodes.spine-tree .node-spine { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+#nodes.spine-tree .node-spine::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -4px;
+  bottom: -4px;
+  width: var(--spine-gutter);
+  background: var(--tint);
+  opacity: 0.55;
+  border-inline-end: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+#nodes.spine-tree .spine-rail {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 2px;
+  border-radius: 1px;
+  opacity: 0.4;
+}
+#nodes.spine-tree .spine-rail.trunk {
+  background: repeating-linear-gradient(to bottom, var(--muted) 0 2px, transparent 2px 5px);
+  opacity: 0.55;
+}
+#nodes.spine-tree .spine-rail.self {
+  top: 24px;
+  background: var(--status-color, var(--field-border));
+  opacity: 0.6;
+}
+#nodes.spine-tree .spine-branch {
+  position: absolute;
+  top: 24px;
+  height: 1.5px;
+  background: color-mix(in srgb, var(--muted) 38%, transparent);
+}
+#nodes.spine-tree .spine-branch::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: -2.5px;
+  width: 5px;
+  height: 5px;
+  background: var(--panel);
+  border: 2px solid var(--status-color, var(--field-border));
+  border-radius: 50%;
+}
+
+/* Highlighted ancestor path. */
+#nodes.spine-tree .proof-node.on-path { background: color-mix(in srgb, var(--selected) 62%, var(--panel)); }
+#nodes.spine-tree .proof-node.on-path .spine-rail,
+#nodes.spine-tree .proof-node.on-path .spine-rail.self { background: var(--accent); opacity: 1; }
+#nodes.spine-tree .proof-node.on-path .spine-rail.trunk {
+  background: repeating-linear-gradient(to bottom, var(--accent) 0 2px, transparent 2px 5px);
+  opacity: 1;
+}
+#nodes.spine-tree .proof-node.on-path .spine-branch { background: var(--accent); }
+#nodes.spine-tree .proof-node.on-path .spine-branch::before { border-color: var(--accent); }
+
+#nodes.spine-tree .node-head {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  padding-inline-end: 30px;
+  position: relative;
+  z-index: 1;
+}
+#nodes.spine-tree .node-depth {
+  font: 600 0.68rem/1 var(--font-mono);
+  letter-spacing: 0.06em;
+  padding: 3px 6px;
+  background: var(--tint);
+  color: var(--muted);
+  align-self: center;
+}
+#nodes.spine-tree .proof-node.on-path .node-depth { background: var(--accent); color: var(--accent-ink); }
+#nodes.spine-tree .node-body {
+  padding: 0 20px 16px var(--spine-gutter);
+  position: relative;
+  z-index: 1;
+}
+#nodes.spine-tree.outline .node-body { display: none; }
+#nodes.spine-tree.outline .proof-node > summary { padding-block: 9px; }
+
+/* Sticky path bar. */
+.spine-pathbar {
+  position: sticky;
+  top: 48px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  padding: 6px 0 7px;
+  background: var(--page);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  min-height: 32px;
+  white-space: nowrap;
+}
+.spine-path-label {
+  flex: none;
+  font: 600 0.68rem/1 var(--font-mono);
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.spine-crumbs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; flex: 1 1 auto; }
+.spine-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: 0;
+  padding: 2px 5px;
+  margin: 0;
+  min-height: 0;
+  color: var(--muted);
+  font: 0.74rem/1.2 var(--font-mono);
+  text-align: left;
+  cursor: pointer;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 26ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spine-crumb:hover { color: var(--ink); background: var(--selected); }
+.spine-crumb-level { flex: none; font-size: 0.62rem; padding: 1px 4px; background: var(--tint); color: var(--muted); }
+.spine-crumb.current { color: var(--accent); font-weight: 600; flex: 0 0 auto; max-width: none; }
+.spine-crumb.current .spine-crumb-level { background: var(--accent); color: var(--accent-ink); }
+.spine-crumb-sep { flex: none; color: var(--muted); opacity: 0.5; font-size: 0.8rem; user-select: none; }
+.spine-crumb-more { flex: none; color: var(--muted); font: 0.8rem/1 var(--font-mono); padding: 0 2px; }
+.spine-crumb-none { color: var(--muted); }
+.spine-outline-toggle {
+  flex: none;
+  min-height: 26px;
+  padding: 2px 10px;
+  font-size: 0.72rem;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  border-radius: 0;
+}
+.spine-outline-toggle[aria-pressed="true"] { color: var(--link); border-color: color-mix(in srgb, var(--link) 60%, transparent); }
+
+/* Tree + minimap shell. */
+.spine-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 26px;
+  column-gap: 14px;
+  align-items: start;
+}
+.spine-minimap {
+  position: sticky;
+  top: 92px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 26px;
+  height: 46vh;
+  padding: 4px 6px;
+  background: color-mix(in srgb, var(--tint) 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  overflow: hidden;
+}
+.spine-minimap-viewport {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 30%;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  pointer-events: none;
+}
+.spine-tick {
+  flex: 1 1 0;
+  min-height: 2px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--line);
+  cursor: pointer;
+}
+.spine-tick[data-status="VERIFIED"] { background: var(--verified-ink); opacity: 0.55; }
+.spine-tick[data-status="DECOMPOSED"] { background: var(--chart-one); opacity: 0.75; }
+.spine-tick[data-status="OPEN"] { background: var(--accent); opacity: 0.8; }
+.spine-tick[data-status="NEEDS_REPLAN"] { background: var(--error-text); }
+.spine-tick.on-path { outline: 1px solid var(--accent); outline-offset: 1px; }
+
+@media (max-width: 900px) {
+  .spine-shell { grid-template-columns: minmax(0, 1fr); }
+  .spine-minimap { display: none; }
+}
+@media (max-width: 680px) {
+  #nodes.spine-tree { --spine-gutter: 40px; }
+  #nodes.spine-tree .proof-node > summary { padding: 11px 12px 11px 0; }
+  #nodes.spine-tree .proof-node > summary::after { top: 16px; inset-inline-end: 12px; }
+  #nodes.spine-tree .node-body { padding: 0 12px 12px var(--spine-gutter); }
+  #nodes.spine-tree .node-head { padding-inline-end: 24px; gap: 5px; }
+  .spine-path-label { display: none; }
+  .spine-crumb { max-width: 16ch; }
+  .spine-crumb:first-child:not(.current),
+  .spine-crumb:first-child:not(.current) + .spine-crumb-sep { display: none; }
+}

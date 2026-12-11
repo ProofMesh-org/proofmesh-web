@@ -2,6 +2,8 @@
 
 import { useEffect, useRef } from 'react';
 import { NodeCard } from './NodeCard';
+import { SpineTree } from './SpineTree';
+import type { TreeMode } from './spine';
 import type { NodeRow } from './types';
 
 export function buildNodeTree(nodes: NodeRow[]): Map<string | null, NodeRow[]> {
@@ -30,9 +32,16 @@ export interface NodesProps {
   leaseEmpty: boolean;
   noMatch: boolean;
   onClearFilter: () => void;
+  /** `spine` renders the flat Proof Spine tree; omitted keeps the nested cards. */
+  mode?: TreeMode;
 }
 
-export function Nodes({
+export function Nodes(props: NodesProps) {
+  if (props.mode === 'spine') return <SpineTree {...props} />;
+  return <ClassicNodes {...props} />;
+}
+
+function ClassicNodes({
   nodes,
   taskId,
   canManage,
