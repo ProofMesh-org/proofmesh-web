@@ -5,6 +5,7 @@ import {
   rootIds,
   spineLayout,
   spineRowVisible,
+  treeModeFromSearch,
   type SpineRow,
 } from '../src/features/workbench/spine';
 import type { NodeRow } from '../src/features/workbench/types';
@@ -12,6 +13,15 @@ import type { NodeRow } from '../src/features/workbench/types';
 function node(id: string, parent: string | null, status = 'OPEN'): NodeRow {
   return { node_id: id, parent_node_id: parent, status, statement: '', depends_on: [] };
 }
+
+describe('treeModeFromSearch', () => {
+  it('defaults to the spine tree on dev and keeps classic as an opt-out', () => {
+    expect(treeModeFromSearch('')).toBe('spine');
+    expect(treeModeFromSearch('?token=dev-admin')).toBe('spine');
+    expect(treeModeFromSearch('?tree=spine')).toBe('spine');
+    expect(treeModeFromSearch('?tree=classic')).toBe('classic');
+  });
+});
 
 describe('flattenSpine', () => {
   const nodes = [node('root', null), node('a', 'root'), node('a1', 'a'), node('b', 'root')];

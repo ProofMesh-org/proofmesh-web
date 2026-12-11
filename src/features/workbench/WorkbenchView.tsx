@@ -18,7 +18,7 @@ import { useTileMotion } from '@/core/theme';
 import { Badge } from '@/components/Tile';
 import { SolvabilityDetail } from '@/components/Solvability';
 import { Nodes, activeLease } from './Nodes';
-import type { TreeMode } from './spine';
+import { treeModeFromSearch } from './spine';
 import { GuidanceDialog, type GuidanceRequest } from './GuidanceDialog';
 import {
   CreditsPanel,
@@ -42,12 +42,6 @@ import type {
   VerificationRow,
 } from './types';
 import type { TaskListItem } from '@/api/types';
-
-/** ?tree=spine opts into the flat Proof Spine tree (#69); default keeps nested cards. */
-function readTreeMode(): TreeMode {
-  if (typeof window === 'undefined') return 'classic';
-  return new URLSearchParams(window.location.search).get('tree') === 'spine' ? 'spine' : 'classic';
-}
 
 const STATES = ['OPEN', 'LEASED', 'DECOMPOSED', 'VERIFIED', 'NEEDS_REPLAN', 'PRUNED'];
 const STATE_LABELS = ['开放', '已认领', '已拆分', '已验证', '待重规划', '已剪枝'];
@@ -77,7 +71,8 @@ export function WorkbenchView({ taskId }: { taskId: string }) {
   const { setStatus, toast, prompt } = useUI();
   const { enabled: tileMotion, setEnabled: setTileMotion } = useTileMotion();
 
-  const treeMode = useMemo(readTreeMode, []);
+  /* Proof Spine is the default; ?tree=classic keeps the nested fallback. */
+  const treeMode = useMemo(() => treeModeFromSearch(window.location.search), []);
   const [queueModel, setQueueModel] = useState('unknown');
   const [queueReadyOnly, setQueueReadyOnly] = useState(false);
   const [nodeState, setNodeState] = useState('');

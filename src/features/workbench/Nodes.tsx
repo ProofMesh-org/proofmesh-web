@@ -32,7 +32,7 @@ export interface NodesProps {
   leaseEmpty: boolean;
   noMatch: boolean;
   onClearFilter: () => void;
-  /** `spine` renders the flat Proof Spine tree; omitted keeps the nested cards. */
+  /** `spine` renders the flat Proof Spine tree; omitted keeps the nested fallback. */
   mode?: TreeMode;
 }
 

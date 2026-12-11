@@ -9,6 +9,12 @@ import type { NodeRow } from './types';
 
 export type TreeMode = 'classic' | 'spine';
 
+/** The flat Proof Spine tree is the default; `?tree=classic` keeps the nested
+ *  fallback for one release (escape hatch, not a rollout flag). */
+export function treeModeFromSearch(search: string): TreeMode {
+  return new URLSearchParams(search).get('tree') === 'classic' ? 'classic' : 'spine';
+}
+
 export interface SpineMetrics {
   /** x of the first rail inside the spine gutter. */
   x0: number;
