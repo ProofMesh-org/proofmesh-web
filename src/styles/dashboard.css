@@ -2352,14 +2352,19 @@ th {
   cursor: pointer;
 }
 #nodes {
-  --indent: clamp(0.65rem, 1.4vw, 1.4rem);
+  /* 子节点嵌在父节点的 .node-body 内：父级的 4px 左边框 + 20px 内边距
+     本身已经构成一层缩进。旧写法再叠加 calc(var(--depth) * var(--indent))，
+     缩进量会随层数二次放大，深层节点在窄屏被挤成一条竖线（#69）。
+     现在 --indent 只表示这一层固定间隙，供连接线 ::before 使用；
+     数值必须与「.proof-node 左边框 + .node-body 左右内边距」保持一致。 */
+  --indent: 24px;
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
 .proof-node {
   position: relative;
-  margin: 0 0 0 calc(var(--depth) * var(--indent));
+  margin: 0;
   background: var(--panel);
   border: 0;
   border-inline-start: 4px solid var(--field-border);
@@ -4054,6 +4059,10 @@ th {
   }
   .node-body {
     padding: 0 12px 12px;
+  }
+  /* 与 .node-body 的 12px 内边距对齐：4px 边框 + 12px = 16px 一步（#69）。 */
+  #nodes {
+    --indent: 16px;
   }
   .lean-code,
   .node-body .node-statement {
