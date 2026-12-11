@@ -103,7 +103,7 @@ export function spineRowVisible(
   return true;
 }
 
-/** Default open set: roots only. Used on first load and for "collapse all". */
+/** Default open set: roots only (first paint). */
 export function rootIds(rows: SpineRow[]): Set<string> {
   return new Set(rows.filter((row) => row.depth === 0).map((row) => row.node.node_id));
 }

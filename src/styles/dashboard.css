@@ -4350,11 +4350,13 @@ html {
    --------------------------------------------------------------------------
    Flat rows + a fixed-width gutter. Depth never consumes content width; it is
    drawn as rails, an elbow and an L-depth chip inside `--spine-gutter`.
-   `--spine-gutter` must stay in sync with SPINE_METRICS in
-   src/features/workbench/spine.ts (wide 60px / compact 40px).
+   The gutter width is CSS-only (60px / 40px at ≤680px); the rail x positions
+   come from SPINE_METRICS in src/features/workbench/spine.ts.
    ========================================================================== */
 :root {
   --spine-sticky-top: 48px;
+  /* Tabs (48) + path bar (~40): used by scroll-margin and the active-row threshold. */
+  --spine-scroll-offset: 88px;
   /* Rails adapt to the theme; index matches data-level on .spine-rail. */
   --spine-rail-0: #a2d6b1;
   --spine-rail-1: #7fc0a2;
@@ -4372,14 +4374,16 @@ html {
 #nodes.spine-tree {
   --spine-gutter: 60px;
   gap: 4px;
+  scroll-margin-top: var(--spine-scroll-offset);
 }
 #nodes.spine-tree .proof-node {
   position: relative;
   margin: 0;
   --d: 0;
-  scroll-margin-top: calc(var(--spine-sticky-top) + 48px);
+  scroll-margin-top: var(--spine-scroll-offset);
   background: color-mix(in srgb, var(--tint) calc(min(var(--d), 10) * 2.1%), var(--panel));
 }
+#nodes.spine-tree .proof-node[data-status="LEASED"] { border-inline-start-color: var(--lease-accent); }
 #nodes.spine-tree .proof-node::before { display: none; }
 /* Status-coloured left ribbon, extended into the 4px row gap. */
 #nodes.spine-tree .proof-node::after {
@@ -4601,7 +4605,9 @@ html {
 .spine-tick[data-status="VERIFIED"] { background: var(--verified-ink); opacity: 0.55; }
 .spine-tick[data-status="DECOMPOSED"] { background: var(--chart-one); opacity: 0.75; }
 .spine-tick[data-status="OPEN"] { background: var(--accent); opacity: 0.8; }
+.spine-tick[data-status="LEASED"] { background: var(--lease-accent); opacity: 0.85; }
 .spine-tick[data-status="NEEDS_REPLAN"] { background: var(--error-text); }
+.spine-tick[data-status="PRUNED"] { background: var(--muted); opacity: 0.5; }
 .spine-tick.on-path { outline: 1px solid var(--accent); outline-offset: 1px; }
 
 @media (max-width: 900px) {

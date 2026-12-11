@@ -180,9 +180,19 @@ export function SpineTree({
   const computeActive = useCallback(() => {
     const bar = barRef.current;
     const tree = treeRef.current;
-    if (!bar || !tree || offsets.length === 0) return;
+    if (!bar || !tree) return;
+    if (offsets.length === 0) {
+      setActiveId(null);
+      if (bandRef.current) {
+        bandRef.current.style.top = '0%';
+        bandRef.current.style.height = '0%';
+      }
+      return;
+    }
     const treeTop = tree.getBoundingClientRect().top + window.scrollY;
-    const limit = window.scrollY + bar.getBoundingClientRect().bottom - treeTop;
+    /* +2px tolerance keeps a row scrolled to `scroll-margin-top` on the
+     * current side of the threshold (see --spine-scroll-offset). */
+    const limit = window.scrollY + bar.getBoundingClientRect().bottom - treeTop + 2;
     let current = offsets[0].id;
     let low = 0;
     let high = offsets.length - 1;
@@ -203,6 +213,33 @@ export function SpineTree({
   useLayoutEffect(() => {
     measureRows();
   }, [measureRows, visibleKey, openSet, outline, compact, nodes]);
+
+  /* Height can change without a React render (nested details, fonts, the 900px
+   * breakpoint), so watch the tree box as well. */
+  useEffect(() => {
+    const tree = treeRef.current;
+    if (!tree || typeof ResizeObserver === 'undefined') return;
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        measureRows();
+      });
+    };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(tree);
+    return () => {
+      observer.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [measureRows]);
+
+  /* A hovered row can disappear through filtering; drop the stale hover path. */
+  useEffect(() => {
+    setHoverId((prev) => (prev && !visibleRows.some((row) => row.node.node_id === prev) ? null : prev));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleKey]);
 
   useEffect(() => {
     let frame = 0;
@@ -313,7 +350,6 @@ export function SpineTree({
         <button
           type="button"
           className="spine-outline-toggle"
-          aria-pressed={outline}
           title={outline ? '显示所有节点正文' : '只显示行头，收起全部正文'}
           onClick={() => setOutline((value) => !value)}
         >
@@ -371,7 +407,14 @@ export function SpineTree({
               title={`L${offset.depth} · ${offset.id}`}
               style={{
                 top: `${treeHeight ? (offset.top / treeHeight) * 100 : 0}%`,
-                height: `${treeHeight ? Math.max(1.5, ((offset.bottom - offset.top) / treeHeight) * 100) : 2}%`,
+                height: `${
+                  treeHeight
+                    ? Math.min(
+                        Math.max(0, ((offset.bottom - offset.top) / treeHeight) * 100),
+                        Math.max(0, 100 - (offset.top / treeHeight) * 100),
+                      )
+                    : 2
+                }%`,
               }}
               onClick={() => scrollToRow(offset.id)}
             />

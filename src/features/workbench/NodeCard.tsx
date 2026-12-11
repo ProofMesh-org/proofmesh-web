@@ -287,7 +287,7 @@ export function NodeCard({
               ['--d' as string]: depth,
               ['--status-color' as string]: SPINE_STATUS_COLORS[node.status] || 'var(--field-border)',
             }
-          : { ['--depth' as string]: Math.min(depth, 6) }
+          : undefined
       }
       open={isSpine ? open : depth === 0}
       onToggle={

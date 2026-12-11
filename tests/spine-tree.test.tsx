@@ -105,10 +105,20 @@ describe('SpineTree', () => {
     await waitFor(() => {
       expect(container.querySelectorAll('#nodes > details.proof-node')).toHaveLength(2);
     });
+    const roots = [...container.querySelectorAll<HTMLDetailsElement>('#nodes > details.proof-node')];
+    expect(roots.every((root) => root.open === false)).toBe(true);
     rerender(<SpineTree {...baseProps} nodes={nodes} expandAll={{ value: true, nonce: 2 }} />);
     await waitFor(() => {
       expect(container.querySelectorAll('#nodes > details.proof-node')).toHaveLength(4);
     });
+  });
+
+  it('clears the path when the filter hides everything', async () => {
+    const { container } = render(<SpineTree {...baseProps} nodes={nodes} visible={() => false} />);
+    await waitFor(() => {
+      expect(container.querySelector('#nodes > details.proof-node')).toBeNull();
+    });
+    expect(container.querySelector('.spine-crumb-none')).toBeTruthy();
   });
 
   it('hides filtered nodes together with their subtree', async () => {
