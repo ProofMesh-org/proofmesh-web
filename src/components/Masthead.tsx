@@ -43,7 +43,7 @@ export function AuthForm({ compact = false }: { compact?: boolean }) {
         清除令牌
       </button>
       <span id="identity" aria-live="polite">
-        {connected ? <span className="badge">{identity}</span> : null}
+        {connected && identity ? <span className="badge">{identity}</span> : null}
       </span>
     </form>
   );
@@ -76,7 +76,7 @@ export interface MastheadProps {
 }
 
 export function Masthead({ hostVersion, showAuthForm = true }: MastheadProps) {
-  const { bootstrap, connected, signOutGithub } = useSession();
+  const { bootstrap, signOutGithub } = useSession();
   const githubUser = bootstrap.github_username;
 
   return (
@@ -92,7 +92,7 @@ export function Masthead({ hostVersion, showAuthForm = true }: MastheadProps) {
       {bootstrap.github_enabled ? (
         githubUser ? (
           <div className="github-account">
-            <a href="/account" id="github-username">
+            <a href={paths.githubAccount()} id="github-username">
               {githubUser}
             </a>
             <button type="button" id="github-logout" onClick={() => void signOutGithub()}>
@@ -106,7 +106,7 @@ export function Masthead({ hostVersion, showAuthForm = true }: MastheadProps) {
           </a>
         )
       ) : null}
-      {!showAuthForm && connected ? <span id="identity" className="badge" /> : null}
+      {/* GitHub 模式下账号名由 GitHub chip 展示；不再渲染空的 #identity。 */}
       <ThemeToggle />
     </header>
   );

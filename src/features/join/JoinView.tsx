@@ -19,6 +19,7 @@ import { DataTable } from '@/components/Pager';
 import { formatTimestamp } from '@/core/format';
 import { CLIENT_ADAPTERS } from './clients.generated';
 import { joinPrompt } from './prompts.generated';
+import { MEMBER_ID_ERROR, MEMBER_ID_HINT, isValidMemberId } from './memberId';
 import {
   buildLegacyCommands,
   cmdQuote,
@@ -187,8 +188,8 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
       const onInstallerHost = Boolean(installerOrigin) && url === installerOrigin;
       const useWizard = onInstallerHost && (!participant || automatic);
       const usingInvite = !onInstallerHost && credential === 'invite';
-      if (!/^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,79}$/u.test(memberValue)) {
-        throw new Error('成员 ID 可使用字母、数字、点、下划线和短横线');
+      if (!isValidMemberId(memberValue)) {
+        throw new Error(MEMBER_ID_ERROR);
       }
       if (participant && modelValue && !/^[A-Za-z0-9][A-Za-z0-9 ._:/+\-]{0,95}$/.test(modelValue)) {
         throw new Error('请输入有效的模型 ID');
@@ -232,7 +233,7 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
           onlyOwn,
           installCommand,
           attachSlot,
-          admission: redeemed?.admission,
+          admission: redeemed?.verifier_admission ? 'auto' : redeemed?.admission,
           redeemedMember: redeemed?.member_id ?? null,
         });
         joinCommand = result.joinCommand;
@@ -355,6 +356,10 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
     event.preventDefault();
     setRedeemError('');
     setRedeemed(null);
+    if (!isValidMemberId(memberId)) {
+      setRedeemError(MEMBER_ID_ERROR);
+      return;
+    }
     const picked: string[] = [];
     const proving = redeemRoles.prover;
     if (scope !== 'prover' && redeemRoles.planner) picked.push('planner');
@@ -368,7 +373,7 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
     try {
       const result = await commands.redeemInvite(api, {
         code,
-        member_id: memberId,
+        member_id: memberId.trim(),
         roles: picked,
       });
       setCode('');
@@ -439,6 +444,19 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
               Host 使用远程验证时还可兼任 Verifier（提供算力）。
             </p>
           </div>
+          {onInstallerHost && (
+            <p className="note" id="researcher-install-guide">
+              Researcher 参与已开启的协同探索。加入团队时选 Prover，安装角色选「Prover（仅注册交互式 MCP，不启动后台服务）」。
+              配置所用客户端后，用 Researcher 开工提示词开始探索。
+            </p>
+          )}
+          {remoteVerifier && (
+            <p className="note" id="verifier-install-guide">
+              Verifier 默认只接本人草稿。只加入 Verifier 的成员没有提交草稿的权限，Worker 在线也可能无单。
+              Host 开启共享草稿准入且 Worker 通过准入后，可接同一基线的团队草稿。
+              正式作业需要管理员授予可信算力，并将 Worker 配置为团队共享。
+            </p>
+          )}
           <div className="row">
             <CopyButton value={prompt} label="已复制加入提示词">
               复制加入提示词
@@ -485,10 +503,12 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
                 <input
                   required
                   id="redeem-member"
-                  maxLength={80}
+                  placeholder="例如 bob 或 alice_01"
+                  maxLength={32}
                   value={memberId}
                   onChange={(event) => setMemberId(event.target.value)}
                 />
+                <small className="member-id-hint">{MEMBER_ID_HINT}</small>
               </label>
             </div>
             <div className="row" id="redeem-roles">
@@ -540,7 +560,7 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
           <article id="redeem-result" className="verified" hidden={!redeemed}>
             <strong>此令牌仅展示一次，请立即保存到本机环境变量 PROOFMESH_TOKEN，切勿发到群里。</strong>
             <p id="redeem-verifier-scope" hidden={!(redeemed?.roles.length === 1 && redeemed.roles[0] === 'draft_verifier')}>
-              本次签发的纯 Verifier 令牌仅可验证本人草稿，且无法自行提交草稿。Worker 即使在线，也可能一直没有作业。要接手团队作业，请管理员设为可信算力后以 <code>--no-only-own</code> 重启；若 Host 已启用共享草稿准入，也可用 <code>--no-only-own --admission shared</code> 通过准入后验证同一基线的团队草稿。
+              本次签发的纯 Verifier 令牌仅可验证本人草稿，且无法自行提交草稿。Worker 即使在线，也可能一直没有作业。正式作业需管理员授予可信算力，再以 <code>--no-only-own</code> 启用团队共享。若 Host 已启用共享草稿准入，可用 <code>--no-only-own --admission shared</code> 通过准入后验证同一基线的团队草稿。
             </p>
             <pre id="redeem-token">{redeemed?.token ?? ''}</pre>
             <CopyButton value={redeemed?.token ?? ''} label="已复制个人令牌">
@@ -776,11 +796,12 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
             成员 ID
             <input
               id="invite-member"
-              placeholder="bob"
-              maxLength={80}
+              placeholder="例如 bob 或 alice_01"
+              maxLength={32}
               value={member}
               onChange={(event) => setMember(event.target.value)}
             />
+            <small className="member-id-hint">{MEMBER_ID_HINT}</small>
           </label>
           <div id="model-field" className="invite-model-field" hidden={!built.participant}>
             <label htmlFor="invite-model">模型 ID</label>

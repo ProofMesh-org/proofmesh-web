@@ -9,6 +9,7 @@ import type {
   BootstrapResponse,
   GithubSession,
   HostHealth,
+  HostRuntime,
   InviteRecord,
   Json,
   ModelCatalogResponse,
@@ -20,6 +21,7 @@ import type {
 
 export const paths = {
   bootstrap: () => '/api/web/bootstrap',
+  runtime: () => '/api/runtime',
   health: () => '/api/health',
   siteNotices: () => '/api/site-notices',
   clusterLive: (publicView = false) => `/api/cluster/live${publicView ? '?public=1' : ''}`,
@@ -69,7 +71,6 @@ export const paths = {
   adminGithub: () => '/api/admin/github',
   adminAdoptCandidate: (workId: string, candidateId: number) =>
     `/api/admin/explorations/${encodeURIComponent(workId)}/candidates/${candidateId}/adopt`,
-  runtime: () => '/api/runtime',
   githubSession: () => '/auth/github/session',
   githubLogout: () => '/auth/github/logout',
   githubStart: () => '/auth/github/start',
@@ -77,6 +78,7 @@ export const paths = {
   mcp: () => '/mcp',
   clientArchive: () => '/client.pyz',
   clientArchiveDigest: () => '/client.pyz.sha256',
+  clientBundle: () => '/client-bundle.json',
   installSh: () => '/install.sh',
   installPs1: () => '/install.ps1',
 } as const;
@@ -89,6 +91,7 @@ export interface Reader {
 
 export const reads = {
   bootstrap: (api: Reader) => api.get<BootstrapResponse>(paths.bootstrap()),
+  runtime: (api: Reader) => api.get<HostRuntime>(paths.runtime()),
   health: (api: Reader) => api.get<HostHealth>(paths.health()),
   siteNotices: (api: Reader) => api.get<SiteNoticesResponse>(paths.siteNotices()),
   clusterLive: (api: Reader, publicView: boolean) =>
@@ -112,7 +115,6 @@ export const reads = {
   tokens: (api: Reader) => api.get<TokenRecord[]>(paths.adminTokens()),
   adminOverview: (api: Reader) => api.get<Json>(paths.adminOverview()),
   adminGithub: (api: Reader) => api.get<Json>(paths.adminGithub()),
-  runtime: (api: Reader) => api.get<{ github_login?: boolean }>(paths.runtime()),
   githubSession: (api: Reader) => api.get<GithubSession>(paths.githubSession()),
 };
 

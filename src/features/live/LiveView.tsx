@@ -10,11 +10,14 @@ import { POLL_INTERVAL_MS } from '@/api/config';
 import { reads } from '@/api/endpoints';
 import { errorMessage } from '@/api/client';
 import { useQuery, useTick } from '@/core/hooks';
-import { formatClock, formatInteger } from '@/core/format';
+import { formatClock, formatCompactTokens, formatInteger } from '@/core/format';
+import { pieBackground } from '@/components/MetricPie';
+import { TokenSummary } from './TokenSummary';
 import { focusSection } from '@/core/router';
-import { useTileMotion, playStartEntrance } from '@/core/theme';
+import { playStartEntrance } from '@/core/theme';
 import { useUI } from '@/core/ui';
 import { Tile, MergedTileIcon } from '@/components/Tile';
+import { TileMotionSwitch } from '@/components/TileMotionSwitch';
 import { TaskProgress } from './TaskProgress';
 import { TierGuide } from './TierGuide';
 import { Observatory } from './Observatory';
@@ -22,30 +25,16 @@ import type { ClusterAlert, LiveSnapshot } from './types';
 
 type SyncPoint = { epoch: number; mono: number; started: number };
 
-const CHART_COLORS = ['var(--chart-one)', 'var(--chart-two)', 'var(--chart-three)', 'var(--chart-four)'];
-
-function pieBackground(counts: number[]): string {
-  const total = counts.reduce((sum, count) => sum + count, 0);
-  if (!total) return 'none';
-  let sum = 0;
-  const slices: string[] = [];
-  counts.forEach((count, index) => {
-    const start = (sum / total) * 100;
-    sum += count;
-    slices.push(`${CHART_COLORS[index]} ${start}% ${(sum / total) * 100}%`);
-  });
-  return `conic-gradient(${slices.join(', ')})`;
-}
-
 function alertClass(severity: string): string {
   return severity || 'warning';
 }
 
 export function LiveView({ sub }: { sub: string }) {
   const api = useApi();
-  const { connected, authEpoch } = useSession();
+  const { connected, canOpenWorkbench, authEpoch } = useSession();
   const { setStatus } = useUI();
-  const { enabled: tileMotion, setEnabled: setTileMotion } = useTileMotion();
+  /* 点击“查看待重规划任务”时递增，TaskProgress 收到后自动勾选筛选。 */
+  const [needsReplanSignal, setNeedsReplanSignal] = useState(0);
 
   const { data: live, error } = useQuery<LiveSnapshot>({
     key: `cluster-live:${connected ? 'auth' : 'public'}:${authEpoch}`,
@@ -90,23 +79,49 @@ export function LiveView({ sub }: { sub: string }) {
     }
   }, [tierGuide]);
 
-  /* The hero uses viewport variables; keep them in sync on resize, like sizeOverview(). */
+  /* The hero uses viewport variables; keep them in sync, like sizeOverview().
+   * On a coarse pointer (phones) freeze --overview-viewport: iOS Edge resizes the
+   * WKWebView while the toolbar collapses, so recomputing it on every height-only
+   * resize makes the board breathe. Recompute only on mount, width or orientation
+   * changes; a fine pointer still follows every window resize. */
   useEffect(() => {
     const hero = document.querySelector<HTMLElement>('.overview-hero');
     if (!hero) return;
-    const apply = () => {
+    const coarse = window.matchMedia('(pointer: coarse)').matches;
+    let lastWidth = window.innerWidth;
+    let lastOrientation = window.matchMedia('(orientation: portrait)').matches ? 'portrait' : 'landscape';
+
+    const applyTop = () => {
       const top = hero.getBoundingClientRect().top + window.scrollY;
       hero.style.setProperty('--overview-top', `${top}px`);
-      hero.style.setProperty('--overview-viewport', `${Math.round(window.innerHeight)}px`);
     };
-    apply();
-    window.addEventListener('resize', apply);
-    const observer = new ResizeObserver(apply);
+    const applyViewport = (force = false) => {
+      const width = window.innerWidth;
+      const orientation = window.matchMedia('(orientation: portrait)').matches
+        ? 'portrait'
+        : 'landscape';
+      if (!force && coarse && width === lastWidth && orientation === lastOrientation) return;
+      hero.style.setProperty('--overview-viewport', `${Math.round(window.innerHeight)}px`);
+      lastWidth = width;
+      lastOrientation = orientation;
+    };
+    const onResize = () => {
+      applyTop();
+      applyViewport();
+    };
+
+    applyTop();
+    applyViewport(true);
+    window.addEventListener('resize', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
+    /* Header height changes move the hero; they must not unfreeze the viewport. */
+    const observer = new ResizeObserver(applyTop);
     for (const part of document.querySelectorAll('.masthead,.destinations,#site-notices,#update-banner,#message')) {
       observer.observe(part);
     }
     return () => {
-      window.removeEventListener('resize', apply);
+      window.removeEventListener('resize', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
       observer.disconnect();
     };
   }, []);
@@ -162,7 +177,7 @@ export function LiveView({ sub }: { sub: string }) {
     );
   }, [leaderboards]);
   const contributorPeek = topContributor
-    ? [topContributor.member, `${topContributor.self_reported_tokens.toLocaleString()} Token`]
+    ? [topContributor.member, `${formatCompactTokens(topContributor.self_reported_tokens)} Token`]
     : null;
   const mergedTask = tasks.find((task) =>
     ['MERGED', 'PREFLIGHT_PASSED', 'PREFLIGHT_FAILED'].includes(task.status),
@@ -175,7 +190,8 @@ export function LiveView({ sub }: { sub: string }) {
     ? [openTask.module_name.split('.').pop() || openTask.module_name, `${openTask.open_nodes} 个节点待认领`]
     : null;
 
-  const modeLabel = online?.verifiers?.mode === 'remote' ? '远程验证' : online?.verifiers?.mode === 'local' ? '本地验证' : '';
+  const verifierMode = online?.verifiers?.verifier_mode ?? online?.verifiers?.mode;
+  const modeLabel = verifierMode === 'remote' ? '远程验证' : verifierMode === 'local' ? '本地验证' : '';
   const backendLabel = runtime?.backend === 'mock' ? '模拟后端' : runtime?.backend || '';
 
   return (
@@ -194,15 +210,12 @@ export function LiveView({ sub }: { sub: string }) {
                   ? `更新于 ${new Date(nowSeconds * 1000).toLocaleTimeString('zh-CN', { hour12: false })}`
                   : ''}
               </small>
-              <label className="tile-motion">
-                <input
-                  type="checkbox"
-                  id="tile-motion"
-                  checked={tileMotion}
-                  onChange={(event) => setTileMotion(event.target.checked)}
-                />
-                动态磁贴
-              </label>
+              <TileMotionSwitch
+                id="tile-motion"
+                label="动态磁贴"
+                scopeRef={boardRef}
+                trackSelector="#kpis .tile-track"
+              />
             </div>
           </div>
           <div id="alerts" aria-live="polite" hidden={!alerts.length}>
@@ -215,7 +228,13 @@ export function LiveView({ sub }: { sub: string }) {
                 {alert.code === 'NEEDS_REPLAN' ? (
                   <>
                     {' '}
-                    <button type="button" onClick={() => focusSection(document.getElementById('task-progress'))}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNeedsReplanSignal((value) => value + 1);
+                        focusSection(document.getElementById('task-progress'));
+                      }}
+                    >
                       查看待重规划任务
                     </button>
                   </>
@@ -337,31 +356,7 @@ export function LiveView({ sub }: { sub: string }) {
                 ) : null
               }
             >
-              <div className="token-summary">
-                <span
-                  id="token-pie"
-                  className="metric-pie"
-                  aria-hidden="true"
-                  style={{ backgroundImage: tokens ? pieBackground([tokens.self_reported_input, tokens.self_reported_output]) : 'none' }}
-                />
-                <div className="chart-legend token-legend">
-                  <small>
-                    会话输入 <b id="input-tokens">{tokens ? tokens.self_reported_input.toLocaleString() : '—'}</b>
-                  </small>
-                  <small>
-                    会话输出 <b id="output-tokens">{tokens ? tokens.self_reported_output.toLocaleString() : '—'}</b>
-                  </small>
-                </div>
-                <div className="chart-legend token-legend">
-                  <small>
-                    探索 <b id="exploration-tokens">{tokens ? tokens.self_reported_exploration.toLocaleString() : '0'}</b>
-                  </small>
-                  <small>
-                    总自报 <b id="reported-tokens-total">{tokens ? tokens.self_reported_total.toLocaleString() : '0'}</b>
-                  </small>
-                </div>
-                <small className="token-scope">输入/输出只拆分会话申报；总自报量包含探索事件用量</small>
-              </div>
+              <TokenSummary tokens={tokens} />
             </Tile>
 
             <Tile
@@ -418,7 +413,8 @@ export function LiveView({ sub }: { sub: string }) {
         <div className="observatory-grid">
           <TaskProgress
             tasks={tasks}
-            canOpenWorkbench={connected}
+            canOpenWorkbench={canOpenWorkbench}
+            needsReplanSignal={needsReplanSignal}
             sourceTaskProgress={
               outcomes
                 ? `已验证 ${outcomes.verified_leaves} 个叶节点 · 已采纳 ${outcomes.accepted_decompositions} 次拆分 · 验证代码 ${outcomes.verified_lines} 行`

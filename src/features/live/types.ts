@@ -5,6 +5,8 @@
  * protected Host returns a redacted public snapshot when anonymous.
  */
 
+import type { WorkerHardwareFields } from '@/api/types';
+
 export interface RoleCounts {
   planner: number;
   prover: number;
@@ -27,6 +29,9 @@ export interface LiveVerifiersInfo {
   total_slots: number;
   jobs?: Record<string, number>;
   online_workers?: number;
+  /* 注意：worker 明细不在 `online.verifiers` 里。引擎把同一份 worker 列表挂在
+   * `leaderboards.verifiers`（见本文件的 WorkerRow），硬件字段也随那条路径下发；
+   * 这里没有 `workers` 键，别照「常识」补一个。 */
   build_details?: Array<Record<string, unknown>>;
   queue_metrics?: Record<string, Record<string, Record<string, number>>>;
   capacity?: Record<string, Record<string, number>>;
@@ -85,7 +90,7 @@ export interface LeaderboardMember {
   self_reported_tokens: number;
 }
 
-export interface WorkerRow {
+export interface WorkerRow extends WorkerHardwareFields {
   status: string;
   worker_id: string;
   member_id?: string | null;

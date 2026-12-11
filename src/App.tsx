@@ -113,7 +113,10 @@ function ConsoleApp() {
   return (
     <main>
       <UpdateBanner version={health?.version} />
-      <Masthead hostVersion={health?.version} showAuthForm={!bootstrap.github_enabled} />
+      <Masthead
+        hostVersion={health?.version}
+        showAuthForm={!bootstrap.github_enabled && route.tab !== 'admin'}
+      />
       <SiteNotices />
       <DestinationNav route={route} />
       <StatusMessage />
@@ -144,6 +147,7 @@ export default function App() {
       <BrowserRouter>
         <SessionProvider>
           <Routes>
+            <Route path="/auth/github/account" element={<AccountPage />} />
             <Route path="/account" element={<AccountPage />} />
             <Route path="/join" element={<JoinRedirect />} />
             <Route path="/join/form" element={<JoinRedirect />} />

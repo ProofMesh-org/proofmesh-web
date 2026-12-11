@@ -84,6 +84,43 @@ export interface Gateway {
   jobs: GatewayJob[];
 }
 
+export interface WorkerSelfcheckCheck {
+  ok?: boolean | null;
+  execution_class?: string | null;
+  duration_ms?: number | null;
+  lean_version?: string | null;
+  image_id?: string | null;
+}
+
+export interface WorkerSelfcheck {
+  at?: number | null;
+  checks?: Record<string, WorkerSelfcheckCheck | null> | null;
+}
+
+/** 该端点不含硬件字段.
+ *
+ * `/api/admin/overview` 的 `live.workers[]` 由引擎显式挑字段拼出来
+ * （worker_id / status / trusted / active_jobs / max_concurrency /
+ * worker_version / cooldown_*），`hardware` 与 `hardware_at` 永远不会出现；
+ * 节点硬件只走 `/api/verifiers` 与 `/api/cluster/live` 的 leaderboards.verifiers。
+ * 因此这里刻意**不**继承 WorkerHardwareFields：继承了就会让人以为能读到硬件。 */
+export interface AdminWorker {
+  worker_id?: string | null;
+  status?: string | null;
+  trusted?: boolean | null;
+  active_jobs?: number | null;
+  max_concurrency?: number | null;
+  worker_version?: string | null;
+  health_status?: string | null;
+  last_selfcheck?: WorkerSelfcheck | null;
+  probe_pending?: boolean | null;
+  cooldown_until?: number | null;
+  cooldown_reason?: string | null;
+  member_id?: string | null;
+  advanced_admitted?: boolean | null;
+  advanced_authorized?: boolean | null;
+}
+
 export interface AdminLive {
   runtime: LiveRuntime;
   online: LiveOnline;
@@ -95,22 +132,22 @@ export interface AdminLive {
   };
   alerts: ClusterAlert[];
   local_concurrency?: number;
-  workers?: Array<Record<string, unknown>>;
+  workers?: AdminWorker[];
 }
 
 export interface GithubRequest {
   login: string;
   github_id: number;
   member_id: string;
-  roles: string;
-  request_id?: number;
+  roles: string | string[];
+  request_id?: string | number;
 }
 
 export interface GithubBinding {
   login: string;
   github_id: number;
   member_id: string;
-  roles: string;
+  roles: string | string[];
 }
 
 export interface GithubLegacyRow {

@@ -68,3 +68,52 @@ export function playStartEntrance(board: HTMLElement | null): void {
   board.classList.add('start-enter');
   window.setTimeout(() => board.classList.remove('start-enter'), 1050);
 }
+
+const IDENTITY_TRANSFORM = /^matrix\(1, 0, 0, 1, 0, 0\)$/;
+
+export interface CapturedTileTrack {
+  track: HTMLElement;
+  transform: string;
+}
+
+/** 关闭前抓取正在 peek 的 track transform（必须在状态切换前调用）。 */
+export function captureTileTracks(scope: HTMLElement | null, selector: string): CapturedTileTrack[] {
+  if (!scope || typeof window === 'undefined') return [];
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return [];
+  const captured: CapturedTileTrack[] = [];
+  for (const track of scope.querySelectorAll<HTMLElement>(selector)) {
+    const transform = window.getComputedStyle(track).transform;
+    if (!transform || transform === 'none' || IDENTITY_TRANSFORM.test(transform)) continue;
+    captured.push({ track, transform });
+  }
+  return captured;
+}
+
+/**
+ * 用 inline animation:none + transform 过渡把抓到的 track 滑回默认面。
+ * 返回 420（需要等待）；没有可动画的 track 返回 0。
+ */
+export function settleCapturedTracks(captured: CapturedTileTrack[]): number {
+  if (!captured.length || typeof window === 'undefined') return 0;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return 0;
+  const active = captured.filter(({ track }) => track.isConnected);
+  if (!active.length) return 0;
+  for (const { track, transform } of active) {
+    track.style.animation = 'none';
+    track.style.transition = 'none';
+    track.style.transform = transform;
+  }
+  for (const { track } of active) void track.offsetWidth;
+  for (const { track } of active) {
+    track.style.transition = 'transform 420ms cubic-bezier(0.1, 0.9, 0.2, 1)';
+    track.style.transform = 'none';
+  }
+  window.setTimeout(() => {
+    for (const { track } of active) {
+      track.style.removeProperty('animation');
+      track.style.removeProperty('transform');
+      track.style.removeProperty('transition');
+    }
+  }, 500);
+  return 420;
+}

@@ -1,10 +1,12 @@
 /* 任务进度 — the task card grid with search, filters and client pagination. */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Pager, usePager } from '@/components/Pager';
+import { Pager, usePager, slicePage, type PageSize } from '@/components/Pager';
 import { SolvabilityDetail, solvabilityTitle } from '@/components/Solvability';
 import { taskHash, navigateHash } from '@/core/router';
 import type { TaskCardRow } from './types';
+
+const TASK_PAGE_SIZES: PageSize[] = [3, 6, 12, 24, 'all'];
 
 function statusLabel(status: string): string {
   return (
@@ -24,6 +26,8 @@ export interface TaskProgressProps {
   canOpenWorkbench: boolean;
   sourceTaskProgress: string;
   sourceHandoffs: string;
+  /** 递增时自动勾选“仅显示待重规划任务”（来自概览告警按钮）。 */
+  needsReplanSignal?: number;
 }
 
 export function TaskProgress({
@@ -31,10 +35,15 @@ export function TaskProgress({
   canOpenWorkbench,
   sourceTaskProgress,
   sourceHandoffs,
+  needsReplanSignal = 0,
 }: TaskProgressProps) {
   const [needsReplanOnly, setNeedsReplanOnly] = useState(false);
   const [readyTasksOnly, setReadyTasksOnly] = useState(false);
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    if (needsReplanSignal > 0) setNeedsReplanOnly(true);
+  }, [needsReplanSignal]);
 
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -52,13 +61,13 @@ export function TaskProgress({
     });
   }, [tasks, needsReplanOnly, readyTasksOnly, search]);
 
-  const pager = usePager(visible.length, { defaultSize: 12, sizes: [12, 24, 48] });
+  const pager = usePager(visible.length, { defaultSize: 3, sizes: TASK_PAGE_SIZES });
   useEffect(() => {
     pager.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, needsReplanOnly, readyTasksOnly]);
 
-  const page = visible.slice(pager.start, pager.start + pager.pageSize);
+  const page = slicePage(visible, pager);
 
   const emptyText = search.trim()
     ? '暂无匹配筛选关键词的任务'
@@ -179,12 +188,12 @@ export function TaskProgress({
           page={pager.page}
           pageSize={pager.pageSize}
           totalPages={pager.totalPages}
-          visible={pager.visible && visible.length > 0}
+          visible={visible.length > 0}
           onPage={pager.setPage}
           onSize={pager.changeSize}
-          sizes={[12, 24, 48]}
+          sizes={TASK_PAGE_SIZES}
         />
-        <details>
+        <details open>
           <summary>任务协作统计</summary>
           <p id="source-task-progress">{sourceTaskProgress}</p>
           <p id="source-handoffs">{sourceHandoffs}</p>

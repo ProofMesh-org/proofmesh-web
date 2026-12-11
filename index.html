@@ -5,19 +5,11 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <meta name="theme-color" content="#fffdf8" />
     <title>ProofMesh · 协作黑板</title>
-    <script>
-      /* Mirrors the Engine shell: restore the persisted theme before first paint. */
-      try {
-        if (document.cookie.split('; ').includes('proofmesh_theme=dark')) {
-          document.documentElement.dataset.theme = 'dark';
-        }
-      } catch (_) {
-        /* Browser privacy settings can disable cookies. */
-      }
-      /* Optional pre-injected runtime config (same feature flags the Engine used to
-         render server-side). Everything is optional; the app probes /api/web/bootstrap. */
-      window.__PROOFMESH_CONFIG__ = window.__PROOFMESH_CONFIG__ || {};
-    </script>
+    <!-- Pre-paint bootstrap lives in an external same-origin script so a strict
+         CSP (script-src 'self', see deploy/nginx.conf.example) does not block it;
+         deployments may override /bootstrap.js (e.g. proxy-injected
+         window.__PROOFMESH_CONFIG__) without touching the shell. -->
+    <script src="/bootstrap.js"></script>
   </head>
   <body>
     <div id="root"></div>

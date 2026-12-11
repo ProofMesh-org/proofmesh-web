@@ -5,8 +5,8 @@
  * the leaderboard, all refreshed on a 15s poll.
  */
 
-import { useEffect, useMemo, useState } from 'react';
-import { useApi, useSession, canManageTask } from '@/core/session';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useApi, useSession, canApproveProposals, canManageTask } from '@/core/session';
 import { POLL_INTERVAL_MS } from '@/api/config';
 import { commands, reads } from '@/api/endpoints';
 import { errorMessage, type ApiError } from '@/api/client';
@@ -14,8 +14,8 @@ import { useQuery, useNow } from '@/core/hooks';
 import { useUI } from '@/core/ui';
 import { navigateHash, taskHash, focusSection } from '@/core/router';
 import { formatInteger } from '@/core/format';
-import { useTileMotion } from '@/core/theme';
 import { Badge } from '@/components/Tile';
+import { TileMotionSwitch } from '@/components/TileMotionSwitch';
 import { SolvabilityDetail } from '@/components/Solvability';
 import { Nodes, activeLease } from './Nodes';
 import { GuidanceDialog, type GuidanceRequest } from './GuidanceDialog';
@@ -68,7 +68,7 @@ export function WorkbenchView({ taskId }: { taskId: string }) {
   const session = useSession();
   const { health, isVerifierRole, canOpenWorkbench, authEpoch, connected } = session;
   const { setStatus, toast, prompt } = useUI();
-  const { enabled: tileMotion, setEnabled: setTileMotion } = useTileMotion();
+  const workspaceRef = useRef<HTMLDivElement>(null);
 
   const [queueModel, setQueueModel] = useState('unknown');
   const [queueReadyOnly, setQueueReadyOnly] = useState(false);
@@ -109,26 +109,26 @@ export function WorkbenchView({ taskId }: { taskId: string }) {
   const creditsQuery = useQuery<Credits>({
     key: `task-credits:${activeId}:${authEpoch}`,
     interval: POLL_INTERVAL_MS,
-    enabled: Boolean(activeId),
+    enabled: canOpenWorkbench && !isVerifierRole && Boolean(activeId),
     fetcher: () => reads.taskCredits(api, activeId) as Promise<unknown> as Promise<Credits>,
   });
   const runsQuery = useQuery<VerificationRow[]>({
     key: `task-runs:${activeId}:${authEpoch}`,
     interval: POLL_INTERVAL_MS,
-    enabled: Boolean(activeId),
+    enabled: canOpenWorkbench && !isVerifierRole && Boolean(activeId),
     initialData: [],
     fetcher: () => reads.taskVerifications(api, activeId) as Promise<unknown> as Promise<VerificationRow[]>,
   });
   const leaderboardQuery = useQuery<Leaderboard>({
     key: `leaderboard:${authEpoch}`,
     interval: POLL_INTERVAL_MS,
-    enabled: canOpenWorkbench,
+    enabled: canOpenWorkbench && !isVerifierRole,
     fetcher: () => reads.leaderboard(api) as Promise<unknown> as Promise<Leaderboard>,
   });
   const queueQuery = useQuery<DispatchQueue>({
     key: `queue:${authEpoch}:${queueModel}:${queueReadyOnly}`,
     interval: POLL_INTERVAL_MS,
-    enabled: Boolean(activeId),
+    enabled: canOpenWorkbench && !isVerifierRole && Boolean(activeId),
     fetcher: () =>
       reads.dispatchQueue(api, { model_id: queueModel, ready_only: queueReadyOnly }) as Promise<unknown> as Promise<DispatchQueue>,
   });
@@ -322,7 +322,7 @@ export function WorkbenchView({ taskId }: { taskId: string }) {
         </button>
       </div>
       <output id="guidance-notice" aria-live="polite" />
-      <div id="workspace" hidden={!task}>
+      <div id="workspace" ref={workspaceRef} hidden={!task}>
         {task ? (
           <>
             <section className="task-summary" aria-label="任务进度">
@@ -369,15 +369,12 @@ export function WorkbenchView({ taskId }: { taskId: string }) {
             <section>
               <div className="row heading">
                 <h2>节点状态</h2>
-                <label className="tile-motion">
-                  <input
-                    type="checkbox"
-                    id="workbench-tile-motion"
-                    checked={tileMotion}
-                    onChange={(event) => setTileMotion(event.target.checked)}
-                  />
-                  工作台动态磁贴
-                </label>
+                <TileMotionSwitch
+                  id="workbench-tile-motion"
+                  label="工作台动态磁贴"
+                  scopeRef={workspaceRef}
+                  trackSelector="#counts .state-tile .tile-track"
+                />
               </div>
               <div className="row" id="counts" role="group" aria-label="按节点状态筛选">
                 {STATES.map((state, index) => {
@@ -531,9 +528,7 @@ export function WorkbenchView({ taskId }: { taskId: string }) {
               proposals={task.pending_proposals || []}
               nodes={nodes}
               canManage={canManage}
-              canApprove={Boolean(
-                health && (health.role === 'admin' || health.member_id === null || health.allow_agent_approve_replan),
-              )}
+              canApprove={canApproveProposals(health)}
               onRefresh={() => taskQuery.refresh()}
             />
             <RunsPanel runs={runsQuery.data ?? []} />

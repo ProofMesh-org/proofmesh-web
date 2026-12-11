@@ -12,14 +12,15 @@ import { commands, reads } from '@/api/endpoints';
 import { errorMessage, type ApiError } from '@/api/client';
 import { useQuery } from '@/core/hooks';
 import { useUI } from '@/core/ui';
-import { formatInteger, formatTimestamp, fromDateTimeLocal, toDateTimeLocal } from '@/core/format';
+import { formatInteger, formatMillis, formatTimestamp, fromDateTimeLocal, toDateTimeLocal } from '@/core/format';
 import { DataTable } from '@/components/Pager';
+import { StatusId } from '@/components/StatusId';
 import { Badge } from '@/components/Tile';
 import { AuthForm } from '@/components/Masthead';
 import { SettingCard } from './Settings';
 import { GoldbachEditor } from './Goldbach';
 import { GithubTeam } from './GithubTeam';
-import type { AdminOverview, BroadcastReport, Gateway, SettingControl } from './types';
+import type { AdminOverview, AdminWorker, BroadcastReport, Gateway, SettingControl, WorkerSelfcheck } from './types';
 
 const RELOAD_LABELS: Record<string, string> = {
   applied: '已载入',
@@ -54,6 +55,37 @@ function accessText(error: unknown): string {
   return error ? `读取失败：${errorMessage(error)}` : '';
 }
 
+function selfcheckText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function workerSelfcheckSummary(probe: WorkerSelfcheck | null | undefined, probePending?: boolean | null): string {
+  const summary: string[] = [];
+  if (typeof probe?.at === 'number' && Number.isFinite(probe.at) && probe.at > 0) {
+    summary.push(formatTimestamp(probe.at));
+  }
+
+  const checks = probe?.checks;
+  if (checks && typeof checks === 'object' && !Array.isArray(checks)) {
+    for (const [kind, check] of Object.entries(checks)) {
+      if (!check || typeof check !== 'object' || Array.isArray(check)) continue;
+      const fields = [
+        kind.trim(),
+        check.ok === true ? '通过' : selfcheckText(check.execution_class),
+        typeof check.duration_ms === 'number' && Number.isFinite(check.duration_ms)
+          ? formatMillis(check.duration_ms)
+          : '',
+        selfcheckText(check.lean_version),
+        selfcheckText(check.image_id),
+      ].filter(Boolean);
+      if (fields.length) summary.push(fields.join(' · '));
+    }
+  }
+
+  if (probePending) summary.push('等待上报');
+  return summary.join(' / ') || '—';
+}
+
 function BroadcastForm({ report, onPublished }: { report: BroadcastReport | null; onPublished: () => void }) {
   const api = useApi();
   const { toast } = useUI();
@@ -63,8 +95,24 @@ function BroadcastForm({ report, onPublished }: { report: BroadcastReport | null
   const [publicNotice, setPublicNotice] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
+  const [revokingId, setRevokingId] = useState<number | null>(null);
   const requestKey = useRef('');
   const [version, setVersion] = useState(0);
+
+  const revokeNotice = async (noticeId: number) => {
+    if (revokingId !== null) return;
+    setRevokingId(noticeId);
+    try {
+      await commands.revokeNotice(api, noticeId);
+      setFeedback('已撤销');
+      toast('公告已撤销');
+      onPublished();
+    } catch (error) {
+      setFeedback(errorMessage(error));
+    } finally {
+      setRevokingId(null);
+    }
+  };
 
   const scheduling = action !== 'inform';
 
@@ -190,7 +238,16 @@ function BroadcastForm({ report, onPublished }: { report: BroadcastReport | null
                 : notice.starts_at > Date.now() / 1000
                   ? '待生效'
                   : notice.action === 'inform'
-                    ? '可撤销'
+                    ? (
+                        <button
+                          key={`revoke-notice-${notice.id}`}
+                          type="button"
+                          disabled={revokingId === notice.id}
+                          onClick={() => void revokeNotice(notice.id)}
+                        >
+                          撤销
+                        </button>
+                      )
                     : notice.id === report?.schedule.generation
                       ? '生效'
                       : '已替代',
@@ -280,7 +337,7 @@ export function AdminView() {
         ]
       : [];
 
-  const workers = (live as unknown as { workers?: Array<Record<string, unknown>> } | undefined)?.workers;
+  const workers = live?.workers;
 
   return (
     <div id="admin">
@@ -306,12 +363,20 @@ export function AdminView() {
       <div id="admin-signin" hidden={Boolean(overview)}>
         <h2>管理访问</h2>
         {session.bootstrap.github_enabled ? null : <AuthForm compact />}
+        {!session.bootstrap.github_enabled && session.bootstrap.admin_credential_configured === false ? (
+          <p id="admin-no-credential" className="note">
+            当前 Host 未配置任何管理凭据：请通过 --token 或 --host-token-file 配置 Host 令牌，或在令牌名册中配置
+            admin 身份，当前 GitHub 管理登录也未启用。loopback 访问不会自动放行；配置凭据并重启后此处即可签入。
+          </p>
+        ) : null}
         <p id="admin-access" role="status">
           {overviewQuery.error ? accessText(overviewQuery.error) : '请使用管理员身份登录或连接 Host 令牌。'}
         </p>
       </div>
       <div id="admin-content" hidden={!overview}>
-        {overview && session.bootstrap.github_enabled && overview.github ? <GithubTeam report={overview.github} /> : null}
+        {overview && session.bootstrap.github_enabled && overview.github ? (
+          <GithubTeam report={overview.github} onChanged={() => overviewQuery.refresh()} />
+        ) : null}
 
         <section>
           <h2>全站公告与调度</h2>
@@ -408,23 +473,36 @@ export function AdminView() {
           />
           <DataTable
             id="admin-workers"
+            nowrap
             columns={
               config?.advanced_worker_authorization
-                ? ['节点', '心跳', '信任', '占用 / 容量', '版本', '健康', '最近自检', '冷静期', '操作', '整题证书权限']
-                : ['节点', '心跳', '信任', '占用 / 容量', '版本', '健康', '最近自检', '冷静期', '操作']
+                ? ['节点', '信任', '占用 / 容量', '版本', '健康', '最近自检', '冷静期', '操作', '整题证书权限']
+                : ['节点', '信任', '占用 / 容量', '版本', '健康', '最近自检', '冷静期', '操作']
             }
-            rows={(workers ?? []).map((worker) => [
-              String(worker.worker_id ?? ''),
-              worker.status === 'ONLINE' ? '在线' : '已过期',
-              worker.trusted ? '可信' : '草稿',
-              `${worker.active_jobs ?? 0} / ${worker.max_concurrency ?? 0}`,
-              String(worker.worker_version ?? '未知'),
-              String(worker.health_status ?? '—'),
-              worker.cooldown_until ? formatTimestamp(worker.cooldown_until) : '—',
-              <CooldownButton key={`${worker.worker_id}-cooldown`} worker={worker} onChanged={() => overviewQuery.refresh()} />,
-              worker.member_id ? `${worker.member_id} · ${worker.advanced_admitted ? '高级 · 已准入' : worker.advanced_authorized ? '已授权 · 待探针' : '普通'}` : '—',
-              ...(config?.advanced_worker_authorization ? [String(worker.member_id ?? '—')] : []),
-            ])}
+            rows={(workers ?? []).map((worker) => {
+              const cells = [
+                <StatusId
+                  key={`${worker.worker_id}-status`}
+                  id={String(worker.worker_id ?? '')}
+                  online={worker.status === 'ONLINE'}
+                />,
+                worker.trusted ? '可信' : '草稿',
+                `${worker.active_jobs ?? 0} / ${worker.max_concurrency ?? 0}`,
+                String(worker.worker_version ?? '未知'),
+                String(worker.health_status ?? '—'),
+                workerSelfcheckSummary(worker.last_selfcheck, worker.probe_pending),
+                worker.cooldown_until ? formatTimestamp(worker.cooldown_until) : '—',
+                <CooldownButton key={`${worker.worker_id}-cooldown`} worker={worker} onChanged={() => overviewQuery.refresh()} />,
+              ];
+              if (config?.advanced_worker_authorization) {
+                cells.push(
+                  worker.member_id
+                    ? `${worker.member_id} · ${worker.advanced_admitted ? '高级 · 已准入' : worker.advanced_authorized ? '已授权 · 待探针' : '普通'}`
+                    : '—',
+                );
+              }
+              return cells;
+            })}
           />
         </section>
 
@@ -539,7 +617,7 @@ export function AdminView() {
   );
 }
 
-function CooldownButton({ worker, onChanged }: { worker: Record<string, unknown>; onChanged: () => void }) {
+function CooldownButton({ worker, onChanged }: { worker: AdminWorker; onChanged: () => void }) {
   const api = useApi();
   const { toast, prompt } = useUI();
   const cooling = worker.health_status === 'COOLDOWN' && worker.cooldown_reason !== 'PRINCIPAL';

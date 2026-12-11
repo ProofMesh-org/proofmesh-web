@@ -37,6 +37,7 @@ export interface RedeemResult {
   roles: string[];
   issuer?: string | null;
   admission?: string | null;
+  verifier_admission?: boolean | null;
   invite?: { invite_id?: string } | null;
 }
 

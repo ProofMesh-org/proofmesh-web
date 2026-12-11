@@ -1,6 +1,6 @@
 # ProofMesh Web — 前端剥离与 React 重构报告
 
-> 目标：把 `F:\Develop\ProofMesh`（ProofMesh Engine，Python 标准库 + 内嵌 HTML/CSS/JS）中的**全部前端**剥离出来，在 `F:\Develop\proofmesh-web` 用 **React 19 + TypeScript + Vite** 重构；前后端**完全分离**，所有跨端能力都收敛为一份独立 API 契约；剥离中发现的耦合点，一律假设「后端存在对应独立 API」，前端先按该契约实现界面与交互，并在本文完整复述接口调用与功能。
+> 目标：把 ProofMesh Engine 仓（Python 标准库 + 内嵌 HTML/CSS/JS）中的**全部前端**剥离出来，在 proofmesh-web 仓用 **React 19 + TypeScript + Vite** 重构；前后端**完全分离**，所有跨端能力都收敛为一份独立 API 契约；剥离中发现的耦合点，一律假设「后端存在对应独立 API」，前端先按该契约实现界面与交互，并在本文完整复述接口调用与功能。
 >
 > 基线：Engine `main` @ `e38cc46`（含 #273 Host 接口契约、#276 前端剥离 PR）。
 
@@ -15,8 +15,8 @@
 | 重构栈 | React 19、TypeScript 5.8、Vite 6、react-router-dom 7；无 UI 框架，直接复用 Engine 的 Metro 设计系统 CSS |
 | 前后端分离 | `src/api/` 是唯一知道 URL 的层；`mock/server.mjs` 是这份契约的独立实现（无 Python、无数据库、无第三方依赖） |
 | 后端接口 | 47 条 REST/MCP 端点（§5）；其中 **1 条是本次新增的「假设 API」**：`GET /api/web/bootstrap`（替代全部服务端渲染注入）。另有 3 条在 Engine 中已存在、但本次被提升为 SPA 契约并显式登记：`POST /auth/github/account`、`GET /api/me/agents?activity=1`、`POST /api/me/agents/revoke` |
-| 验证 | `tsc --noEmit` 0 错误；`vite build` 成功；`vitest` 38 项通过；`node --test` 16 项契约测试通过；五张页面截图（§7）均为真实浏览器渲染 |
-| 未完成 | 见 §8：Agent 开工提示词为精简版、工作台租约倒计时用本机时钟、管理员 Worker 自检列被压缩等（均已标注） |
+| 验证 | `tsc --noEmit` 0 错误；`vite build` 成功；`vitest` 63 项通过；`node --test` 17 项契约测试通过；五张页面截图（§7）均为真实浏览器渲染 |
+| 未完成 | 见 §8：Agent 开工提示词为精简版、工作台租约倒计时用本机时钟等（均已标注） |
 
 ---
 
@@ -248,9 +248,11 @@ Engine 的 `update()` 是「一个 15s 轮询重渲染全部」，React 侧改�
 {"ok":true,"backend":"mock","version":"3.0.0-mock","tools_fingerprint":"0f1e…",
  "l1_sandbox":"none","unsafe_host_l1":false,"verifier_mode":"local",
  "role":"admin","roles":["admin","planner"],"member_id":"ada",
- "allow_agent_approve_replan":true,"allow_planner_adopt":true,
+ "planner_can_approve_replan":true,"allow_planner_adopt":true,
  "planner_configures_exploration":true}
 ```
+
+> BRK-5：Engine 把 `allow_agent_approve_replan` 改名为 `planner_can_approve_replan`（不留别名）。前端优先读新字段，仍兼容旧字段一个版本（见 §8 第 7 条）；`mock/server.mjs` 默认返回新字段，`MOCK_LEGACY_HEALTH=1` 可复现旧 Host 响应。
 
 用途：身份徽标（`roles.join('+') · member_id · backend`）、角色门禁（verifier 角色没有任务列表）、提案审批权限、探索开关权限、Host 版本（更新横幅）。
 
@@ -452,14 +454,17 @@ npx vite build                   → ✓ built in 2.9s（CSS 109.8 kB / JS 842.5
 npx vitest run
   ✓ tests/router.test.ts    (7)    #live/#workbench/#invite 解析、任务 ID 编解码、/admin 兜底
   ✓ tests/client.test.ts    (8)   Bearer/ETag-304/503 reload/401 清缓存/POST 无超时/超时文案
-  ✓ tests/format.test.ts    (8)   千分位、百分比、uptime（含 d 前缀）、UTF-8 字节
+  ✓ tests/format.test.ts    (9)   千分位、百分比、uptime（含 d 前缀）、紧凑 Token 数、UTF-8 字节
   ✓ tests/markdown.test.ts (10)   XSS 转义、表格/Lean 围栏、四种数学定界、非法 TeX 回退
   ✓ tests/pager.test.tsx    (5)   分页切片、末页钳制、换页大小保持首行、TableWrap+Pager 兄弟结构
-  38 passed
+  ✓ tests/task-progress.test.tsx (4) 任务进度 3/6 分页与任务协作统计折叠
+  ✓ tests/observatory.test.tsx (3) 最近成果 3→10 展开/收起与 Metro Hub 折叠栏
+  ✓ tests/admin-workers.test.tsx (17) Worker 自检摘要、异常字段、两种权限模式的列数与列位置、冷静期按钮
+  63 passed
 
 node --test tests/mock-contract.test.mjs
-  16 passed（bootstrap 字段、快照字段、ETag 304、401、任务详情/合并证明/队列/池、
-           403 越权、guidance 写回、admin overview/settings/invites/redeem/agents、MCP、账号）
+  17 passed（bootstrap 字段、快照字段、ETag 304、401、任务详情/合并证明/队列/池、
+           403 越权、guidance 写回、admin overview/settings/cooldown/invites/redeem/agents、MCP、账号）
 ```
 
 ### 7.3 端到端（真实浏览器 + 独立 mock 后端）
@@ -518,11 +523,11 @@ node --test tests/mock-contract.test.mjs
 
 1. **Agent 开工提示词是精简版**：Engine 的 `#agent-prompt` 约 10 KB，逐角色（Prover/Planner/Researcher/Verifier）嵌入了完整 MCP 工作流与元认知章节。React 版保留了同样的结构（背景、接入信息、工作流要点、注入红线、验证者范围），但把逐条工具说明压缩为要点，并指向 Host 的 `get_decomposition_guide`。**加入提示词**（`#join-prompt`）则是逐字节一致的（脚本从 Engine 生成）。
 2. **工作台租约倒计时用本机时钟**：Engine 的 `tick()` 用同步过的服务端时钟；`/api/tasks/<id>` 未返回 `server_time`，React 侧用 `Date.now()`。影响：本机时钟偏差会让倒计时偏移同样秒数。修复方式：在任务详情里加 `server_time`（契约变更，需后端配合）。
-3. **管理员 Worker 表**：Engine 的“最近自检”列把每条 `last_selfcheck.checks`（执行类、耗时、Lean 版本、镜像）拼成一段；React 版只显示健康状态与冷静期时间，自检明细未展开（字段已在响应里）。
-4. **`POST /api/tasks/<t>/nodes/<n>/replan`** 路径已登记但界面未使用——Engine 的重拆入口是提案审批（`proposals/<id>/review`），保持现状。
-5. **无浏览器 e2e 自动化**：仓库内是单元测试 + mock 契约测试 + 手工截图；Playwright 未引入（避免额外 100 MB 浏览器下载）。
-6. **MCP 工具目录**：前端不提供 `tools/list` 浏览界面（Engine 也没有）；只在探索面板按名调用 4 个工具。
-7. **受保护视图需要成员令牌**：真实 dev Host 对 /api/health、/api/tasks 等返回 401，联调只覆盖了公共只读视图（§7.4）。GitHub 设备授权流由后端页面完成（`/auth/github/start` 跳转），前端只负责入口与个人中心；`/auth/github/callback` 不经过 SPA。
+3. **`POST /api/tasks/<t>/nodes/<n>/replan`** 路径已登记但界面未使用——Engine 的重拆入口是提案审批（`proposals/<id>/review`），保持现状。
+4. **无浏览器 e2e 自动化**：仓库内是单元测试 + mock 契约测试 + 手工截图；Playwright 未引入（避免额外 100 MB 浏览器下载）。
+5. **MCP 工具目录**：前端不提供 `tools/list` 浏览界面（Engine 也没有）；只在探索面板按名调用 4 个工具。
+6. **受保护视图需要成员令牌**：真实 dev Host 对 /api/health、/api/tasks 等返回 401，联调只覆盖了公共只读视图（§7.4）。GitHub 设备授权流由后端页面完成（`/auth/github/start` 跳转），前端只负责入口与个人中心；`/auth/github/callback` 不经过 SPA。
+7. **BRK-5 审批字段的兼容窗口**：Engine 把 `/api/health` 的 `allow_agent_approve_replan` 改名为 `planner_can_approve_replan` 且不留别名；控制台用 `health.planner_can_approve_replan ?? health.allow_agent_approve_replan ?? false` 读，兼容旧 Host 一个版本，下一个大版本删除旧字段分支。窗口内未用真实旧版 Host 联调，只由单测与 `MOCK_LEGACY_HEALTH=1` 的 mock 覆盖。
 
 ---
 

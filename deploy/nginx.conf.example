@@ -6,6 +6,11 @@
 #
 # Atomic switch / rollback: publish each build to /srv/proofmesh-web/<version>/
 # and repoint the `current` symlink; no database or Host restart is involved.
+#
+# Non-root base deployments: build with the matching vite --base so the
+# pre-paint bootstrap reference (public/bootstrap.js) carries the prefix and
+# keeps resolving under the served directory; scripts/check_base_bootstrap.mjs
+# verifies the rewrite in CI.
 
 server {
   listen 443 ssl;
@@ -15,8 +20,18 @@ server {
   root /srv/proofmesh-web/current;
   index index.html;
 
-  # SPA entry points: /, /account, /join, /join/form all render index.html
-  # (react-router resolves the route client-side).
+  # Baseline hardening headers. nginx only inherits add_header directives from an
+  # outer block while the inner level defines none, so the locations below that
+  # set Cache-Control repeat this block; keep the lists in sync. Deployments
+  # pointing api_base at a remote origin must extend connect-src accordingly.
+  add_header X-Content-Type-Options "nosniff" always;
+  add_header X-Frame-Options "DENY" always;
+  add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+  add_header Strict-Transport-Security "max-age=31536000" always;
+  add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+
+  # SPA entry points: /, /live, /status, /admin, /join, /join/form, /account and
+  # GET /auth/github/account all render index.html (react-router resolves client-side).
   location / {
     try_files $uri /index.html;
   }
@@ -25,19 +40,53 @@ server {
   location ^~ /assets/ {
     expires 1y;
     add_header Cache-Control "public, immutable";
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
   }
   location = /index.html {
     add_header Cache-Control "no-store";
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+  }
+  # Pre-paint bootstrap: never cached, so overrides/injections take effect on
+  # the next paint; repeat the hardening block (nginx add_header inheritance).
+  location = /bootstrap.js {
+    add_header Cache-Control "no-store";
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
   }
 
-  # Host surface, unchanged from the Engine deployment: REST, MCP, GitHub session,
-  # installer and member client download.
+  # Same-origin split on /auth/github/account:
+  #   GET  /auth/github/account → Web SPA page (also handles OAuth callback #welcome)
+  #   POST /auth/github/account → ProofMesh Host JSON account handler
+  location = /auth/github/account {
+    error_page 418 = @proofmesh_host;
+    if ($request_method = POST) { return 418; }
+    try_files /index.html =404;
+  }
+
+  location @proofmesh_host {
+    include snippets/proofmesh-host.conf;
+  }
+
+  # Host surface, unchanged from the Engine deployment: REST, MCP, GitHub OAuth/session,
+  # installer scripts, member client archive/digest, and optional update manifest.
   location ^~ /api/    { include snippets/proofmesh-host.conf; }
   location = /mcp      { include snippets/proofmesh-host.conf; }
   location ^~ /auth/github/ { include snippets/proofmesh-host.conf; }
   location = /install.sh   { include snippets/proofmesh-host.conf; }
   location = /install.ps1  { include snippets/proofmesh-host.conf; }
   location ^~ /client.pyz  { include snippets/proofmesh-host.conf; }
+  location = /client-bundle.json { include snippets/proofmesh-host.conf; }
 
   # snippets/proofmesh-host.conf:
   #   proxy_pass http://127.0.0.1:8765;

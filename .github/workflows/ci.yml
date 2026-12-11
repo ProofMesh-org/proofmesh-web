@@ -29,6 +29,8 @@ jobs:
           fi
       - name: Build static artifacts
         run: npm run build
+      - name: Bootstrap base rewrite check
+        run: node scripts/check_base_bootstrap.mjs
       - name: Run automated tests
         run: npm test
       - name: Run mock contract tests (when defined)

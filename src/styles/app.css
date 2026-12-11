@@ -22,3 +22,379 @@ main {
     --gutter: clamp(64px, 5vw, 140px);
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * 在线/离线内联到实体 ID（替代单独的“状态”列）
+ *
+ * 双编码：online = 绿色 + 下划线，offline = 红色、无下划线。下划线给红绿色盲
+ * 用户提供颜色之外的第二条线索；title / aria-label 另给文本状态。
+ * 颜色按主题取值：默认深色背景用浅色高对比，[data-theme='light'] 用深色。
+ * ------------------------------------------------------------------------- */
+:root {
+  --status-online: #7fd6aa;
+  --status-offline: #ff9a8f;
+}
+[data-theme='light'] {
+  --status-online: #16724a;
+  --status-offline: #b3261e;
+}
+.status-id {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.status-id.is-online {
+  color: var(--status-online);
+  /* 虚线 + 4px 偏移，避免和 ID 里的下划线/字母下沿糊在一起。 */
+  text-decoration: underline dashed;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: none;
+}
+.status-id.is-offline {
+  color: var(--status-offline);
+}
+@media (forced-colors: active) {
+  .status-id.is-online {
+    text-decoration: underline;
+  }
+}
+
+/* 统计表：单元格单行显示，横向滚动交给 TableScroll 的滑轨。 */
+.table-nowrap th,
+.table-nowrap td {
+  white-space: nowrap;
+}
+
+/* PR #195 的滑轨原为 10px；统一收到 8px（触摸设备同理）。 */
+.scroll-rail {
+  height: 8px;
+}
+
+/* “待验 · 自用”：点下划线出气泡（气泡位置由 TrustHint 用 fixed 计算）。 */
+.trust-hint {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline dashed var(--accent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.trust-hint:hover,
+.trust-hint:focus-visible {
+  color: var(--link-hover);
+  text-decoration-color: var(--link-hover);
+}
+.trust-tooltip {
+  position: fixed;
+  z-index: 1000;
+  max-width: min(240px, calc(100vw - 24px));
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #1f2a28;
+  color: #f7f3e8;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  text-align: center;
+  transform: translateX(-50%);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 28%);
+}
+.trust-tooltip[data-placement='above'] {
+  transform: translate(-50%, -100%);
+}
+.trust-tooltip::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  background: inherit;
+  transform: translateX(-50%) rotate(45deg);
+}
+.trust-tooltip[data-placement='above']::before {
+  top: auto;
+  bottom: -5px;
+}
+/* 触摸设备：信任提示与滑轨给更大的手指落点。 */
+@media (pointer: coarse) {
+  .trust-hint {
+    min-height: 36px;
+    padding: 6px;
+    margin: -6px;
+  }
+}
+@media (forced-colors: active) {
+  .trust-hint {
+    text-decoration: underline;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * 最近成果：与「任务进度」相同的 Metro Hub 折叠标题
+ *
+ * The promoted h2-scale summary lives in dashboard.css under the
+ * #task-progress-details id, so the new completions disclosure copies the same
+ * declarations here instead of editing the Engine stylesheet.
+ * ------------------------------------------------------------------------- */
+#completions-details {
+  margin-block: 0;
+}
+#completions-details > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 0 14px;
+  color: var(--ink);
+  font-size: clamp(1.375rem, 2vw, 1.875rem);
+  font-weight: 300;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  list-style: none;
+}
+#completions-details > summary::-webkit-details-marker {
+  display: none;
+}
+#completions-details > summary::after {
+  content: "";
+  width: 0.42em;
+  height: 0.42em;
+  border: solid var(--link);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+  transition: transform 140ms var(--content-slide-easing);
+  margin-top: 2px;
+}
+#completions-details[open] > summary::after {
+  transform: rotate(45deg);
+  margin-top: -2px;
+}
+#completions-details > summary:hover {
+  color: var(--link-hover);
+}
+
+/* “展开更多/收起”沿用 .section-link 的 Metro 链接外观，但需要清掉 button 默认样式。 */
+button.section-link.feed-more {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin-top: 8px;
+  font: inherit;
+  text-align: left;
+}
+
+/* ---------------------------------------------------------------------------
+ * 验证通过率：放大百分比数值
+ *
+ * The Engine kept every KPI strong on one scale; the pass-rate tile only holds a
+ * short percentage, so it looked empty on phones. Scale this one tile up without
+ * touching the shared stylesheet.
+ * ------------------------------------------------------------------------- */
+#kpis article:nth-child(3) strong {
+  font-size: clamp(2.6rem, 4.6vw, 4.8rem);
+  line-height: 1;
+}
+@media (max-width: 640px) {
+  #kpis article:nth-child(3) strong {
+    font-size: 2.55rem;
+  }
+}
+
+/* 动态磁贴：数据属性驱动动画（原生 checkbox 的 checked 会提前翻转，无法做滑回）。 */
+@media (prefers-reduced-motion: no-preference) {
+  #live-board[data-tile-motion='on'] #kpis .tile:not(:focus-visible) .tile-track:has(.tile-peek:not(:empty)) {
+    animation: tile-peek 16s var(--content-slide-easing) var(--peek-delay, 2s) infinite;
+  }
+  #workspace[data-tile-motion='on'] #counts .state-tile .tile-track:has(.tile-peek:not(:empty)) {
+    animation: tile-peek 18s var(--content-slide-easing) var(--peek-delay, 1.5s) infinite;
+  }
+}
+.tile-motion-switch {
+  position: relative;
+  width: 36px;
+  height: 18px;
+  min-height: 18px;
+  max-height: 18px;
+  padding: 0;
+  box-sizing: border-box;
+  border: var(--control-border) solid var(--field-border);
+  background: transparent;
+  display: inline-block;
+  vertical-align: middle;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.tile-motion-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  margin: 0;
+  border: 0;
+  background: var(--muted);
+  transform: translateX(0);
+  transition:
+    transform 140ms var(--content-slide-easing),
+    background-color 110ms ease;
+}
+.tile-motion-switch[aria-checked='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.tile-motion-switch[aria-checked='true']::after {
+  background: var(--accent-ink);
+  transform: translateX(18px);
+}
+.tile-motion-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  #live-board #kpis article,
+  #workspace #counts .state-tile:not(:disabled) {
+    transition:
+      transform 180ms var(--content-slide-easing),
+      box-shadow 180ms ease,
+      background-color 110ms ease;
+  }
+  /* KPI 的底色/overflow 在 <article> 上，必须移动 article，否则内层 .tile 的
+     放大与外投影会被 article 的 overflow:hidden 裁掉。 */
+  #live-board[data-tile-motion='on'] #kpis article:hover,
+  #workspace[data-tile-motion='on'] #counts .state-tile:not(:disabled):hover {
+    transform: translateY(-4px) scale(1.02);
+    z-index: 2;
+    will-change: transform;
+    box-shadow:
+      0 14px 30px rgb(0 0 0 / 18%),
+      0 2px 6px rgb(0 0 0 / 10%);
+  }
+}
+
+/* 管理访问深色卡片里的次要按钮适配（只作用于 #admin-signin）。 */
+#admin-signin #auth #forget-token {
+  color: inherit;
+  border-color: color-mix(in srgb, currentColor 42%, transparent);
+}
+#admin-signin #auth #forget-token:not(:disabled):hover {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  border-color: currentColor;
+  color: inherit;
+}
+
+/* 成员 ID 输入框下的灰色格式提示（1–32 ASCII，与后端一致）。 */
+.member-id-hint {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* ---------------------------------------------------------------------------
+ * 自报 Token 磁贴：标签在左、数值在右，四行对齐
+ *
+ * The Engine rendered the four counters as two stacked legends under the donut.
+ * Keep the donut, but put the counters in one aligned two-column list: label
+ * (with its colour chip) left, number right. Four significant digits fit.
+ * ------------------------------------------------------------------------- */
+.token-metrics {
+  display: grid;
+  align-content: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.token-metric {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 8px;
+}
+.token-metric dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.78rem;
+  opacity: 0.92;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.token-metric dt::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  flex: none;
+  background: var(--chart-one);
+}
+.token-metric:nth-child(2) dt::before {
+  background: var(--chart-two);
+}
+.token-metric:nth-child(3) dt::before {
+  background: var(--chart-three);
+}
+.token-metric:nth-child(4) dt::before {
+  background: var(--chart-four, #b3aaf4);
+}
+.token-metric dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.98rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.token-summary .token-scope {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.72rem;
+  opacity: 0.82;
+}
+@media (max-width: 640px) {
+  .token-metric dd {
+    font-size: 0.84rem;
+  }
+  .token-metrics {
+    gap: 4px;
+  }
+}
+@media (max-width: 400px) {
+  .token-metric {
+    column-gap: 6px;
+  }
+  .token-metric dt {
+    gap: 5px;
+    font-size: 0.72rem;
+  }
+  .token-metric dd {
+    font-size: 0.8rem;
+  }
+}
+/* 移动端 KPI 磁贴是链接：长按不要触发文字选择/链接预览，否则系统的高亮层会
+   盖在深色磁贴上，看起来像“字被深色背景吃掉”。 */
+@media (pointer: coarse) {
+  #kpis .tile,
+  #kpis .tile * {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}

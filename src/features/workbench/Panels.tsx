@@ -10,12 +10,16 @@ import { useApi, useSession } from '@/core/session';
 import { commands, paths } from '@/api/endpoints';
 import { checkVerificationResult, errorMessage, type ApiError } from '@/api/client';
 import { useUI } from '@/core/ui';
-import { usePager, Pager, DataTable } from '@/components/Pager';
+import { usePager, Pager, DataTable, slicePage } from '@/components/Pager';
+import { TableScroll } from '@/components/TableScroll';
+import { StatusId } from '@/components/StatusId';
+import { TrustHint } from '@/components/TrustHint';
 import { Badge, useCopy } from '@/components/Tile';
 import { LeanBlock } from '@/components/LeanBlock';
 import { MarkdownBody, MarkdownEditor } from '@/components/MarkdownPreview';
 import { solvabilityTitle } from '@/components/Solvability';
 import { formatInteger, formatTimestamp, utf8Bytes } from '@/core/format';
+import { NodeHardwarePanel } from './NodeHardware';
 import type {
   Credits,
   DispatchQueue,
@@ -66,7 +70,7 @@ export function QueuePanel({
 }) {
   const items = dispatch?.queue ?? [];
   const pager = usePager(items.length, { defaultSize: 15, sizes: [15, 30, 50] });
-  const page = items.slice(pager.start, pager.start + pager.pageSize);
+  const page = slicePage(items, pager);
 
   const fit = dispatch
     ? [
@@ -110,7 +114,7 @@ export function QueuePanel({
         </label>
         <small id="queue-fit">{fit}</small>
       </div>
-      <div className="table-wrap">
+      <TableScroll nowrap>
         <table className="queue-table">
           <thead>
             <tr>
@@ -170,7 +174,7 @@ export function QueuePanel({
             )}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       <Pager
         total={items.length}
         page={pager.page}
@@ -491,11 +495,11 @@ export function ProposalsPanel({
 
 export function RunsPanel({ runs }: { runs: VerificationRow[] }) {
   const pager = usePager(runs.length, { defaultSize: 15, sizes: [15, 30, 50] });
-  const page = runs.slice(pager.start, pager.start + pager.pageSize);
+  const page = slicePage(runs, pager);
   return (
     <section>
       <h2>最近验证</h2>
-      <div className="table-wrap">
+      <TableScroll nowrap>
         <table className="runs-table">
           <thead>
             <tr>
@@ -526,7 +530,7 @@ export function RunsPanel({ runs }: { runs: VerificationRow[] }) {
             )}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       <Pager
         total={runs.length}
         page={pager.page}
@@ -674,6 +678,7 @@ export function CreditsPanel({
         <h2>本任务成员贡献</h2>
         <DataTable
           id="task-members"
+          nowrap
           columns={CREDIT_COLUMNS}
           rows={creditRows(credits?.members ?? [])}
           empty="暂无成员贡献"
@@ -694,6 +699,7 @@ export function CreditsPanel({
         </p>
         <DataTable
           id="leaderboard"
+          nowrap
           columns={CREDIT_COLUMNS}
           rows={creditRows(leaderboard?.members ?? [])}
           empty="暂无成员贡献"
@@ -712,7 +718,7 @@ export function CreditsPanel({
 export function PoolPanel({ pool }: { pool: VerifierPool | null }) {
   const workers = pool?.workers ?? [];
   const pager = usePager(workers.length, { defaultSize: 15, sizes: [15, 30, 50] });
-  const page = workers.slice(pager.start, pager.start + pager.pageSize);
+  const page = slicePage(workers, pager);
   const summary = pool
     ? `${pool.verifier_mode === 'local' ? 'local 本机内嵌' : 'remote 独立验证节点池'} · ${Object.entries(
         pool.jobs || {},
@@ -726,12 +732,11 @@ export function PoolPanel({ pool }: { pool: VerifierPool | null }) {
       <p id="pool-summary">
         <span>{summary}</span>
       </p>
-      <div className="table-wrap">
+      <TableScroll nowrap>
         <table>
           <thead>
             <tr>
               <th>验证节点</th>
-              <th>状态</th>
               <th>后端</th>
               <th>运行 / 并发槽</th>
               <th>通过</th>
@@ -745,28 +750,29 @@ export function PoolPanel({ pool }: { pool: VerifierPool | null }) {
               const runs = worker.jobs_completed + worker.jobs_failed;
               return (
                 <tr key={worker.worker_id}>
-                  <td>{worker.worker_id}</td>
-                  <td>{worker.status}</td>
+                  <td>
+                    <StatusId id={worker.worker_id} online={worker.status === 'ONLINE'} />
+                  </td>
                   <td>{worker.backend}</td>
                   <td>{`${worker.active_jobs} / ${worker.max_concurrency}`}</td>
                   <td>{worker.jobs_completed}</td>
                   <td>{worker.jobs_failed}</td>
                   <td>{runs ? Math.round(worker.total_compile_ms / runs) : '—'}</td>
                   <td>
-                    <Badge>
-                      {worker.trusted
-                        ? worker.capabilities?.only_own
-                          ? '可信 · 仅本人'
-                          : '可信 · 共享'
-                        : '仅本人草稿 · 只处理你的草稿；要帮助团队处理共享任务，请联系管理员设为可信算力'}
-                    </Badge>
+                    {worker.trusted ? (
+                      <Badge>
+                        {worker.capabilities?.only_own ? '可信 · 仅本人' : '可信 · 共享'}
+                      </Badge>
+                    ) : (
+                      <TrustHint />
+                    )}
                   </td>
                 </tr>
               );
             })}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       <Pager
         total={workers.length}
         page={pager.page}
@@ -776,6 +782,9 @@ export function PoolPanel({ pool }: { pool: VerifierPool | null }) {
         onPage={pager.setPage}
         onSize={pager.changeSize}
       />
+      {/* 传 page 而不是 workers：表格只画当前页，硬件块必须同页，否则 20 个节点时
+          表格 15 行、硬件 20 张卡，两边对不上。 */}
+      <NodeHardwarePanel workers={page} />
     </section>
   );
 }
@@ -820,14 +829,27 @@ export function ResearchPanel({
     pending_decisions?: number;
   };
   const host = Boolean(health && health.role === 'planner' && health.member_id === null);
+  const canOwnerMcp = Boolean(
+    !host && health?.member_id && (health.role === 'admin' || health.member_id === ownerPlanner),
+  );
   const hidden =
     (!health?.member_id && !host && health?.role !== 'admin') ||
     (!settings.enabled && settings.draft_limit == null);
 
+  useEffect(() => {
+    since.current = 0;
+    afterWork.current = 0;
+    setMode(null);
+    setOrders([]);
+    setEvents([]);
+    setDecisions([]);
+    setCandidates({});
+  }, [taskId]);
+
   const researchCall = async (name: string, args: Record<string, unknown>) => {
     const reply = (await commands.callMcpTool(api, name, {
       ...args,
-      agent_id: health?.member_id ?? null,
+      ...(health?.member_id ? { agent_id: health.member_id } : {}),
     })) as McpReply;
     if (reply.error) throw new Error(reply.error.message);
     const text = reply.result?.content?.[0]?.text ?? '';
@@ -935,6 +957,26 @@ export function ResearchPanel({
         return;
       }
       toast('采用并检查胶水已完成');
+      await load(mode ?? 'orders', true);
+    } catch (error) {
+      setStatus(errorMessage(error));
+    }
+  };
+
+  const resolveDecision = async (decisionId: number) => {
+    const result = await prompt({
+      title: `记录裁决 #${decisionId}`,
+      confirmLabel: '保存裁决',
+      fields: [{ name: 'resolution', label: '路线取舍和后续安排', type: 'textarea', required: true }],
+    });
+    if (!result) return;
+    try {
+      await researchCall('resolve_exploration', {
+        decision_id: decisionId,
+        resolution: result.resolution,
+      });
+      toast('裁决已记录');
+      await load('decisions', true);
     } catch (error) {
       setStatus(errorMessage(error));
     }
@@ -968,16 +1010,82 @@ export function ResearchPanel({
             <p>暂无待决事项</p>
           ) : (
             <>
-              {decisions.map((decision) => (
-                <p key={String(decision.decision_id)}>
-                  {`#${decision.decision_id} · ${decision.node_id} v${decision.version} · ${peerText(
-                    String(decision.obstacle ?? ''),
-                    delimiter,
-                  )} · 工单 ${(decision.work_ids as number[] | undefined || []).join('、')} · 证据事件 ${
-                    (decision.event_ids as number[] | undefined || []).join('、')
-                  } · ${decision.reports} 条报告`}
-                </p>
-              ))}
+              {decisions.map((decision) => {
+                if (decision.kind === 'candidate') {
+                  const workId = Number(decision.work_id);
+                  const candidateId = Number(decision.candidate_id);
+                  const key = `${workId}-${candidateId}`;
+                  const candidate = candidates[key];
+                  return (
+                    <details
+                      key={`decision-candidate-${key}`}
+                      onToggle={(toggleEvent) => {
+                        if (toggleEvent.currentTarget.open) void loadCandidate(workId, candidateId);
+                      }}
+                    >
+                      <summary>
+                        {`待审候选 #${candidateId} · 工单 #${workId} · ${String(decision.node_id ?? '')} v${String(
+                          decision.version ?? '',
+                        )} · ${String(decision.operator ?? '')} / ${String(decision.agent ?? '')}`}
+                      </summary>
+                      <pre>{peerText(String(decision.rationale ?? ''), delimiter)}</pre>
+                      {candidate ? (
+                        <>
+                          <pre>
+                            {peerText(String(candidate.candidate ?? candidate.content ?? ''), delimiter)}
+                          </pre>
+                          {candidate.last_failure ? (
+                            <pre>{`上次核验失败 · ${peerText(String(candidate.last_failure), delimiter)}`}</pre>
+                          ) : null}
+                        </>
+                      ) : (
+                        <p>正在读取候选…</p>
+                      )}
+                      {settings.enabled && (host || health?.role === 'admin' || health?.member_id === ownerPlanner) ? (
+                        <div className="row">
+                          {canOwnerMcp ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void reviewCandidate(workId, candidateId, 'return')}
+                              >
+                                退回原工单修订
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void reviewCandidate(workId, candidateId, 'reject')}
+                              >
+                                驳回候选
+                              </button>
+                            </>
+                          ) : null}
+                          <button type="button" onClick={() => void adoptCandidate(workId, candidateId)}>
+                            采用并检查胶水
+                          </button>
+                        </div>
+                      ) : null}
+                    </details>
+                  );
+                }
+                const decisionId = Number(decision.decision_id);
+                return (
+                  <div key={String(decision.decision_id)}>
+                    <p>
+                      {`#${decision.decision_id} · ${decision.node_id} v${decision.version} · ${peerText(
+                        String(decision.obstacle ?? ''),
+                        delimiter,
+                      )} · 工单 ${(decision.work_ids as number[] | undefined || []).join('、')} · 证据事件 ${
+                        (decision.event_ids as number[] | undefined || []).join('、')
+                      } · ${decision.reports} 条报告`}
+                    </p>
+                    {canOwnerMcp ? (
+                      <button type="button" onClick={() => void resolveDecision(decisionId)}>
+                        {`记录裁决 #${decisionId}`}
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })}
               <button type="button" onClick={() => void load('decisions')} disabled={busy}>
                 加载更多
               </button>
@@ -1020,13 +1128,20 @@ export function ResearchPanel({
                   {event.kind === 'candidate' ? (
                     <>
                       {candidate ? (
-                        <pre>{peerText(String(candidate.content ?? ''), delimiter)}</pre>
+                        <>
+                          <pre>
+                            {peerText(String(candidate.candidate ?? candidate.content ?? ''), delimiter)}
+                          </pre>
+                          {candidate.last_failure ? (
+                            <pre>{`上次核验失败 · ${peerText(String(candidate.last_failure), delimiter)}`}</pre>
+                          ) : null}
+                        </>
                       ) : (
                         <p>正在读取候选…</p>
                       )}
                       {settings.enabled && (host || health?.role === 'admin' || health?.member_id === ownerPlanner) ? (
                         <div className="row">
-                          {!host ? (
+                          {canOwnerMcp ? (
                             <>
                               <button
                                 type="button"

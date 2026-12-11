@@ -19,7 +19,7 @@ import {
 } from 'react';
 import { ApiClient, errorMessage } from '@/api/client';
 import { paths, reads } from '@/api/endpoints';
-import { TOKEN_LIFETIME_MS, tokenStorageKey, type ModelCatalog } from '@/api/config';
+import { TOKEN_LIFETIME_MS, apiBase, tokenStorageKey, type ModelCatalog } from '@/api/config';
 import type { BootstrapResponse, HostHealth } from '@/api/types';
 import { POLL_INTERVAL_MS } from '@/api/config';
 import { useQuery } from './hooks';
@@ -125,33 +125,44 @@ export const BOOTSTRAP_DEFAULTS: BootstrapResponse = {
   admin_credential_configured: true,
 };
 
-async function resolveBootstrap(client: ApiClient): Promise<BootstrapResponse> {
+export async function resolveBootstrap(client: ApiClient): Promise<BootstrapResponse> {
   const pre = window.__PROOFMESH_CONFIG__?.bootstrap;
   if (pre) return { ...BOOTSTRAP_DEFAULTS, ...pre };
   try {
     const data = await reads.bootstrap(client);
     return { ...BOOTSTRAP_DEFAULTS, ...data };
   } catch {
-    /* The Host predates /api/web/bootstrap: fall back to probe endpoints. */
+    /* The Host predates /api/web/bootstrap: fall back to /api/runtime and public probes. */
   }
   /* Older Hosts (and every Host before this contract) answer 401 for unknown
      /api/* paths, so derive the deployment facts from public reads instead. */
-  const [hostRuntime, session, catalog, snapshot] = await Promise.all([
+  const [runtimeInfo, catalog, snapshot] = await Promise.all([
     reads.runtime(client).catch(() => null),
-    reads.githubSession(client).catch(() => null),
     reads.modelTiers(client).catch(() => null),
     reads.clusterLive(client, true).catch(() => null),
   ]);
+  /* Skip /auth/github/session when /api/runtime explicitly reports GitHub login disabled. */
+  const session =
+    runtimeInfo?.github_login === false
+      ? null
+      : await reads.githubSession(client).catch(() => null);
   const verifiers = (snapshot as { online?: { verifiers?: { verifier_mode?: string; mode?: string } } } | null)
     ?.online?.verifiers;
-  const runtime = (snapshot as { runtime?: { version?: string } } | null)?.runtime;
+  const liveRuntime = (snapshot as { runtime?: { version?: string } } | null)?.runtime;
+  const inferredOrigin =
+    runtimeInfo?.client_artifacts_hosted
+      ? apiBase() || (typeof location !== 'undefined' ? location.origin : null)
+      : null;
   return {
     ...BOOTSTRAP_DEFAULTS,
-    github_enabled: hostRuntime?.github_login ?? (session !== null),
+    github_enabled: runtimeInfo?.github_login ?? (session !== null),
     github_username: session?.login ?? null,
     github_bound: Boolean(session?.bound),
-    remote_verifier: (verifiers?.verifier_mode ?? verifiers?.mode) === 'remote',
-    version: runtime?.version,
+    installer_origin: inferredOrigin,
+    remote_verifier: (runtimeInfo?.verifier_mode ?? verifiers?.verifier_mode ?? verifiers?.mode) === 'remote',
+    tokenless_workbench: runtimeInfo ? !runtimeInfo.auth_required : false,
+    metacognition: Boolean(runtimeInfo?.metacognition),
+    version: runtimeInfo?.version ?? liveRuntime?.version,
     model_catalog: catalog,
   };
 }
@@ -349,6 +360,23 @@ export function canManageTask(
   const owner = task?.owner_planner ?? null;
   if (!owner) return true;
   return owner === (memberId ?? health.member_id);
+}
+
+/**
+ * 提案审批（「采纳重拆 / 拒绝」）入口是否可见。
+ *
+ * BRK-5：Engine 把 `allow_agent_approve_replan` 改名为
+ * `planner_can_approve_replan`，且没有留别名。客户端优先读新字段，并在一个
+ * 版本内回退到旧字段，避免滚动升级期间（新控制台 + 旧 Host）静默丢失入口。
+ * 两个字段都缺时按 false 处理，不报错。
+ */
+export function canApproveProposals(health: HostHealth | null | undefined): boolean {
+  if (!health) return false;
+  return Boolean(
+    health.role === 'admin' ||
+      health.member_id === null ||
+      (health.planner_can_approve_replan ?? health.allow_agent_approve_replan ?? false),
+  );
 }
 
 /** Engine `canOpenWorkbench` also honours the tokenless-workbench deployment flag. */

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { DataTable, Pager, usePager } from '../src/components/Pager';
+import { DataTable, Pager, usePager, type PageSize } from '../src/components/Pager';
 
-function Harness({ total, sizes }: { total: number; sizes?: number[] }) {
+function Harness({ total, sizes }: { total: number; sizes?: PageSize[] }) {
   const pager = usePager(total, { defaultSize: 12, sizes });
   return (
     <div>
@@ -52,10 +52,20 @@ describe('pagination', () => {
     expect(screen.getByTestId('size').textContent).toBe('24');
     expect(screen.getByTestId('page').textContent).toBe('1');
   });
+
+  it('supports the 全部 page size without a second page', () => {
+    render(<Harness total={30} sizes={[12, 24, 'all']} />);
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'all' } });
+    expect(screen.getByTestId('size').textContent).toBe('all');
+    expect(screen.getByTestId('pages').textContent).toBe('1');
+    expect(screen.getByTestId('start').textContent).toBe('0');
+    expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '末页' })).toBeDisabled();
+  });
 });
 
 describe('DataTable', () => {
-  it('renders a table-wrap with the pager as a sibling', () => {
+  it('renders a table-wrap, a scroll rail and the pager in order', () => {
     const rows = Array.from({ length: 20 }, (_, index) => [String(index), `node-${index}`]);
     const { container } = render(
       <DataTable id="live-members" columns={['序号', '节点']} rows={rows} />,
@@ -64,9 +74,15 @@ describe('DataTable', () => {
     expect(wrap).not.toBeNull();
     expect(wrap?.tagName).toBe('DIV');
     expect(wrap?.querySelectorAll('tbody tr').length).toBe(15);
-    const pager = wrap?.nextElementSibling;
-    expect(pager?.tagName).toBe('NAV');
+    const rail = container.querySelector('.scroll-rail');
+    const pager = container.querySelector('nav.pager');
+    expect(rail).not.toBeNull();
+    expect(container.querySelector('.scroll-hint')).toBeNull();
+    expect(pager).not.toBeNull();
     expect(pager?.className).toBe('pager');
+    // pager 必须排在 rail 之后，避免插到表格与滑轨之间。
+    expect((wrap?.compareDocumentPosition(pager!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect((rail?.compareDocumentPosition(pager!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('shows the empty note without a table', () => {

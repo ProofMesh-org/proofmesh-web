@@ -9,7 +9,84 @@ import { DataTable } from '@/components/Pager';
 import { formatTimestamp } from '@/core/format';
 import type { GithubBinding, GithubReport } from './types';
 
-export function GithubTeam({ report }: { report: GithubReport }) {
+function parseRoles(raw: string | string[]): string[] {
+  if (Array.isArray(raw)) return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function MemberActions({
+  row,
+  onPost,
+  onFeedback,
+}: {
+  row: GithubBinding;
+  onPost: (body: Record<string, unknown>, success: string) => Promise<void>;
+  onFeedback: (message: string) => void;
+}) {
+  const { confirm } = useUI();
+  const roles = parseRoles(row.roles);
+  const [primary, setPrimary] = useState(
+    roles.find((role) => ['prover', 'planner', 'admin'].includes(role)) || '',
+  );
+  const [verifier, setVerifier] = useState(
+    roles.find((role) => ['draft_verifier', 'trusted_verifier'].includes(role)) || '',
+  );
+  return (
+    <div>
+      <select aria-label="成员角色" value={primary} onChange={(event) => setPrimary(event.target.value)}>
+        {['', 'prover', 'planner', 'admin'].map((role) => (
+          <option key={role || 'none'} value={role}>
+            {role || '无成员角色'}
+          </option>
+        ))}
+      </select>
+      <select aria-label="验证权限" value={verifier} onChange={(event) => setVerifier(event.target.value)}>
+        {['', 'draft_verifier', 'trusted_verifier'].map((role) => (
+          <option key={role || 'none'} value={role}>
+            {role || '无验证权限'}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        onClick={async () => {
+          const next = [primary, verifier].filter(Boolean);
+          if (!next.length) {
+            onFeedback('请选择角色或移除成员');
+            return;
+          }
+          const ok = await confirm('保存成员角色', `保存 ${row.member_id} 的角色并停用其旧令牌？`, {
+            confirmLabel: '保存角色',
+          });
+          if (!ok) return;
+          await onPost({ action: 'roles', github_id: row.github_id, roles: next }, '角色已保存');
+        }}
+      >
+        保存角色
+      </button>
+      <button
+        type="button"
+        onClick={async () => {
+          const ok = await confirm('移除成员', `移除成员 ${row.member_id} 并停用其凭据？`, {
+            confirmLabel: '移除成员',
+            danger: true,
+          });
+          if (!ok) return;
+          await onPost({ action: 'remove', github_id: row.github_id }, '成员已移除');
+        }}
+      >
+        移除
+      </button>
+    </div>
+  );
+}
+
+export function GithubTeam({ report, onChanged }: { report: GithubReport; onChanged?: () => void }) {
   const api = useApi();
   const { toast, confirm, setStatus } = useUI();
   const [feedback, setFeedback] = useState('');
@@ -19,13 +96,14 @@ export function GithubTeam({ report }: { report: GithubReport }) {
     try {
       await commands.githubAdmin(api, body);
       toast(success);
+      onChanged?.();
     } catch (error) {
       setFeedback(errorMessage(error));
       setStatus(errorMessage(error));
     }
   };
 
-  const manage = (label: string, action: string, row: { github_id: number; request_id?: number }) => (
+  const manage = (label: string, action: string, row: { github_id: number; request_id?: string | number }) => (
     <button
       type="button"
       key={`${row.github_id}-${action}`}
@@ -40,65 +118,9 @@ export function GithubTeam({ report }: { report: GithubReport }) {
     </button>
   );
 
-  const memberActions = (row: GithubBinding) => <MemberActions key={row.github_id} row={row} />;
-
-  function MemberActions({ row }: { row: GithubBinding }) {
-    const roles = JSON.parse(row.roles) as string[];
-    const [primary, setPrimary] = useState(
-      roles.find((role) => ['prover', 'planner', 'admin'].includes(role)) || '',
-    );
-    const [verifier, setVerifier] = useState(
-      roles.find((role) => ['draft_verifier', 'trusted_verifier'].includes(role)) || '',
-    );
-    return (
-      <div>
-        <select aria-label="成员角色" value={primary} onChange={(event) => setPrimary(event.target.value)}>
-          {['', 'prover', 'planner', 'admin'].map((role) => (
-            <option key={role || 'none'} value={role}>
-              {role || '无成员角色'}
-            </option>
-          ))}
-        </select>
-        <select aria-label="验证权限" value={verifier} onChange={(event) => setVerifier(event.target.value)}>
-          {['', 'draft_verifier', 'trusted_verifier'].map((role) => (
-            <option key={role || 'none'} value={role}>
-              {role || '无验证权限'}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          onClick={async () => {
-            const next = [primary, verifier].filter(Boolean);
-            if (!next.length) {
-              setFeedback('请选择角色或移除成员');
-              return;
-            }
-            const ok = await confirm('保存成员角色', `保存 ${row.member_id} 的角色并停用其旧令牌？`, {
-              confirmLabel: '保存角色',
-            });
-            if (!ok) return;
-            await post({ action: 'roles', github_id: row.github_id, roles: next }, '角色已保存');
-          }}
-        >
-          保存角色
-        </button>
-        <button
-          type="button"
-          onClick={async () => {
-            const ok = await confirm('移除成员', `移除成员 ${row.member_id} 并停用其凭据？`, {
-              confirmLabel: '移除成员',
-              danger: true,
-            });
-            if (!ok) return;
-            await post({ action: 'remove', github_id: row.github_id }, '成员已移除');
-          }}
-        >
-          移除
-        </button>
-      </div>
-    );
-  }
+  const memberActions = (row: GithubBinding) => (
+    <MemberActions key={row.github_id} row={row} onPost={post} onFeedback={setFeedback} />
+  );
 
   const bindings = new Map(report.members.map((member) => [member.member_id, member]));
 
@@ -116,7 +138,7 @@ export function GithubTeam({ report }: { report: GithubReport }) {
           request.login,
           request.github_id,
           request.member_id,
-          JSON.parse(request.roles).join(', '),
+          parseRoles(request.roles).join(', '),
           manage('核准', 'approve', request),
           manage('拒绝', 'reject', request),
         ])}
@@ -129,7 +151,7 @@ export function GithubTeam({ report }: { report: GithubReport }) {
           member.login,
           member.github_id,
           member.member_id,
-          JSON.parse(member.roles).join(', '),
+          parseRoles(member.roles).join(', '),
           memberActions(member),
         ])}
       />
