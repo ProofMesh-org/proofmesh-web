@@ -4353,6 +4353,22 @@ html {
    `--spine-gutter` must stay in sync with SPINE_METRICS in
    src/features/workbench/spine.ts (wide 60px / compact 40px).
    ========================================================================== */
+:root {
+  --spine-sticky-top: 48px;
+  /* Rails adapt to the theme; index matches data-level on .spine-rail. */
+  --spine-rail-0: #a2d6b1;
+  --spine-rail-1: #7fc0a2;
+  --spine-rail-2: #e3c580;
+  --spine-rail-3: #d9a06a;
+  --spine-rail-4: #f1a486;
+}
+[data-theme="light"] {
+  --spine-rail-0: #204136;
+  --spine-rail-1: #2e614d;
+  --spine-rail-2: #4a7350;
+  --spine-rail-3: #8c6b2d;
+  --spine-rail-4: #a73e24;
+}
 #nodes.spine-tree {
   --spine-gutter: 60px;
   gap: 4px;
@@ -4361,6 +4377,7 @@ html {
   position: relative;
   margin: 0;
   --d: 0;
+  scroll-margin-top: calc(var(--spine-sticky-top) + 48px);
   background: color-mix(in srgb, var(--tint) calc(min(var(--d), 10) * 2.1%), var(--panel));
 }
 #nodes.spine-tree .proof-node::before { display: none; }
@@ -4406,7 +4423,13 @@ html {
   width: 2px;
   border-radius: 1px;
   opacity: 0.4;
+  background: var(--rail-color, var(--muted));
 }
+#nodes.spine-tree .spine-rail[data-level="0"] { --rail-color: var(--spine-rail-0); }
+#nodes.spine-tree .spine-rail[data-level="1"] { --rail-color: var(--spine-rail-1); }
+#nodes.spine-tree .spine-rail[data-level="2"] { --rail-color: var(--spine-rail-2); }
+#nodes.spine-tree .spine-rail[data-level="3"] { --rail-color: var(--spine-rail-3); }
+#nodes.spine-tree .spine-rail[data-level="4"] { --rail-color: var(--spine-rail-4); }
 #nodes.spine-tree .spine-rail.trunk {
   background: repeating-linear-gradient(to bottom, var(--muted) 0 2px, transparent 2px 5px);
   opacity: 0.55;
@@ -4475,7 +4498,7 @@ html {
 /* Sticky path bar. */
 .spine-pathbar {
   position: sticky;
-  top: 48px;
+  top: var(--spine-sticky-top);
   z-index: 8;
   display: flex;
   align-items: center;
@@ -4542,7 +4565,7 @@ html {
 }
 .spine-minimap {
   position: sticky;
-  top: 92px;
+  top: calc(var(--spine-sticky-top) + 44px);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -4565,9 +4588,10 @@ html {
   pointer-events: none;
 }
 .spine-tick {
-  flex: 1 1 0;
+  position: absolute;
+  left: 0;
+  right: 0;
   min-height: 2px;
-  width: 100%;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -4592,6 +4616,7 @@ html {
   #nodes.spine-tree .node-head { padding-inline-end: 24px; gap: 5px; }
   .spine-path-label { display: none; }
   .spine-crumb { max-width: 16ch; }
+  .spine-crumb.current { max-width: 22ch; }
   .spine-crumb:first-child:not(.current),
   .spine-crumb:first-child:not(.current) + .spine-crumb-sep { display: none; }
 }

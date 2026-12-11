@@ -16,20 +16,19 @@ export interface SpineMetrics {
   step: number;
   /** number of distinct ancestor rails before they collapse into the trunk. */
   max: number;
-  /** gutter width (must match the CSS `--spine-gutter`). */
-  gutter: number;
 }
 
 export const SPINE_METRICS: { wide: SpineMetrics; compact: SpineMetrics } = {
-  wide: { x0: 10, step: 8, max: 5, gutter: 60 },
-  compact: { x0: 7, step: 5, max: 4, gutter: 40 },
+  wide: { x0: 10, step: 8, max: 5 },
+  compact: { x0: 7, step: 5, max: 4 },
 };
 
-/** Muted earth tones, one per visible ancestor level. */
-export const SPINE_RAIL_COLORS = ['#204136', '#2e614d', '#4a7350', '#8c6b2d', '#a7743a'];
+/** Rail colours live in CSS (`--spine-rail-0` … `--spine-rail-4`) so both themes adapt. */
+export const SPINE_RAIL_LEVELS = 5;
 
 export const SPINE_STATUS_COLORS: Record<string, string> = {
   OPEN: 'var(--accent)',
+  LEASED: 'var(--lease-accent)',
   DECOMPOSED: 'var(--chart-one)',
   VERIFIED: 'var(--verified-ink)',
   NEEDS_REPLAN: 'var(--error-text)',

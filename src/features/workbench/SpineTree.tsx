@@ -6,7 +6,7 @@
  * outline mode and the minimap.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { NodeCard } from './NodeCard';
 import type { NodeRow } from './types';
 import {
@@ -30,6 +30,14 @@ export interface SpineTreeProps {
   leaseEmpty: boolean;
   noMatch: boolean;
   onClearFilter: () => void;
+}
+
+interface RowOffset {
+  id: string;
+  top: number;
+  bottom: number;
+  depth: number;
+  status: string;
 }
 
 function useCompact(): boolean {
@@ -71,25 +79,23 @@ export function SpineTree({
   const rows = useMemo(() => flattenSpine(nodes), [nodes]);
   const rowById = useMemo(() => new Map(rows.map((row) => [row.node.node_id, row])), [rows]);
   const roots = useMemo(() => rootIds(rows), [rows]);
+  const rootsRef = useRef(roots);
+  rootsRef.current = roots;
   const metrics = compact ? SPINE_METRICS.compact : SPINE_METRICS.wide;
 
-  const [openSet, setOpenSet] = useState<Set<string>>(() => new Set());
+  /* `null` means "roots open by default"; the first toggle materialises a Set,
+   * which avoids the one-frame flash of a roots-only first paint. */
+  const [openSet, setOpenSet] = useState<Set<string> | null>(null);
+  const open = openSet ?? roots;
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [outline, setOutline] = useState(false);
-  const seeded = useRef(false);
+  const [offsets, setOffsets] = useState<RowOffset[]>([]);
 
-  /* Seed roots open once per mount (the component is keyed by task id). */
-  useEffect(() => {
-    if (seeded.current || rows.length === 0) return;
-    seeded.current = true;
-    setOpenSet(rootIds(rows));
-  }, [rows]);
-
-  /* Drop ids that disappeared during a poll refresh; never reopen closed nodes. */
+  /* Drop ids that disappeared during a poll refresh. */
   useEffect(() => {
     setOpenSet((prev) => {
-      if (prev.size === 0) return prev;
+      if (!prev) return prev;
       const ids = new Set(rows.map((row) => row.node.node_id));
       let changed = false;
       for (const id of prev) {
@@ -103,19 +109,21 @@ export function SpineTree({
     });
   }, [rows]);
 
-  /* "展开全部 / 折叠全部" from the workbench toolbar. */
+  /* "展开全部 / 折叠全部" from the workbench toolbar. "Collapse all" matches the
+   * classic tree: every row (including roots) closes, roots stay visible. */
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
   useEffect(() => {
     if (!expandAll.nonce) return;
     const current = rowsRef.current;
-    setOpenSet(expandAll.value ? new Set(current.map((row) => row.node.node_id)) : rootIds(current));
+    setOpenSet(expandAll.value ? new Set(current.map((row) => row.node.node_id)) : new Set());
   }, [expandAll]);
 
   const matchMap = new Map(nodes.map((node) => [node.node_id, visible(node)]));
   const visibleRows = rows.filter((row) =>
-    spineRowVisible(row, openSet, (id) => matchMap.get(id) === true),
+    spineRowVisible(row, open, (id) => matchMap.get(id) === true),
   );
+  const visibleKey = visibleRows.map((row) => row.node.node_id).join('|');
 
   const hoverPath = useMemo(() => {
     const path = new Set<string>();
@@ -131,8 +139,27 @@ export function SpineTree({
   const barRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
   const bandRef = useRef<HTMLDivElement>(null);
-  const visibleRef = useRef(visibleRows);
-  visibleRef.current = visibleRows;
+
+  /* Measure every visible row once per layout change; the scroll handler then
+   * binary-searches the cached offsets instead of touching the DOM per frame. */
+  const measureRows = useCallback(() => {
+    const tree = treeRef.current;
+    if (!tree) return;
+    const base = tree.getBoundingClientRect().top + window.scrollY;
+    const next: RowOffset[] = [];
+    for (const element of tree.children) {
+      if (!(element instanceof HTMLElement) || !element.classList.contains('proof-node')) continue;
+      const rect = element.getBoundingClientRect();
+      next.push({
+        id: element.dataset.id ?? '',
+        top: rect.top + window.scrollY - base,
+        bottom: rect.bottom + window.scrollY - base,
+        depth: Number(element.dataset.depth ?? 0),
+        status: element.dataset.status ?? '',
+      });
+    }
+    setOffsets(next);
+  }, []);
 
   const updateMinimap = useCallback(() => {
     const tree = treeRef.current;
@@ -153,18 +180,29 @@ export function SpineTree({
   const computeActive = useCallback(() => {
     const bar = barRef.current;
     const tree = treeRef.current;
-    if (!bar || !tree) return;
-    const limit = bar.getBoundingClientRect().bottom + 8;
-    let current: string | null = null;
-    for (const element of tree.children) {
-      if (!(element instanceof HTMLElement) || !element.classList.contains('proof-node')) continue;
-      if (element.getBoundingClientRect().top > limit) break;
-      current = element.dataset.id ?? null;
+    if (!bar || !tree || offsets.length === 0) return;
+    const treeTop = tree.getBoundingClientRect().top + window.scrollY;
+    const limit = window.scrollY + bar.getBoundingClientRect().bottom - treeTop;
+    let current = offsets[0].id;
+    let low = 0;
+    let high = offsets.length - 1;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      if (offsets[mid].top <= limit) {
+        current = offsets[mid].id;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
     }
-    if (!current) current = visibleRef.current[0]?.node.node_id ?? null;
     setActiveId((prev) => (prev === current ? prev : current));
     updateMinimap();
-  }, [updateMinimap]);
+  }, [offsets, updateMinimap]);
+
+  /* Recompute row geometry after any layout-affecting change. */
+  useLayoutEffect(() => {
+    measureRows();
+  }, [measureRows, visibleKey, openSet, outline, compact, nodes]);
 
   useEffect(() => {
     let frame = 0;
@@ -185,18 +223,19 @@ export function SpineTree({
     };
   }, [computeActive]);
 
-  useEffect(() => {
-    computeActive();
-  }, [computeActive, openSet, outline, nodes]);
-
   const toggle = useCallback((id: string, next: boolean) => {
     setOpenSet((prev) => {
-      if (next === prev.has(id)) return prev;
-      const set = new Set(prev);
+      const base = prev ?? rootsRef.current;
+      if (next === base.has(id)) return prev;
+      const set = new Set(base);
       if (next) set.add(id);
       else set.delete(id);
       return set;
     });
+  }, []);
+
+  const hoverCallback = useCallback((id: string, hovering: boolean) => {
+    setHoverId((prev) => (hovering ? id : prev === id ? null : prev));
   }, []);
 
   const scrollToRow = (id: string) => {
@@ -221,6 +260,7 @@ export function SpineTree({
       type="button"
       className={`spine-crumb${current ? ' current' : ''}`}
       title={row.node.node_id}
+      aria-current={current ? 'true' : undefined}
       onClick={() => scrollToRow(row.node.node_id)}
     >
       <span className="spine-crumb-level">{`L${row.depth}`}</span>
@@ -237,7 +277,11 @@ export function SpineTree({
     if (pathRows.length > 4) {
       crumbs.push(separator('sep-0'));
       crumbs.push(
-        <span className="spine-crumb-more" key="more" title={pathRows.slice(1, -2).map((row) => `L${row.depth} ${row.node.node_id}`).join('\n')}>
+        <span
+          className="spine-crumb-more"
+          key="more"
+          title={pathRows.slice(1, -2).map((row) => `L${row.depth} ${row.node.node_id}`).join('\n')}
+        >
           …
         </span>,
       );
@@ -256,6 +300,8 @@ export function SpineTree({
   } else {
     crumbs.push(<span className="spine-crumb-none" key="none">—</span>);
   }
+
+  const treeHeight = offsets.length > 0 ? offsets[offsets.length - 1].bottom : 0;
 
   return (
     <>
@@ -294,10 +340,10 @@ export function SpineTree({
                   depth={row.depth}
                   mode="spine"
                   spine={spineLayout(row.depth, metrics)}
-                  open={openSet.has(id)}
+                  open={open.has(id)}
                   hasChildren={row.hasChildren}
                   onToggle={(next) => toggle(id, next)}
-                  onHover={(hovering) => setHoverId((prev) => (hovering ? id : prev === id ? null : prev))}
+                  onHover={(hovering) => hoverCallback(id, hovering)}
                   onPath={hoverPath.has(id)}
                   canManage={canManage}
                   taskId={taskId}
@@ -313,17 +359,21 @@ export function SpineTree({
           )}
         </div>
 
-        <div className="spine-minimap" ref={mapRef} aria-label="证明树缩略导航">
+        <div className="spine-minimap" ref={mapRef} aria-hidden="true">
           <div className="spine-minimap-viewport" ref={bandRef} />
-          {visibleRows.map((row) => (
+          {offsets.map((offset) => (
             <button
-              key={row.node.node_id}
+              key={offset.id}
               type="button"
-              className={`spine-tick${hoverPath.has(row.node.node_id) ? ' on-path' : ''}`}
-              data-status={row.node.status}
-              title={`L${row.depth} · ${row.node.node_id}`}
-              aria-label={`跳到 L${row.depth} ${row.node.node_id}`}
-              onClick={() => scrollToRow(row.node.node_id)}
+              tabIndex={-1}
+              className={`spine-tick${hoverPath.has(offset.id) ? ' on-path' : ''}`}
+              data-status={offset.status}
+              title={`L${offset.depth} · ${offset.id}`}
+              style={{
+                top: `${treeHeight ? (offset.top / treeHeight) * 100 : 0}%`,
+                height: `${treeHeight ? Math.max(1.5, ((offset.bottom - offset.top) / treeHeight) * 100) : 2}%`,
+              }}
+              onClick={() => scrollToRow(offset.id)}
             />
           ))}
         </div>

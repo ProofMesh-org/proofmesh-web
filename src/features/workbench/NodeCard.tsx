@@ -8,7 +8,7 @@ import { useUI } from '@/core/ui';
 import { Badge } from '@/components/Tile';
 import { LeanBlock } from '@/components/LeanBlock';
 import { MarkdownBody } from '@/components/MarkdownPreview';
-import { SPINE_RAIL_COLORS, SPINE_STATUS_COLORS, type SpineLayout } from './spine';
+import { SPINE_RAIL_LEVELS, SPINE_STATUS_COLORS, type SpineLayout } from './spine';
 import type { NodeRow } from './types';
 
 const CHECK_LABELS: Record<string, string> = {
@@ -263,11 +263,7 @@ export function NodeCard({
         />
       ) : null}
       {spine.rails.map((x, index) => (
-        <span
-          key={index}
-          className="spine-rail"
-          style={{ left: x, background: SPINE_RAIL_COLORS[index % SPINE_RAIL_COLORS.length] }}
-        />
+        <span key={index} className="spine-rail" data-level={index % SPINE_RAIL_LEVELS} style={{ left: x }} />
       ))}
       {depth > 0 ? (
         <span
