@@ -2352,14 +2352,19 @@ th {
   cursor: pointer;
 }
 #nodes {
-  --indent: clamp(0.65rem, 1.4vw, 1.4rem);
+  /* 子节点嵌在父节点的 .node-body 内：父级的 4px 左边框 + 20px 内边距
+     本身已经构成一层缩进。旧写法再叠加 calc(var(--depth) * var(--indent))，
+     缩进量会随层数二次放大，深层节点在窄屏被挤成一条竖线（#69）。
+     现在 --indent 只表示这一层固定间隙，供连接线 ::before 使用；
+     数值必须与「.proof-node 左边框 + .node-body 左右内边距」保持一致。 */
+  --indent: 24px;
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
 .proof-node {
   position: relative;
-  margin: 0 0 0 calc(var(--depth) * var(--indent));
+  margin: 0;
   background: var(--panel);
   border: 0;
   border-inline-start: 4px solid var(--field-border);
@@ -4055,6 +4060,10 @@ th {
   .node-body {
     padding: 0 12px 12px;
   }
+  /* 与 .node-body 的 12px 内边距对齐：4px 边框 + 12px = 16px 一步（#69）。 */
+  #nodes {
+    --indent: 16px;
+  }
   .lean-code,
   .node-body .node-statement {
     padding: 12px;
@@ -4334,4 +4343,286 @@ html {
 @media print {
   .scroll-rail,
   .scroll-hint { display: none !important; }
+}
+
+/* ==========================================================================
+   Proof Spine tree (#69)
+   --------------------------------------------------------------------------
+   Flat rows + a fixed-width gutter. Depth never consumes content width; it is
+   drawn as rails, an elbow and an L-depth chip inside `--spine-gutter`.
+   The gutter width is CSS-only (60px / 40px at ≤680px); the rail x positions
+   come from SPINE_METRICS in src/features/workbench/spine.ts.
+   ========================================================================== */
+:root {
+  --spine-sticky-top: 48px;
+  /* Tabs (48) + path bar (~40): used by scroll-margin and the active-row threshold. */
+  --spine-scroll-offset: 88px;
+  /* Rails adapt to the theme; index matches data-level on .spine-rail. */
+  --spine-rail-0: #a2d6b1;
+  --spine-rail-1: #7fc0a2;
+  --spine-rail-2: #e3c580;
+  --spine-rail-3: #d9a06a;
+  --spine-rail-4: #f1a486;
+}
+[data-theme="light"] {
+  --spine-rail-0: #204136;
+  --spine-rail-1: #2e614d;
+  --spine-rail-2: #4a7350;
+  --spine-rail-3: #8c6b2d;
+  --spine-rail-4: #a73e24;
+}
+#nodes.spine-tree {
+  --spine-gutter: 60px;
+  gap: 4px;
+  scroll-margin-top: var(--spine-scroll-offset);
+}
+#nodes.spine-tree .proof-node {
+  position: relative;
+  margin: 0;
+  --d: 0;
+  scroll-margin-top: var(--spine-scroll-offset);
+  background: color-mix(in srgb, var(--tint) calc(min(var(--d), 10) * 2.1%), var(--panel));
+}
+#nodes.spine-tree .proof-node[data-status="LEASED"] { border-inline-start-color: var(--lease-accent); }
+#nodes.spine-tree .proof-node::before { display: none; }
+/* Status-coloured left ribbon, extended into the 4px row gap. */
+#nodes.spine-tree .proof-node::after {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: -4px;
+  bottom: -4px;
+  width: 4px;
+  background: var(--status-color, var(--field-border));
+  pointer-events: none;
+}
+#nodes.spine-tree .proof-node > summary {
+  display: grid;
+  grid-template-columns: var(--spine-gutter) minmax(0, 1fr);
+  gap: 0;
+  padding: 13px 20px 13px 0;
+  align-items: start;
+  position: static;
+  cursor: pointer;
+}
+#nodes.spine-tree .proof-node > summary::after { top: 20px; inset-inline-end: 20px; }
+
+/* Spine layer: band, rails, trunk, elbow. */
+#nodes.spine-tree .node-spine { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+#nodes.spine-tree .node-spine::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -4px;
+  bottom: -4px;
+  width: var(--spine-gutter);
+  background: var(--tint);
+  opacity: 0.55;
+  border-inline-end: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+#nodes.spine-tree .spine-rail {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 2px;
+  border-radius: 1px;
+  opacity: 0.4;
+  background: var(--rail-color, var(--muted));
+}
+#nodes.spine-tree .spine-rail[data-level="0"] { --rail-color: var(--spine-rail-0); }
+#nodes.spine-tree .spine-rail[data-level="1"] { --rail-color: var(--spine-rail-1); }
+#nodes.spine-tree .spine-rail[data-level="2"] { --rail-color: var(--spine-rail-2); }
+#nodes.spine-tree .spine-rail[data-level="3"] { --rail-color: var(--spine-rail-3); }
+#nodes.spine-tree .spine-rail[data-level="4"] { --rail-color: var(--spine-rail-4); }
+#nodes.spine-tree .spine-rail.trunk {
+  background: repeating-linear-gradient(to bottom, var(--muted) 0 2px, transparent 2px 5px);
+  opacity: 0.55;
+}
+#nodes.spine-tree .spine-rail.self {
+  top: 24px;
+  background: var(--status-color, var(--field-border));
+  opacity: 0.6;
+}
+#nodes.spine-tree .spine-branch {
+  position: absolute;
+  top: 24px;
+  height: 1.5px;
+  background: color-mix(in srgb, var(--muted) 38%, transparent);
+}
+#nodes.spine-tree .spine-branch::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: -2.5px;
+  width: 5px;
+  height: 5px;
+  background: var(--panel);
+  border: 2px solid var(--status-color, var(--field-border));
+  border-radius: 50%;
+}
+
+/* Highlighted ancestor path. */
+#nodes.spine-tree .proof-node.on-path { background: color-mix(in srgb, var(--selected) 62%, var(--panel)); }
+#nodes.spine-tree .proof-node.on-path .spine-rail,
+#nodes.spine-tree .proof-node.on-path .spine-rail.self { background: var(--accent); opacity: 1; }
+#nodes.spine-tree .proof-node.on-path .spine-rail.trunk {
+  background: repeating-linear-gradient(to bottom, var(--accent) 0 2px, transparent 2px 5px);
+  opacity: 1;
+}
+#nodes.spine-tree .proof-node.on-path .spine-branch { background: var(--accent); }
+#nodes.spine-tree .proof-node.on-path .spine-branch::before { border-color: var(--accent); }
+
+#nodes.spine-tree .node-head {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  padding-inline-end: 30px;
+  position: relative;
+  z-index: 1;
+}
+#nodes.spine-tree .node-depth {
+  font: 600 0.68rem/1 var(--font-mono);
+  letter-spacing: 0.06em;
+  padding: 3px 6px;
+  background: var(--tint);
+  color: var(--muted);
+  align-self: center;
+}
+#nodes.spine-tree .proof-node.on-path .node-depth { background: var(--accent); color: var(--accent-ink); }
+#nodes.spine-tree .node-body {
+  padding: 0 20px 16px var(--spine-gutter);
+  position: relative;
+  z-index: 1;
+}
+#nodes.spine-tree.outline .node-body { display: none; }
+#nodes.spine-tree.outline .proof-node > summary { padding-block: 9px; }
+
+/* Sticky path bar. */
+.spine-pathbar {
+  position: sticky;
+  top: var(--spine-sticky-top);
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  padding: 6px 0 7px;
+  background: var(--page);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  min-height: 32px;
+  white-space: nowrap;
+}
+.spine-path-label {
+  flex: none;
+  font: 600 0.68rem/1 var(--font-mono);
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.spine-crumbs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; flex: 1 1 auto; }
+.spine-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: 0;
+  padding: 2px 5px;
+  margin: 0;
+  min-height: 0;
+  color: var(--muted);
+  font: 0.74rem/1.2 var(--font-mono);
+  text-align: left;
+  cursor: pointer;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 26ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spine-crumb:hover { color: var(--ink); background: var(--selected); }
+.spine-crumb-level { flex: none; font-size: 0.62rem; padding: 1px 4px; background: var(--tint); color: var(--muted); }
+.spine-crumb.current { color: var(--accent); font-weight: 600; flex: 0 0 auto; max-width: none; }
+.spine-crumb.current .spine-crumb-level { background: var(--accent); color: var(--accent-ink); }
+.spine-crumb-sep { flex: none; color: var(--muted); opacity: 0.5; font-size: 0.8rem; user-select: none; }
+.spine-crumb-more { flex: none; color: var(--muted); font: 0.8rem/1 var(--font-mono); padding: 0 2px; }
+.spine-crumb-none { color: var(--muted); }
+.spine-outline-toggle {
+  flex: none;
+  min-height: 26px;
+  padding: 2px 10px;
+  font-size: 0.72rem;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  border-radius: 0;
+}
+.spine-outline-toggle[aria-pressed="true"] { color: var(--link); border-color: color-mix(in srgb, var(--link) 60%, transparent); }
+
+/* Tree + minimap shell. */
+.spine-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 26px;
+  column-gap: 14px;
+  align-items: start;
+}
+.spine-minimap {
+  position: sticky;
+  top: calc(var(--spine-sticky-top) + 44px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 26px;
+  height: 46vh;
+  padding: 4px 6px;
+  background: color-mix(in srgb, var(--tint) 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  overflow: hidden;
+}
+.spine-minimap-viewport {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 30%;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  pointer-events: none;
+}
+.spine-tick {
+  position: absolute;
+  left: 0;
+  right: 0;
+  min-height: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--line);
+  cursor: pointer;
+}
+.spine-tick[data-status="VERIFIED"] { background: var(--verified-ink); opacity: 0.55; }
+.spine-tick[data-status="DECOMPOSED"] { background: var(--chart-one); opacity: 0.75; }
+.spine-tick[data-status="OPEN"] { background: var(--accent); opacity: 0.8; }
+.spine-tick[data-status="LEASED"] { background: var(--lease-accent); opacity: 0.85; }
+.spine-tick[data-status="NEEDS_REPLAN"] { background: var(--error-text); }
+.spine-tick[data-status="PRUNED"] { background: var(--muted); opacity: 0.5; }
+.spine-tick.on-path { outline: 1px solid var(--accent); outline-offset: 1px; }
+
+@media (max-width: 900px) {
+  .spine-shell { grid-template-columns: minmax(0, 1fr); }
+  .spine-minimap { display: none; }
+}
+@media (max-width: 680px) {
+  #nodes.spine-tree { --spine-gutter: 40px; }
+  #nodes.spine-tree .proof-node > summary { padding: 11px 12px 11px 0; }
+  #nodes.spine-tree .proof-node > summary::after { top: 16px; inset-inline-end: 12px; }
+  #nodes.spine-tree .node-body { padding: 0 12px 12px var(--spine-gutter); }
+  #nodes.spine-tree .node-head { padding-inline-end: 24px; gap: 5px; }
+  .spine-path-label { display: none; }
+  .spine-crumb { max-width: 16ch; }
+  .spine-crumb.current { max-width: 22ch; }
+  .spine-crumb:first-child:not(.current),
+  .spine-crumb:first-child:not(.current) + .spine-crumb-sep { display: none; }
 }

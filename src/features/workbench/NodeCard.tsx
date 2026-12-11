@@ -8,6 +8,7 @@ import { useUI } from '@/core/ui';
 import { Badge } from '@/components/Tile';
 import { LeanBlock } from '@/components/LeanBlock';
 import { MarkdownBody } from '@/components/MarkdownPreview';
+import { SPINE_RAIL_LEVELS, SPINE_STATUS_COLORS, type SpineLayout } from './spine';
 import type { NodeRow } from './types';
 
 const CHECK_LABELS: Record<string, string> = {
@@ -42,6 +43,8 @@ const HYPOTHESIS_LABELS: Record<string, string> = {
   weakened: '弱化父级条件',
 };
 
+export type NodeCardMode = 'classic' | 'spine';
+
 export interface NodeCardProps {
   node: NodeRow;
   depth: number;
@@ -54,6 +57,18 @@ export interface NodeCardProps {
   registerRef: (nodeId: string, element: HTMLDetailsElement | null) => void;
   visible: boolean;
   children?: React.ReactNode;
+  /** `spine` renders a flat row with a fixed gutter instead of nested cards (#69). */
+  mode?: NodeCardMode;
+  /** Spine layout for this row's depth (required in spine mode). */
+  spine?: SpineLayout;
+  /** Controlled open state (spine mode). */
+  open?: boolean;
+  hasChildren?: boolean;
+  onToggle?: (open: boolean) => void;
+  /** True while this row belongs to the highlighted ancestor path. */
+  onPath?: boolean;
+  /** Pointer/focus enter-leave, used by the spine path highlight. */
+  onHover?: (hovering: boolean) => void;
 }
 
 export function NodeCard({
@@ -68,10 +83,18 @@ export function NodeCard({
   registerRef,
   visible,
   children,
+  mode = 'classic',
+  spine,
+  open = false,
+  hasChildren = false,
+  onToggle,
+  onPath = false,
+  onHover,
 }: NodeCardProps) {
   const api = useApi();
   const { toast, prompt, confirm, setStatus } = useUI();
   const [busy, setBusy] = useState(false);
+  const isSpine = mode === 'spine';
 
   const leaseRemaining = node.lease_expires_at
     ? Math.max(0, Math.ceil(node.lease_expires_at - nowSeconds))
@@ -173,66 +196,127 @@ export function NodeCard({
     );
   };
 
+  const titleRow = (
+    <div className="node-title-row">
+      <strong className="node-id" title={node.node_id}>
+        {node.node_id}
+        {node.dispatch_paused
+          ? ` · 派发暂停（${node.pause_reason || node.pause_category}）`
+          : ''}
+      </strong>
+    </div>
+  );
+
+  const metaFlow = (
+    <div className="node-meta-flow">
+      <Badge
+        tone={
+          node.status === 'NEEDS_REPLAN'
+            ? 'warn'
+            : node.status === 'VERIFIED'
+              ? 'ok'
+              : undefined
+        }
+      >
+        <span className={`status-pill${node.status === 'NEEDS_REPLAN' ? ' alert' : node.status === 'VERIFIED' ? ' verified' : ''}`}>
+          {node.status}
+        </span>
+      </Badge>
+      {routingBadges(node).map((text) => (
+        <span className="node-meta-item" key={text}>
+          {text}
+        </span>
+      ))}
+      {isSpine ? (
+        <span className="node-depth" title={`层级 ${depth}`}>{`L${depth}`}</span>
+      ) : null}
+      {node.glue_check ? (
+        <span className="node-meta-item">{checkLabel(node.glue_check, '合并证明')}</span>
+      ) : null}
+      {node.leaf_check ? (
+        <span className="node-meta-item">{checkLabel(node.leaf_check, '叶子证明')}</span>
+      ) : null}
+      {depth ? (
+        <span className="node-meta-item node-parent-ref">{`父节点 ${node.parent_node_id}`}</span>
+      ) : null}
+      {activeLease && node.claimed_by ? (
+        <span className="node-lease" title={`证明中 · ${node.claimed_by}`}>
+          <b>证明中</b>
+          <span className="node-agent">{node.claimed_by}</span>
+          <time data-expiry={node.lease_expires_at ?? undefined}>
+            {`${Math.floor(leaseRemaining / 60)}:${String(leaseRemaining % 60).padStart(2, '0')}`}
+          </time>
+        </span>
+      ) : (
+        <span className="unleased">无活跃租约</span>
+      )}
+    </div>
+  );
+
+  const spineLayer = isSpine && spine ? (
+    <span className="node-spine" aria-hidden="true">
+      {spine.hasTrunk ? (
+        <span
+          className="spine-rail trunk"
+          style={{ left: spine.trunkX }}
+          title={`更深的层级已折叠到主干`}
+        />
+      ) : null}
+      {spine.rails.map((x, index) => (
+        <span key={index} className="spine-rail" data-level={index % SPINE_RAIL_LEVELS} style={{ left: x }} />
+      ))}
+      {depth > 0 ? (
+        <span
+          className="spine-branch"
+          style={{ left: spine.branchX, width: `calc(var(--spine-gutter) - ${spine.branchX}px)` }}
+        />
+      ) : null}
+      {hasChildren && open ? <span className="spine-rail self" style={{ left: spine.selfX }} /> : null}
+    </span>
+  ) : null;
+
   return (
     <details
-      className={`proof-node${activeLease ? ' in-proof' : ''}`}
+      className={`proof-node${activeLease ? ' in-proof' : ''}${isSpine ? ' spine-node' : ''}${onPath ? ' on-path' : ''}`}
       data-id={node.node_id}
       data-status={node.status}
       data-depth={String(depth)}
-      style={{ ['--depth' as string]: Math.min(depth, 6) }}
-      open={depth === 0}
+      style={
+        isSpine
+          ? {
+              ['--d' as string]: depth,
+              ['--status-color' as string]: SPINE_STATUS_COLORS[node.status] || 'var(--field-border)',
+            }
+          : undefined
+      }
+      open={isSpine ? open : depth === 0}
+      onToggle={
+        isSpine
+          ? (event) => onToggle?.(event.currentTarget.open)
+          : undefined
+      }
       hidden={!visible}
       ref={(element) => registerRef(node.node_id, element)}
+      onPointerEnter={onHover ? () => onHover(true) : undefined}
+      onPointerLeave={onHover ? () => onHover(false) : undefined}
+      onFocus={onHover ? () => onHover(true) : undefined}
+      onBlur={onHover ? () => onHover(false) : undefined}
     >
       <summary>
-        <div className="node-title-row">
-          <strong className="node-id" title={node.node_id}>
-            {node.node_id}
-            {node.dispatch_paused
-              ? ` · 派发暂停（${node.pause_reason || node.pause_category}）`
-              : ''}
-          </strong>
-        </div>
-        <div className="node-meta-flow">
-          <Badge
-            tone={
-              node.status === 'NEEDS_REPLAN'
-                ? 'warn'
-                : node.status === 'VERIFIED'
-                  ? 'ok'
-                  : undefined
-            }
-          >
-            <span className={`status-pill${node.status === 'NEEDS_REPLAN' ? ' alert' : node.status === 'VERIFIED' ? ' verified' : ''}`}>
-              {node.status}
-            </span>
-          </Badge>
-          {routingBadges(node).map((text) => (
-            <span className="node-meta-item" key={text}>
-              {text}
-            </span>
-          ))}
-          {node.glue_check ? (
-            <span className="node-meta-item">{checkLabel(node.glue_check, '合并证明')}</span>
-          ) : null}
-          {node.leaf_check ? (
-            <span className="node-meta-item">{checkLabel(node.leaf_check, '叶子证明')}</span>
-          ) : null}
-          {depth ? (
-            <span className="node-meta-item node-parent-ref">{`父节点 ${node.parent_node_id}`}</span>
-          ) : null}
-          {activeLease && node.claimed_by ? (
-            <span className="node-lease" title={`证明中 · ${node.claimed_by}`}>
-              <b>证明中</b>
-              <span className="node-agent">{node.claimed_by}</span>
-              <time data-expiry={node.lease_expires_at ?? undefined}>
-                {`${Math.floor(leaseRemaining / 60)}:${String(leaseRemaining % 60).padStart(2, '0')}`}
-              </time>
-            </span>
-          ) : (
-            <span className="unleased">无活跃租约</span>
-          )}
-        </div>
+        {isSpine ? (
+          <>
+            {spineLayer}
+            <div className="node-head">
+              {titleRow}
+              {metaFlow}
+            </div>
+          </>
+        ) : (
+          <>
+            {titleRow}
+            {metaFlow}
+          </>
+        )}
       </summary>
       <div className="node-body">
         <LeanBlock title="节点命题（Lean 4）" source={node.statement || ''} defaultOpen />
@@ -328,7 +412,7 @@ export function NodeCard({
             ) : null}
           </div>
         ) : null}
-        {children}
+        {isSpine ? null : children}
       </div>
     </details>
   );

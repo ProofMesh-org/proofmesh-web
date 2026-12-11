@@ -18,6 +18,7 @@ import { Badge } from '@/components/Tile';
 import { TileMotionSwitch } from '@/components/TileMotionSwitch';
 import { SolvabilityDetail } from '@/components/Solvability';
 import { Nodes, activeLease } from './Nodes';
+import { treeModeFromSearch } from './spine';
 import { GuidanceDialog, type GuidanceRequest } from './GuidanceDialog';
 import {
   CreditsPanel,
@@ -70,6 +71,8 @@ export function WorkbenchView({ taskId }: { taskId: string }) {
   const { setStatus, toast, prompt } = useUI();
   const workspaceRef = useRef<HTMLDivElement>(null);
 
+  /* Proof Spine is the default; ?tree=classic keeps the nested fallback. */
+  const treeMode = useMemo(() => treeModeFromSearch(window.location.search), []);
   const [queueModel, setQueueModel] = useState('unknown');
   const [queueReadyOnly, setQueueReadyOnly] = useState(false);
   const [nodeState, setNodeState] = useState('');
@@ -477,6 +480,8 @@ export function WorkbenchView({ taskId }: { taskId: string }) {
                 </div>
               </div>
               <Nodes
+                key={task.task_id}
+                mode={treeMode}
                 nodes={nodes}
                 taskId={task.task_id}
                 canManage={canManage}
