@@ -46,9 +46,11 @@ function DestinationNav({ route }: { route: ConsoleRoute }) {
 
 function SiteNotices() {
   const api = useApi();
-  const { connected } = useSession();
+  const { connected, sessionReady } = useSession();
   const { data } = useQuery<SiteNoticesResponse>({
     key: `site-notices:${connected ? 'auth' : 'anon'}`,
+    /* 身份未就绪前不发请求：否则先按匿名读完再按授权重读，公告会闪一下。 */
+    enabled: sessionReady,
     interval: POLL_INTERVAL_MS,
     fetcher: () => reads.siteNotices(api),
   });
@@ -96,9 +98,35 @@ function UpdateBanner({ version }: { version?: string | null }) {
   );
 }
 
-function ConsoleApp() {
+/**
+ * 会话未就绪时的稳定占位（#66）。
+ *
+ * 登录态的 GitHub 身份由异步 bootstrap 解析：若此时先按匿名渲染 live 视图，
+ * 身份到达后 `connected` 由 false 变 true，外壳就会把整棵 live 子树卸载重建
+ * ——磁贴动画重播、数字先清空再填回。这里改成「身份确定前只渲染骨架、视图
+ * 挂载时即带着最终身份」，视图因此只挂载一次。
+ *
+ * 骨架只存在于 bootstrap 解析期间（成功、失败、超时都会放行），布局与磁贴区
+ * 同构，替换成真实视图时不会因为「匿名版被替换」而闪动。
+ */
+function ConsoleSkeleton() {
+  return (
+    <div className="console-skeleton" role="status" aria-live="polite" aria-busy="true">
+      <span className="console-skeleton-title" aria-hidden="true" />
+      <div className="console-skeleton-tiles" aria-hidden="true">
+        {Array.from({ length: 6 }, (_, index) => (
+          <span key={index} className="console-skeleton-tile" />
+        ))}
+      </div>
+      <p className="console-skeleton-hint">正在恢复会话…</p>
+    </div>
+  );
+}
+
+/** Exported for the session first-paint tests (#66). */
+export function ConsoleApp() {
   const route = useConsoleRoute();
-  const { bootstrap, authEpoch, health, connected } = useSession();
+  const { bootstrap, health, sessionReady } = useSession();
 
   useEffect(() => {
     const titles: Record<Destination, string> = {
@@ -115,18 +143,26 @@ function ConsoleApp() {
       <UpdateBanner version={health?.version} />
       <Masthead
         hostVersion={health?.version}
-        showAuthForm={!bootstrap.github_enabled && route.tab !== 'admin'}
+        showAuthForm={sessionReady && !bootstrap.github_enabled && route.tab !== 'admin'}
       />
       <SiteNotices />
       <DestinationNav route={route} />
       <StatusMessage />
-      {/* Remounting on credential change resets every view's local state, matching
-          the Engine's "swap in empty templates, then update()" behaviour. */}
-      <div key={`${authEpoch}:${connected ? 'auth' : 'anon'}`} id="console-view">
-        {route.tab === 'live' ? <LiveView sub={route.sub} /> : null}
-        {route.tab === 'workbench' ? <WorkbenchView taskId={route.sub} /> : null}
-        {route.tab === 'invite' ? <JoinView query={route.inviteQuery} /> : null}
-        {route.tab === 'admin' ? <AdminView /> : null}
+      {/* 视图只在身份确定后挂载一次。之前这里用 `key={authEpoch}:{anon|auth}`
+          强制重建：#66 中 GitHub cookie 身份异步到达把 anon 切成 auth，整棵
+          live 子树被卸载重建。凭据切换的数据隔离已由各视图的查询 key
+          （含 authEpoch）负责，不再需要卸载组件树。 */}
+      <div id="console-view" data-session={sessionReady ? 'ready' : 'pending'}>
+        {sessionReady ? (
+          <>
+            {route.tab === 'live' ? <LiveView sub={route.sub} /> : null}
+            {route.tab === 'workbench' ? <WorkbenchView taskId={route.sub} /> : null}
+            {route.tab === 'invite' ? <JoinView query={route.inviteQuery} /> : null}
+            {route.tab === 'admin' ? <AdminView /> : null}
+          </>
+        ) : (
+          <ConsoleSkeleton />
+        )}
       </div>
     </main>
   );
