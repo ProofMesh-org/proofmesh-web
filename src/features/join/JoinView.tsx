@@ -210,10 +210,14 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
       let manualTokenNoteHidden = false;
 
       if (useWizard) {
-        joinCommand = linux;
-        windowsCommand = windows;
-        provideCommand = /Win/i.test(navigator.platform) ? windows : linux;
-        provideHelp = '在本机运行安装向导，选择 Prover 和实际使用的模型。';
+        joinCommand = verifier && !participant ? linux + ' -s -- --role verifier --verifier-mode docker' : linux;
+        windowsCommand = verifier && !participant
+          ? `& ([scriptblock]::Create((irm ${installerOrigin}/install.ps1))) -Role verifier -VerifierMode docker`
+          : windows;
+        provideCommand = /Win/i.test(navigator.platform) ? windowsCommand : joinCommand;
+        provideHelp = verifier && !participant
+          ? '启动 Docker 后运行此命令，向导会登录、拉取镜像、检查 Mathlib 并启动 Worker。'
+          : '在本机运行安装向导，选择 Prover 和实际使用的模型。';
         attachFieldHidden = true;
         manualTokenNoteHidden = true;
       } else {
@@ -285,6 +289,9 @@ export function JoinView({ query }: { query: URLSearchParams | null }) {
           '先查看工具目录；有 claim_next_exploration 时用 list_exploration 查看开放课题，用 read_exploration_context 读取冻结模板与共享声明。',
           '用 publish_exploration 写进展与交接；在配额内用 check_exploration 或 submit_exploration_candidate 提交拆解候选，候选由人类或授权 Planner 审批。',
         );
+      }
+      if (verifier && !participant && useWizard) {
+        lines.push('请在参与者机器上启动 Docker，执行上面的 Verifier 安装命令。等待容器通过 Mathlib 预检，再在团队看板确认 Worker 心跳与自检结果。');
       }
       if (verifier && !onInstallerHost) {
         lines.push(
