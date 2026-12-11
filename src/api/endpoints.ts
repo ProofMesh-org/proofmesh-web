@@ -115,7 +115,8 @@ export const reads = {
   tokens: (api: Reader) => api.get<TokenRecord[]>(paths.adminTokens()),
   adminOverview: (api: Reader) => api.get<Json>(paths.adminOverview()),
   adminGithub: (api: Reader) => api.get<Json>(paths.adminGithub()),
-  githubSession: (api: Reader) => api.get<GithubSession>(paths.githubSession()),
+  githubSession: (api: Reader, options?: { noCache?: boolean }) =>
+    api.get<GithubSession>(paths.githubSession(), options),
 };
 
 /* ------------------------------- commands -------------------------------- */

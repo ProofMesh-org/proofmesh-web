@@ -66,6 +66,10 @@ export function useUI(): UIContextValue {
   return value;
 }
 
+export function useOptionalUI(): UIContextValue | null {
+  return useContext(UIContext);
+}
+
 export function useDialog() {
   const { confirm, prompt, alert } = useUI();
   return { confirm, prompt, alert };
