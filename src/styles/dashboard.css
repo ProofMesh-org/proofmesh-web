@@ -347,6 +347,20 @@ h1[tabindex="-1"]:focus-visible {
   white-space: nowrap;
 }
 
+/* 会话恢复期间的顶栏占位（#66）：与 GitHub 入口/令牌表单同高同宽的空槽，
+   身份确定后原地替换。期间不渲染任何表单，避免「先令牌后账号」的闪动。 */
+.auth-pending {
+  display: inline-block;
+  margin-inline-start: auto;
+  min-height: 36px;
+  width: clamp(9rem, 16vw, 14rem);
+  background: color-mix(in srgb, var(--line) 34%, transparent);
+  border-radius: 2px;
+}
+.auth-pending + .theme-choice {
+  margin-inline-start: 0;
+}
+
 /* Sun / Moon Animated Theme Toggle */
 .theme-choice {
   display: inline-flex;
@@ -526,6 +540,38 @@ h1[tabindex="-1"]:focus-visible {
 .destinations a:focus-visible {
   outline-color: currentColor;
   outline-offset: -3px;
+}
+
+/* 会话恢复骨架（#66）：bootstrap 解析身份期间只渲染这块稳定占位，控制台视图
+   因此能在第一帧就带着最终身份挂载一次，不会「先匿名渲染、就绪后整块重建」。
+   高度与磁贴区一致，替换成真实视图时不跳动。 */
+.console-skeleton {
+  display: grid;
+  gap: 16px;
+  padding-block: 20px;
+}
+.console-skeleton-title {
+  display: block;
+  width: 9rem;
+  height: 1.75rem;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--line) 42%, transparent);
+}
+.console-skeleton-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
+}
+.console-skeleton-tile {
+  display: block;
+  min-height: 140px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--line) 28%, transparent);
+}
+.console-skeleton-hint {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
 }
 
 /* ==========================================================================

@@ -29,6 +29,9 @@ const VERIFIER_ROLES = ['verifier', 'trusted_verifier', 'draft_verifier'];
 export interface SessionValue {
   bootstrap: BootstrapResponse;
   bootstrapReady: boolean;
+  /** 首屏身份是否已确定（bootstrap 至少解析完成过一次）。单调不回退：
+   *  外壳用它决定何时挂载视图，避免「先按匿名渲染、身份到达后再替换」。 */
+  sessionReady: boolean;
   bootstrapError: string | null;
   token: string;
   hasToken: boolean;
@@ -182,6 +185,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return { ...BOOTSTRAP_DEFAULTS, ...(pre || {}) };
   });
   const [bootstrapReady, setBootstrapReady] = useState(Boolean(window.__PROOFMESH_CONFIG__?.bootstrap));
+  /* 身份就绪是单调的：解析失败、手工 reloadBootstrap 都不会把它打回 false，
+     否则控制台会再次把视图从骨架换成真实内容（等于又一次整块重建）。 */
+  const [sessionReady, setSessionReady] = useState(Boolean(window.__PROOFMESH_CONFIG__?.bootstrap));
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [modelCatalog, setModelCatalog] = useState<ModelCatalog | null>(
     window.__PROOFMESH_CONFIG__?.bootstrap?.model_catalog ?? null,
@@ -215,7 +221,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         }
       })
       .catch((error) => setBootstrapError(errorMessage(error)))
-      .finally(() => setBootstrapReady(true));
+      .finally(() => {
+        setBootstrapReady(true);
+        /* 无论成功还是失败都放行：身份探测挂掉时按默认（匿名）渲染，
+           绝不把首屏永久留在骨架里。 */
+        setSessionReady(true);
+      });
   }, [client]);
 
   useEffect(() => {
@@ -290,6 +301,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     () => ({
       bootstrap,
       bootstrapReady,
+      sessionReady,
       bootstrapError,
       token,
       hasToken: Boolean(token),
@@ -315,6 +327,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [
       bootstrap,
       bootstrapReady,
+      sessionReady,
       bootstrapError,
       token,
       connected,

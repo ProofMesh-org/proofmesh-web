@@ -76,7 +76,7 @@ export interface MastheadProps {
 }
 
 export function Masthead({ hostVersion, showAuthForm = true }: MastheadProps) {
-  const { bootstrap, signOutGithub } = useSession();
+  const { bootstrap, signOutGithub, sessionReady } = useSession();
   const githubUser = bootstrap.github_username;
 
   return (
@@ -88,24 +88,31 @@ export function Masthead({ hostVersion, showAuthForm = true }: MastheadProps) {
       <span id="host-version" className="version">
         {hostVersion ? `v${hostVersion}` : ''}
       </span>
-      {showAuthForm ? <AuthForm /> : null}
-      {bootstrap.github_enabled ? (
-        githubUser ? (
-          <div className="github-account">
-            <a href={paths.githubAccount()} id="github-username">
-              {githubUser}
-            </a>
-            <button type="button" id="github-logout" onClick={() => void signOutGithub()}>
-              登出
-            </button>
-          </div>
-        ) : (
-          <a className="github-login" id="github-login" href={paths.githubStart()}>
-            <GithubMark className="github-mark" />
-            使用GitHub登录
-          </a>
-        )
-      ) : null}
+      {!sessionReady ? (
+        /* 稳定占位：与登录入口等宽等高的空槽，身份到达后原地替换，不闪烁。 */
+        <span id="auth-pending" className="auth-pending" aria-hidden="true" />
+      ) : (
+        <>
+          {showAuthForm ? <AuthForm /> : null}
+          {bootstrap.github_enabled ? (
+            githubUser ? (
+              <div className="github-account">
+                <a href={paths.githubAccount()} id="github-username">
+                  {githubUser}
+                </a>
+                <button type="button" id="github-logout" onClick={() => void signOutGithub()}>
+                  登出
+                </button>
+              </div>
+            ) : (
+              <a className="github-login" id="github-login" href={paths.githubStart()}>
+                <GithubMark className="github-mark" />
+                使用GitHub登录
+              </a>
+            )
+          ) : null}
+        </>
+      )}
       {/* GitHub 模式下账号名由 GitHub chip 展示；不再渲染空的 #identity。 */}
       <ThemeToggle />
     </header>

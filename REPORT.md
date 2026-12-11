@@ -144,7 +144,7 @@ src/
 命令 ──commands.*(api, …)──▶ checkVerificationResult → toast → refresh 相关查询
 ```
 
-Engine 的 `update()` 是「一个 15s 轮询重渲染全部」，React 侧改成「每个视图各自 15s 轮询」，语义等价但互不拖累；凭据变化时 `App` 用 `authEpoch` 重新挂载视图，等价 Engine 的「换空模板再 update()」。
+Engine 的 `update()` 是「一个 15s 轮询重渲染全部」，React 侧改成「每个视图各自 15s 轮询」，语义等价但互不拖累；凭据变化时各视图的查询 key 带 `authEpoch` 重新取数，但**组件树不再重新挂载**：登录态首屏的身份由异步 bootstrap 解析，若用 `key` 重建视图，身份到达的那一刻会把整棵 live 子树卸载重建（磁贴动画重播、数字先清空再填回），所以外壳改成「身份就绪前渲染骨架、就绪后视图只挂载一次」（#66）。
 
 ---
 
