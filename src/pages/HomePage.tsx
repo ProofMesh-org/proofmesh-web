@@ -53,6 +53,14 @@ export function HomePage() {
           <Link className="button button-ghost" to="/monitor">
             集群监控
           </Link>
+          <a
+            className="button button-ghost"
+            href={SITE.feedbackUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            用户反馈
+          </a>
         </div>
       </section>
 
