@@ -1,7 +1,7 @@
 /* Brand logo and inline SVG icons. Icons are decorative: callers label the
  * surrounding control. The GitHub mark is from GitHub Octicons (MIT). */
 
-import type { ImgHTMLAttributes, SVGProps } from 'react';
+import { useId, type ImgHTMLAttributes, type SVGProps } from 'react';
 import logoUrl from '@/assets/proofmesh-logo.png';
 
 type IconProps = SVGProps<SVGSVGElement>;
@@ -15,6 +15,55 @@ const base = (props: IconProps): IconProps => ({
 /** Official ProofMesh mark (the ProofMesh-org GitHub avatar). Decorative by default. */
 export function BrandLogo({ size = 28, ...props }: { size?: number } & ImgHTMLAttributes<HTMLImageElement>) {
   return <img src={logoUrl} width={size} height={size} alt="" decoding="async" {...props} />;
+}
+
+/** Hero mark from the provided proofmesh_logo.svg. The square and ink follow
+ *  theme variables so the mark stays legible on the light and dark grounds. */
+export function ProofMeshMark({
+  size = 64,
+  className,
+  ...props
+}: { size?: number } & SVGProps<SVGSVGElement>) {
+  const clipId = useId().replace(/:/g, '');
+  return (
+    <svg
+      viewBox="0 0 36 36"
+      width={size}
+      height={size}
+      className={className ? `proofmesh-mark ${className}` : 'proofmesh-mark'}
+      aria-hidden="true"
+      focusable="false"
+      {...props}
+    >
+      <rect className="proofmesh-mark-bg" width="36" height="36" rx="6" />
+      <defs>
+        <clipPath id={clipId}>
+          <polygon points="7,26 18,8 29,26" />
+        </clipPath>
+      </defs>
+      <path
+        className="proofmesh-mark-stroke"
+        fill="none"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M 7 26 L 18 8 L 29 26 Z"
+      />
+      <g clipPath={`url(#${clipId})`}>
+        <path
+          className="proofmesh-mark-stroke"
+          fill="none"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M 7 26 l16-10 M 12 18 l17 8"
+        />
+      </g>
+      <circle className="proofmesh-mark-fill" cx="18" cy="8" r="3" />
+      <circle className="proofmesh-mark-fill" cx="7" cy="26" r="3" />
+      <circle className="proofmesh-mark-fill" cx="29" cy="26" r="3" />
+    </svg>
+  );
 }
 
 export function ArrowIcon(props: IconProps) {

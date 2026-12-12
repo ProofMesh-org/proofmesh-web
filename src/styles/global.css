@@ -33,6 +33,8 @@
   --tone-flesh: #a8b97d;
   --tone-skin: #4f6636;
   --shadow: inset 0 1px 0 var(--sheen), 0 18px 40px -26px rgba(60, 54, 30, 0.28);
+  --proofmesh-mark-bg: #000000;
+  --proofmesh-mark-ink: #ffffff;
 }
 
 :root[data-theme='dark'] {
@@ -40,11 +42,11 @@
   --bg: #0b0e0a;
   --glow: rgba(150, 172, 110, 0.12);
   --grain-opacity: 0.06;
-  --surface: rgba(19, 24, 17, 0.72);
-  --surface-raised: rgba(28, 34, 25, 0.9);
-  --sheen: rgba(255, 255, 255, 0.035);
-  --line: rgba(214, 226, 190, 0.09);
-  --line-strong: rgba(214, 226, 190, 0.18);
+  --surface: rgba(32, 40, 29, 0.86);
+  --surface-raised: rgba(40, 49, 36, 0.95);
+  --sheen: rgba(255, 255, 255, 0.08);
+  --line: rgba(214, 226, 190, 0.14);
+  --line-strong: rgba(214, 226, 190, 0.26);
   --text: #e6eadb;
   --muted: #9aa48c;
   --subtle: #7e886f;
@@ -61,6 +63,8 @@
   --tone-flesh: #b9c98f;
   --tone-skin: #6f8a50;
   --shadow: inset 0 1px 0 var(--sheen), 0 24px 48px -28px rgba(0, 0, 0, 0.75);
+  --proofmesh-mark-bg: #f6f3ea;
+  --proofmesh-mark-ink: #0b0e0a;
 }
 
 :root {
@@ -225,6 +229,7 @@ main:focus {
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
+  padding: 3px 5px;
 }
 
 .site-nav a {
@@ -243,7 +248,52 @@ main:focus {
 
 .site-nav a[aria-current='page'] {
   color: var(--text);
+  background: transparent;
+}
+
+/* Shared animated selection pill. The active element is measured by
+ * useSlidingIndicator; the indicator only moves, it never changes layout. */
+.sliding-tabs {
+  position: relative;
+}
+
+.sliding-indicator {
+  position: absolute;
+  top: var(--indicator-top, 4px);
+  bottom: auto;
+  left: 0;
+  width: var(--indicator-width, 0px);
+  height: var(--indicator-height, 30px);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.18);
+  opacity: var(--indicator-opacity, 0);
+  pointer-events: none;
+  z-index: 0;
+  transform: translate3d(var(--indicator-left, 0px), 0, 0);
+  will-change: transform;
+}
+
+.tabs {
+  overflow: hidden;
+}
+
+.site-nav .sliding-indicator {
   background: var(--accent-soft);
+  box-shadow: none;
+}
+
+.site-nav a,
+.tabs [role='tab'],
+.subtabs .subtab {
+  position: relative;
+  z-index: 1;
+}
+
+.tabs [role='tab'][aria-selected='true'],
+.subtabs .subtab[aria-selected='true'] {
+  background: transparent;
+  box-shadow: none;
 }
 
 .header-actions {
@@ -417,6 +467,69 @@ main:focus {
   border-color: var(--line-strong);
 }
 
+/* Theme toggle: both glyphs are stacked in the same fixed 18px box, so they
+ * cross-rotate around an identical center with no layout shift or dot phase. */
+.theme-toggle {
+  --theme-morph-easing: cubic-bezier(0.1, 0.9, 0.2, 1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+  color: var(--text);
+  border-color: var(--line-strong);
+  transition: none;
+}
+
+.theme-toggle:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.theme-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.theme-icons {
+  position: relative;
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  pointer-events: none;
+}
+
+.theme-icons > .theme-icon {
+  position: absolute;
+  inset: 0;
+  width: 18px;
+  height: 18px;
+  transform-origin: center center;
+  transition:
+    opacity 0.28s ease,
+    transform 0.42s var(--theme-morph-easing);
+}
+
+.theme-icon-sun {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
+.theme-icon-moon {
+  opacity: 0;
+  transform: rotate(-90deg) scale(0.55);
+}
+
+.theme-toggle[aria-pressed='true'] .theme-icon-sun {
+  opacity: 0;
+  transform: rotate(90deg) scale(0.55);
+}
+
+.theme-toggle[aria-pressed='true'] .theme-icon-moon {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
 .auth-placeholder {
   display: inline-block;
   width: 116px;
@@ -516,6 +629,18 @@ main:focus {
   -webkit-backdrop-filter: blur(14px) saturate(120%);
   backdrop-filter: blur(14px) saturate(120%);
   transition: border-color var(--speed) var(--ease);
+}
+
+/* Dark cards: one step brighter than the ground, with a crisp top edge so the
+   foreground panels do not dissolve into the near-black page. */
+:root[data-theme='dark'] .card {
+  border-color: var(--line-strong);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 32%),
+    var(--surface);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 24px 48px -28px rgba(0, 0, 0, 0.85);
 }
 
 .card:hover {
@@ -635,6 +760,23 @@ main:focus {
   box-shadow: 0 0 0 1px var(--line-strong), 0 18px 40px -16px rgba(0, 0, 0, 0.55), 0 0 60px var(--glow);
 }
 
+.proofmesh-mark {
+  display: block;
+  overflow: visible;
+}
+
+.proofmesh-mark-bg {
+  fill: var(--proofmesh-mark-bg);
+}
+
+.proofmesh-mark-stroke {
+  stroke: var(--proofmesh-mark-ink);
+}
+
+.proofmesh-mark-fill {
+  fill: var(--proofmesh-mark-ink);
+}
+
 .hero h1 {
   margin-top: 30px;
   font-size: clamp(44px, 6.4vw, 72px);
@@ -741,7 +883,7 @@ main:focus {
   align-self: flex-start;
   gap: 2px;
   margin-bottom: 14px;
-  padding: 3px;
+  padding: 4px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--well);
@@ -764,9 +906,9 @@ main:focus {
 }
 
 .tabs [role='tab'][aria-selected='true'] {
-  background: var(--surface-raised);
+  background: transparent;
   color: var(--text);
-  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.18);
+  box-shadow: none;
 }
 
 .command {
@@ -1662,7 +1804,7 @@ main:focus {
   display: inline-flex;
   max-width: 100%;
   gap: 2px;
-  padding: 3px;
+  padding: 4px;
   overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -1692,9 +1834,9 @@ main:focus {
 }
 
 .subtab[aria-selected='true'] {
-  background: var(--surface-raised);
+  background: transparent;
   color: var(--text);
-  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.18);
+  box-shadow: none;
 }
 
 .subtab:focus-visible {

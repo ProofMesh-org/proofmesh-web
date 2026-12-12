@@ -9,6 +9,7 @@ import { MemberRoles } from './MemberRoles';
 import { formatInteger } from '@/core/format';
 import type { QueryResult } from '@/core/hooks';
 import { useSession } from '@/core/session';
+import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 import {
   PLATFORMS,
   detectPlatform,
@@ -34,6 +35,7 @@ interface QuickStartProps {
 export function QuickStartSection({ channel, bundleQuery, v3 }: QuickStartProps) {
   const { bootstrap, bootstrapReady } = useSession();
   const [platform, setPlatform] = useState<Platform>(detectPlatform);
+  const tabsRef = useSlidingIndicator<HTMLDivElement>(platform);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const baseId = useId();
 
@@ -98,7 +100,8 @@ export function QuickStartSection({ channel, bundleQuery, v3 }: QuickStartProps)
       </div>
 
       {bootstrapReady && dev && <p className="hint">DEV 测试版 · 仅连接预发站，使用独立的安装目录和身份授权。</p>}
-      <div className="tabs" role="tablist" aria-label="操作系统" onKeyDown={onKeyDown}>
+      <div ref={tabsRef} className="tabs sliding-tabs" role="tablist" aria-label="操作系统" onKeyDown={onKeyDown}>
+        <span className="sliding-indicator" aria-hidden="true" />
         {PLATFORMS.map((item, index) => (
           <button
             key={item.id}

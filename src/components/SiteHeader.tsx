@@ -1,23 +1,27 @@
 /* Site header: brand, page links, sign-in control and theme switch. */
 
 import { useState, type FormEvent } from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { paths } from '@/api/endpoints';
 import { useSession } from '@/core/session';
+import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 import { WelcomeLink } from '@/features/welcome/WelcomeBanner';
 import { useTheme } from '@/core/theme';
-import { BrandLogo, GithubMark, MoonIcon, SunIcon } from './icons';
+import { GithubMark, MoonIcon, ProofMeshMark, SunIcon } from './icons';
 
 export function SiteHeader() {
   const { isAdmin } = useSession();
+  const location = useLocation();
+  const navRef = useSlidingIndicator<HTMLElement>(`${location.pathname}:${isAdmin ? 1 : 0}`);
 
   return (
     <header className="site-header">
       <Link className="brand" to="/" aria-label="ProofMesh 首页">
-        <BrandLogo className="brand-mark" />
+        <ProofMeshMark size={26} className="brand-mark" />
         <span>ProofMesh</span>
       </Link>
-      <nav className="site-nav" aria-label="主导航">
+      <nav ref={navRef} className="site-nav sliding-tabs" aria-label="主导航">
+        <span className="sliding-indicator" aria-hidden="true" />
         <NavLink to="/" end>
           首页
         </NavLink>
@@ -41,12 +45,16 @@ export function ThemeToggle() {
   return (
     <button
       type="button"
-      className="icon-button"
+      className="icon-button theme-toggle"
       onClick={toggle}
+      aria-pressed={dark}
       aria-label={dark ? '切换到亮色主题' : '切换到暗色主题'}
       title={dark ? '切换到亮色主题' : '切换到暗色主题'}
     >
-      {dark ? <SunIcon /> : <MoonIcon />}
+      <span className="theme-icons" aria-hidden="true">
+        <SunIcon className="theme-icon theme-icon-sun" />
+        <MoonIcon className="theme-icon theme-icon-moon" />
+      </span>
     </button>
   );
 }

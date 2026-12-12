@@ -1,4 +1,5 @@
 import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 
 export interface SubTab<T extends string> {
   id: T;
@@ -33,6 +34,7 @@ export function SubTabs<T extends string>({ tabs, value, onChange, label, idPref
     0,
     tabs.findIndex((tab) => tab.id === value),
   );
+  const containerRef = useSlidingIndicator<HTMLDivElement>(value);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (tabs.length === 0) return;
@@ -61,7 +63,8 @@ export function SubTabs<T extends string>({ tabs, value, onChange, label, idPref
   };
 
   return (
-    <div className="subtabs" role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+    <div ref={containerRef} className="subtabs sliding-tabs" role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+      <span className="sliding-indicator" aria-hidden="true" />
       {tabs.map((tab, index) => {
         const selected = index === selectedIndex;
         return (

@@ -5,8 +5,9 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject 
 import { Link } from 'react-router-dom';
 import { SITE } from '@/config/site';
 import { useSession } from '@/core/session';
+import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 import { CopyButton } from '@/components/CopyButton';
-import { ArrowIcon, BrandLogo } from '@/components/icons';
+import { ArrowIcon, ProofMeshMark } from '@/components/icons';
 import { OnlineBadge } from '@/components/OnlineBadge';
 import {
   PLATFORMS,
@@ -34,7 +35,7 @@ export function HomePage() {
   return (
     <div className="home">
       <section className="hero" aria-labelledby="hero-title">
-        <BrandLogo size={64} className="hero-logo" />
+        <ProofMeshMark size={64} className="hero-logo" />
         <h1 id="hero-title">{SITE.name}</h1>
         <p className="tagline">
           {/* Keep each clause on one line so CJK text never breaks mid-word. */}
@@ -69,6 +70,7 @@ export function HomePage() {
 function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> }) {
   const { bootstrap, bootstrapReady } = useSession();
   const [platform, setPlatform] = useState<Platform>(detectPlatform);
+  const tabsRef = useSlidingIndicator<HTMLDivElement>(platform);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const baseId = useId();
 
@@ -98,7 +100,8 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
         <span className="card-meta">Python 3.11+</span>
       </div>
       {bootstrapReady && dev && <p className="hint">DEV 测试版 · 仅连接预发站，使用独立的安装目录和身份授权。</p>}
-      <div className="tabs" role="tablist" aria-label="操作系统" onKeyDown={onKeyDown}>
+      <div ref={tabsRef} className="tabs sliding-tabs" role="tablist" aria-label="操作系统" onKeyDown={onKeyDown}>
+        <span className="sliding-indicator" aria-hidden="true" />
         {PLATFORMS.map((item, index) => (
           <button
             key={item.id}
