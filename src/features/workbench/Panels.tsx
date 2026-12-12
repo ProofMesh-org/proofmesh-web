@@ -635,7 +635,7 @@ export function MergedProofPanel({
 
 const CREDIT_COLUMNS = [
   '成员',
-  '得分',
+  '内部贡献分',
   '占比',
   '验证叶子',
   '已采纳拆分',
@@ -650,7 +650,7 @@ const CREDIT_COLUMNS = [
 function creditRows(members: Credits['members']) {
   return members.map((member) => [
     member.member,
-    formatInteger(member.total_score),
+    member.total_score.toLocaleString('zh-CN', { maximumFractionDigits: 2 }),
     `${member.share_pct}%`,
     formatInteger(member.verified_leaves),
     formatInteger(member.accepted_decompositions),

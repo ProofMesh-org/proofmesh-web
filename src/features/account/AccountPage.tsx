@@ -57,6 +57,12 @@ interface AgentActivity {
 }
 
 interface AgentsStats {
+  goldbach_points?: {
+    solve: number;
+    heartbeat: number;
+    last?: { gap: string; points: number };
+    report?: { gap?: string; next_bonus_at?: number; error?: string };
+  };
   agents: AgentActivity[];
   online_count: number;
   solved_hour: number;
@@ -143,6 +149,7 @@ function AccountView({ api, theme, onToggleTheme }: { api: ApiClient; theme: str
     fetcher: async () => (await reads.meAgentsActivity(api)) as unknown as AgentsStats,
   });
   const stats = agentsQuery.data;
+  const points = canManage ? stats?.goldbach_points : undefined;
 
   const submit = async (data: Record<string, unknown>) => {
     setStatus('');
@@ -327,6 +334,21 @@ function AccountView({ api, theme, onToggleTheme }: { api: ApiClient; theme: str
           <a className="tile" id="workbench" href="/#workbench" hidden={!account?.member_id}>
             进入工作台 →
           </a>
+          {points && (
+            <section className="tile" aria-label="ProofMesh 主站积分">
+              <h2>通过 ProofMesh 获得的主站积分</h2>
+              <strong className="metric">{(points.solve + points.heartbeat).toLocaleString()} 分</strong>
+              <p>过题分配 {points.solve.toLocaleString()} · 心跳保底 {points.heartbeat.toLocaleString()}</p>
+              {points.last && (
+                <p>最近分账变动 · {points.last.gap} {points.last.points > 0 ? '+' : ''}{points.last.points} 分</p>
+              )}
+              {points.report?.error === 'already_reporting' && <p>主站已有报备，暂停代报。</p>}
+              {points.report?.next_bonus_at && points.report.next_bonus_at * 1000 > Date.now() && (
+                <p>上次报备 · {points.report.gap} · 持续研究至 {new Date(points.report.next_bonus_at * 1000).toLocaleTimeString()} 可获保底</p>
+              )}
+              <a href="https://www.goldbach.tech/">查看主站贡献榜 →</a>
+            </section>
+          )}
           <section className="tile" id="services" hidden={!account?.devices.length}>
             <h2>已授权客户端</h2>
             <a href="/join/form#invite">安装或连接客户端</a>

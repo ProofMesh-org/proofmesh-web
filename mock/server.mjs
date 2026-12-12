@@ -422,7 +422,7 @@ function clusterSnapshot() {
       verifiers: workers,
       models,
       harnesses,
-      scoring_formula: 'score = 4×verified_leaves + 2×accepted_decompositions + assisted_handoffs + 0.001×research_events',
+      scoring_formula: '内部贡献分 = 已验证叶子（2 / 6 / 14）+ 有效拆分贡献。在线时间和自报 Token 仅作统计。',
     },
     recent_activity: {
       recent_notes_count: 24,
@@ -913,6 +913,7 @@ function route(request, response, url, body) {
     if (url.searchParams.get('activity') === '1') {
       return json(response, 200, {
         ...report,
+        goldbach_points: { solve: 120, heartbeat: 8, last: { gap: 'L-demo', points: 20 } },
         online_count: report.agents.filter((item) => item.status !== 'offline').length,
         solved_hour: report.agents.reduce((sum, item) => sum + (item.solved_hour || 0), 0),
       });
