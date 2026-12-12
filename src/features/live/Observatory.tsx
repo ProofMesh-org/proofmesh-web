@@ -219,7 +219,7 @@ export function Observatory({ snapshot }: { snapshot: LiveSnapshot | null }) {
           nowrap
           columns={[
             '成员',
-            '得分',
+            '内部贡献分',
             '占比',
             '叶子',
             '拆分',
@@ -232,7 +232,7 @@ export function Observatory({ snapshot }: { snapshot: LiveSnapshot | null }) {
           ]}
           rows={(leaderboards?.members ?? []).map((member) => [
             <StatusId key={`${member.member}-status`} id={member.member} online={Boolean(member.online)} />,
-            formatInteger(member.total_score),
+            member.total_score.toLocaleString('zh-CN', { maximumFractionDigits: 2 }),
             `${member.share_pct}%`,
             formatInteger(member.verified_leaves),
             formatInteger(member.accepted_decompositions),

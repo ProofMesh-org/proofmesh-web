@@ -555,3 +555,7 @@ npm run typecheck && npm test && npm run test:api && npm run build
 - **重构保留了功能与外观**：DOM/类名契约保真使 100 KB 的 Metro 设计系统逐字节复用；四大视图与个人中心的功能点（含长列表分页、搜索、Markdown+LaTeX 编辑预览、租约倒计时、提案审批、配置热改、邀请发放）都已用 React 重写。
 - **前后端真正分离**：47 条端点的调用与字段全部收敛在 `src/api/endpoints.ts` 与本文 §5；`mock/server.mjs` 是这份契约的可执行版本，可独立启动并被契约测试覆盖。
 - **耦合点已显式化**：§6 的 16 条耦合点都给出了「假设的独立 API」与对应前端实现，后续接真实 Engine 时只需让后端满足 §5 的字段语义。
+
+### #507 主站积分
+
+个人中心复用 `GET /api/me/agents?activity=1`。可选字段 `goldbach_points` 中的 `solve`、`heartbeat` 是由 ProofMesh 同步的个人过题分和保底分，`last` 是最近一次分账变动，`report` 是最近报备结果。旧 Host 缺少该字段时不展示积分卡。贡献榜的 `total_score` 为内部贡献分，`share_pct` 为集群贡献占比，两者均不包含已到账积分。
