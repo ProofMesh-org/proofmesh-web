@@ -55,10 +55,6 @@ export function CommunityQr({ qqGroup }: { qqGroup: string }) {
     let startedAt = 0;
     let frame: number | null = null;
 
-    const apply = (value: number) => {
-      art.style.setProperty('--qr-progress', `${value * 100}%`);
-    };
-
     const draw = (value: number) => {
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
@@ -125,8 +121,6 @@ export function CommunityQr({ qqGroup }: { qqGroup: string }) {
       if (complete) return;
       complete = true;
       progress = 1;
-      apply(1);
-      draw(1);
       art.classList.add('qr-complete');
       stop();
       cleanupObservers();
@@ -137,7 +131,6 @@ export function CommunityQr({ qqGroup }: { qqGroup: string }) {
       const next = Math.min(1, (now - startedAt) / CONVERGE_DURATION);
       if (next > progress) {
         progress = next;
-        apply(progress);
         draw(progress);
       }
       if (progress >= 1) {

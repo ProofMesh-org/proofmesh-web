@@ -35,8 +35,8 @@ describe('landing page', () => {
     expect(document.querySelector('.tagline')).toHaveTextContent(SITE.tagline);
     expect(screen.getByText('839963861')).toBeInTheDocument();
     const qr = screen.getByRole('img', { name: 'QQ 群 839963861 二维码' });
-  expect(qr).toHaveClass('qr');
-  expect(qr.querySelector('svg')).not.toBeNull();
+    expect(qr).toHaveClass('qr');
+    expect(qr.querySelector('svg')).not.toBeNull();
     expect(screen.getByRole('link', { name: '在 QQ 中打开' })).toHaveAttribute('href', 'https://qm.qq.com/q/QOqRXRIByy');
 
     const login = await screen.findByRole('link', { name: 'GitHub 登录' });

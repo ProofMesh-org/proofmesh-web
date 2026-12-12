@@ -4,14 +4,14 @@
  * components.
  */
 
-import qqGroupQr from '@/assets/qq-group-qr-standardized.svg';
+import qqGroupQr from '@/assets/qq-group-qr-standardized.svg?raw';
 
 export interface CommunityConfig {
   /** Official QQ group (ProofMesh-org/ProofMesh README「联系我们与支持」). */
   qqGroup: string;
   /** Join link encoded in the official group QR card. */
   qqJoinUrl: string | null;
-  /** Bundled QR image (same origin, as the deployment CSP requires); `null` shows a placeholder. */
+  /** Bundled QR artwork (shared with CommunityQr); `null` shows a placeholder. */
   qrImage: string | null;
 }
 

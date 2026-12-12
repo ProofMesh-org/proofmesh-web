@@ -948,22 +948,15 @@ main:focus {
 
 .qr {
   flex-shrink: 0;
+  width: 140px;
+  height: 140px;
   padding: 8px;
   border-radius: var(--radius-md);
-  background: #ffffff;
-  box-shadow: 0 0 0 1px var(--line);
-}
-
-.qr img {
-  width: 124px;
-  height: 124px;
 }
 
 .qr-placeholder {
   display: grid;
   place-content: center;
-  width: 140px;
-  height: 140px;
   background: var(--well);
   border: 1px dashed var(--line-strong);
   color: var(--muted);
@@ -1415,11 +1408,6 @@ main:focus {
 
   .community-body {
     align-items: flex-start;
-  }
-
-  .qr img {
-    width: 108px;
-    height: 108px;
   }
 
   .command {
@@ -2544,7 +2532,6 @@ main:focus {
   }
 }
 
-AD
 /* Install command syntax colours. */
 :root {
   --code-command: #3d5828;
@@ -2584,19 +2571,7 @@ AD
   color: var(--code-arg);
 }
 
-
-
-/* Community QR reveal and dark-mode inversion. */
-.qr {
-  flex-shrink: 0;
-  width: 140px;
-  height: 140px;
-  padding: 8px;
-  border-radius: var(--radius-md);
-  background: transparent;
-  box-shadow: none;
-}
-
+/* Keep the QR ink dark on a light panel in either theme. */
 .qr-art {
   --qr-ink: #182016;
   position: relative;
@@ -2700,6 +2675,9 @@ AD
   .qr-art {
     animation: none;
   }
+  .qr-canvas {
+    display: none;
+  }
   .qr-svg .dot,
   .qr-svg .qr-anchor {
     opacity: 1;
@@ -2707,8 +2685,6 @@ AD
     animation: none;
   }
 }
-
-
 
 @media (max-width: 560px) {
   .qr {

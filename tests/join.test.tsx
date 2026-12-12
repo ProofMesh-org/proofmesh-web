@@ -351,8 +351,8 @@ describe('join page — community & static feedback links', () => {
 
     expect(await screen.findByText('839963861')).toBeInTheDocument();
     const qr = screen.getByRole('img', { name: 'QQ 群 839963861 二维码' });
-  expect(qr).toHaveClass('qr');
-  expect(qr.querySelector('svg')).not.toBeNull();
+    expect(qr).toHaveClass('qr');
+    expect(qr.querySelector('svg')).not.toBeNull();
     expect(screen.getByRole('link', { name: '在 QQ 中打开' })).toHaveAttribute('href', SITE.community.qqJoinUrl);
 
     const feedback = screen.getByRole('link', { name: /问题反馈与功能建议/ });
