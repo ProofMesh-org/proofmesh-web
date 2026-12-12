@@ -2401,3 +2401,34 @@ main:focus {
     transform: translateY(8px);
   }
 }
+
+/* Verification pass-rate thresholds: red / orange / yellow / green. */
+:root {
+  --pass-rate-critical: #ad3a31;
+  --pass-rate-warning: #d2691e;
+  --pass-rate-caution: #b08a10;
+  --pass-rate-good: #3f6b38;
+}
+
+:root[data-theme='dark'] {
+  --pass-rate-critical: #ff9487;
+  --pass-rate-warning: #ffb15e;
+  --pass-rate-caution: #ead57c;
+  --pass-rate-good: #a9d49a;
+}
+
+.pass-rate-critical {
+  color: var(--pass-rate-critical);
+}
+
+.pass-rate-warning {
+  color: var(--pass-rate-warning);
+}
+
+.pass-rate-caution {
+  color: var(--pass-rate-caution);
+}
+
+.pass-rate-good {
+  color: var(--pass-rate-good);
+}
