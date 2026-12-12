@@ -34,6 +34,23 @@ describe('restricted Markdown + LaTeX renderer', () => {
     expect(container.textContent).toContain('<img src=x onerror=alert(1)>');
   });
 
+  it('retains alt text and only creates explicit external links', () => {
+    const container = document.createElement('div');
+    container.innerHTML = renderMarkdown(
+      '![figure](https://example.com/img.png) ![chart](data:image/png;base64,AAAA) ' +
+        '[relative](/a) [implicit](//example.com/a) [paper](https://example.com/paper) [mail](mailto:a@example.com)',
+    );
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.textContent).toContain('figure');
+    expect(container.textContent).toContain('chart');
+    const links = [...container.querySelectorAll('a')];
+    expect(links.map((link) => link.textContent)).toEqual(['paper', 'mail']);
+    for (const link of links) {
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    }
+  });
+
   it('falls back to escaped source for malformed TeX without losing surrounding prose', () => {
     const html = renderMarkdown('before $\\notARealCommand{x}$ after');
     const container = document.createElement('div');
@@ -54,6 +71,24 @@ describe('restricted Markdown + LaTeX renderer', () => {
 });
 
 describe('MarkdownEditor', () => {
+  it('leaves empty preview validation to the form and restores required on edit', () => {
+    render(
+      <MarkdownEditor
+        idPrefix="required-note"
+        ariaLabel="笔记内容"
+        required
+        value=""
+        onChange={() => {}}
+      />,
+    );
+    const field = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(field.validity.valueMissing).toBe(true);
+    fireEvent.click(screen.getByRole('tab', { name: '预览' }));
+    expect(field.validity.valueMissing).toBe(false);
+    fireEvent.click(screen.getByRole('tab', { name: '编辑' }));
+    expect(field.validity.valueMissing).toBe(true);
+  });
+
   it('keeps the raw draft while toggling edit and preview', () => {
     const raw = '草稿 $a^2+b^2=c^2$\n\n```lean\nexact h\n```';
     function Harness() {

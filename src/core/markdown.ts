@@ -104,6 +104,14 @@ let engine: MarkdownIt | null = null;
 function getEngine(): MarkdownIt {
   if (engine) return engine;
   const md = new MarkdownIt({ html: false, linkify: false, breaks: false, typographer: false });
+  // Notes are shared text. Loading an image would contact its host on every read.
+  md.renderer.rules.image = (tokens, index) => escapeHtml(tokens[index].content);
+  md.validateLink = (url) => /^(?:https?:\/\/|mailto:)/i.test(url);
+  md.renderer.rules.link_open = (tokens, index, options, _env, renderer) => {
+    tokens[index].attrSet('target', '_blank');
+    tokens[index].attrSet('rel', 'noopener noreferrer');
+    return renderer.renderToken(tokens, index, options);
+  };
   mathPlugin(md);
   md.renderer.rules.workbench_math = (tokens, index) => {
     const token = tokens[index] as Token;

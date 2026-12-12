@@ -468,6 +468,11 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
     /* 1. Guidance update */
     fireEvent.click(within(inspector).getByRole('button', { name: '编辑/清除指引' }));
     let dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('tab', { name: '预览' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    fireEvent.click(within(inspector).getByRole('button', { name: '编辑/清除指引' }));
+    dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText(/权威数学指引/)).toHaveFocus();
     fireEvent.change(within(dialog).getByLabelText(/权威数学指引/), { target: { value: '新指引' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '保存指引' }));
     await waitFor(() =>
@@ -696,8 +701,13 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     const kindSelect = screen.getByLabelText('笔记类型');
     expect(within(kindSelect).queryByRole('option', { name: /planner_broadcast/ })).not.toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('tab', { name: '预览' }));
+    fireEvent.click(screen.getByRole('button', { name: '发布笔记' }));
+    expect(await screen.findByText('请输入笔记内容')).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: '编辑' }));
     fireEvent.change(screen.getByLabelText(/关联节点/), { target: { value: 'deep-1' } });
     fireEvent.change(screen.getByLabelText(/内容/), { target: { value: '尝试用 Finset.sum 拆分' } });
+    fireEvent.click(screen.getByRole('tab', { name: '预览' }));
     fireEvent.click(screen.getByRole('button', { name: '发布笔记' }));
 
     await waitFor(() =>
@@ -709,6 +719,8 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
         }),
       ),
     );
+    await waitFor(() => expect(screen.getByRole('tab', { name: '编辑' })).toHaveAttribute('aria-selected', 'true'));
+    expect(screen.getByLabelText(/内容/)).toHaveValue('');
   });
 
   it('approves proposals when allowed and updates task policy', async () => {

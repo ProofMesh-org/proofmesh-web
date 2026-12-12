@@ -109,7 +109,8 @@ export function MarkdownEditor({
           rows={rows}
           value={value}
           readOnly={readOnly}
-          required={required}
+          required={required && mode === 'edit'}
+          aria-required={required}
           aria-describedby={describedBy}
           placeholder={placeholder}
           onChange={(event) => onChange(event.target.value)}
