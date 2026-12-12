@@ -5,6 +5,7 @@ import { errorMessage } from '@/api/client';
 import { commands, reads } from '@/api/endpoints';
 import type { TaskDetail, TaskNote, TaskNotesResponse } from '@/api/types';
 import { Badge, useToast } from '@/components/ui';
+import { MarkdownBody, MarkdownEditor } from '@/components/MarkdownPreview';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import {
@@ -111,7 +112,7 @@ export function NotesTab({ task, onJumpNode, onNotePosted }: NotesTabProps) {
                     </div>
                     <time className="hint wb-mono">{formatTimestamp(note.created_at)}</time>
                   </div>
-                  <p className="wb-note-body">{note.content}</p>
+                  <MarkdownBody source={note.content} className="wb-note-body" />
                 </li>
               );
             })}
@@ -169,14 +170,15 @@ export function NotesTab({ task, onJumpNode, onNotePosted }: NotesTabProps) {
               <label className="field-label" htmlFor="wb-note-content">
                 内容 *
               </label>
-              <textarea
-                id="wb-note-content"
-                className="textarea"
+              <MarkdownEditor
+                idPrefix="wb-note"
+                ariaLabel="笔记 Markdown 编辑"
+                textareaId="wb-note-content"
                 rows={5}
                 required
                 placeholder="记录证明思路、Mathlib 引理提示、阻塞点或协作广播…"
                 value={content}
-                onChange={(event) => setContent(event.target.value)}
+                onChange={setContent}
               />
             </div>
 
