@@ -4,6 +4,7 @@ import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { paths } from '@/api/endpoints';
 import type { ClientBundleManifest } from '@/api/types';
 import { CopyButton } from '@/components/CopyButton';
+import { InstallCommand } from '@/components/InstallCommand';
 import { Badge } from '@/components/ui';
 import { MemberRoles } from './MemberRoles';
 import { formatInteger } from '@/core/format';
@@ -130,7 +131,7 @@ export function QuickStartSection({ channel, bundleQuery, v3 }: QuickStartProps)
           </span>
           {command ? (
             <>
-              <code>{command}</code>
+              <InstallCommand command={command} />
               <CopyButton text={command} label="安装命令" />
             </>
           ) : (

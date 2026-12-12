@@ -8,6 +8,7 @@ import { useId } from 'react';
 import { Link } from 'react-router-dom';
 import { CopyButton } from '@/components/CopyButton';
 import { ArrowIcon } from '@/components/icons';
+import { CommunityQr } from './CommunityQr';
 import { SITE } from '@/config/site';
 
 const STATIC_REPOSITORY_URL = SITE.repository;
@@ -26,9 +27,7 @@ export function CommunityHelpSection() {
         </div>
         <div className="community-body">
           {qrImage ? (
-            <div className="qr">
-              <img src={qrImage} width={124} height={124} alt={`QQ 群 ${qqGroup} 二维码`} />
-            </div>
+            <CommunityQr qqGroup={qqGroup} />
           ) : (
             <div className="qr qr-placeholder" role="img" aria-label="群二维码待发布">
               <span>二维码</span>

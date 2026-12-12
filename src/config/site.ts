@@ -4,7 +4,7 @@
  * components.
  */
 
-import qqGroupQr from '@/assets/qq-group-qr.png';
+import qqGroupQr from '@/assets/qq-group-qr-standardized.svg';
 
 export interface CommunityConfig {
   /** Official QQ group (ProofMesh-org/ProofMesh README「联系我们与支持」). */

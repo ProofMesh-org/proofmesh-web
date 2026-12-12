@@ -2401,3 +2401,175 @@ main:focus {
     transform: translateY(8px);
   }
 }
+
+/* Install command syntax colours. */
+:root {
+  --code-command: #3d5828;
+  --code-flag: #7a5a22;
+  --code-url: #2d5f82;
+  --code-pipe: #7b8470;
+  --code-arg: #1d2318;
+}
+
+:root[data-theme='dark'] {
+  --code-command: #c3d6a0;
+  --code-flag: #ddc48e;
+  --code-url: #9fc9e8;
+  --code-pipe: #7f8c74;
+  --code-arg: #e6eadb;
+}
+
+.install-command .tok-command {
+  color: var(--code-command);
+  font-weight: 600;
+}
+
+.install-command .tok-flag {
+  color: var(--code-flag);
+}
+
+.install-command .tok-url {
+  color: var(--code-url);
+}
+
+.install-command .tok-pipe {
+  color: var(--code-pipe);
+  padding: 0 2px;
+}
+
+.install-command .tok-arg {
+  color: var(--code-arg);
+}
+
+
+
+/* Community QR reveal and dark-mode inversion. */
+.qr {
+  flex-shrink: 0;
+  width: 140px;
+  height: 140px;
+  padding: 8px;
+  border-radius: var(--radius-md);
+  background: transparent;
+  box-shadow: none;
+}
+
+.qr-art {
+  --qr-ink: #182016;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: #ffffff;
+  box-shadow:
+    0 0 0 1px rgba(255, 253, 247, 0.72) inset,
+    0 18px 34px -24px rgba(60, 54, 30, 0.42);
+  animation: qr-float 6s ease-in-out infinite;
+}
+
+.qr-svg,
+.qr-svg svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.qr-svg .dot {
+  opacity: 0.12;
+  transition: opacity 0.18s ease;
+}
+
+.qr-svg .qr-anchor {
+  opacity: 0.45;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.qr-art.qr-converging .qr-svg .qr-anchor {
+  animation: qr-anchor-in 0.65s cubic-bezier(0.175, 0.885, 0.32, 1.275) both;
+}
+
+.qr-art.qr-complete .qr-svg .qr-anchor {
+  opacity: 1;
+  transform: none;
+  animation: none;
+}
+
+@keyframes qr-anchor-in {
+  from {
+    opacity: 0.45;
+    transform: translateY(14px) scale(0.2) rotate(-120deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.qr-svg .qr-anchor-2 {
+  animation-delay: 0.08s;
+}
+
+.qr-svg .qr-anchor-3 {
+  animation-delay: 0.16s;
+}
+
+.qr-art.qr-complete .qr-svg .dot {
+  opacity: 1;
+}
+
+.qr-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  transition: opacity 0.25s var(--ease);
+}
+
+.qr-art.qr-complete .qr-canvas {
+  opacity: 0;
+}
+
+:root[data-theme='dark'] .qr-art {
+  --qr-ink: #182016;
+  border: 0;
+  background: #f6f3ea;
+  box-shadow:
+    0 0 0 1px rgba(11, 14, 10, 0.45),
+    0 0 0 4px rgba(246, 243, 234, 0.16),
+    0 18px 34px -24px rgba(0, 0, 0, 0.85);
+}
+
+@keyframes qr-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qr-art {
+    animation: none;
+  }
+  .qr-svg .dot,
+  .qr-svg .qr-anchor {
+    opacity: 1;
+    transform: none;
+    animation: none;
+  }
+}
+
+
+
+@media (max-width: 560px) {
+  .qr {
+    width: 124px;
+    height: 124px;
+  }
+}
