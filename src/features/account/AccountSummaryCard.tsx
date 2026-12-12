@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import type { GithubAccount, WorkGroup } from '@/api/types';
 import { formatInteger, formatPercent } from '@/core/format';
 import { GithubMark } from '@/components/icons';
+import { GithubAvatar } from '@/components/GithubAvatar';
 import { Badge, CloseIcon } from '@/components/ui';
 import { formatScore, formatTimestamp, isFiniteNumber, roleTone } from './format';
 
@@ -33,7 +34,6 @@ export function AccountSummaryCard({
       ? `${account.pending}（待管理员核准）`
       : '尚未绑定';
 
-  const initial = (account.login || '?').slice(0, 1).toUpperCase();
   const githubIdText =
     account.github_id !== undefined && account.github_id !== null && String(account.github_id).trim() !== ''
       ? `ID ${account.github_id}`
@@ -66,9 +66,7 @@ export function AccountSummaryCard({
 
       <div className="account-identity-top">
         <div className="account-head">
-          <span className="avatar" aria-hidden="true">
-            {initial}
-          </span>
+          <GithubAvatar login={account.login} size={52} className="avatar" />
           <div className="account-identity-meta">
             <div className="account-identity-title">
               <h2>{account.login}</h2>

@@ -3,10 +3,12 @@
 import { useState, type FormEvent } from 'react';
 import { Link, NavLink } from 'react-router-dom';
 import { paths } from '@/api/endpoints';
+import { SITE } from '@/config/site';
 import { useSession } from '@/core/session';
 import { WelcomeLink } from '@/features/welcome/WelcomeBanner';
 import { useTheme } from '@/core/theme';
 import { BrandLogo, GithubMark, MoonIcon, SunIcon } from './icons';
+import { GithubAvatar } from './GithubAvatar';
 
 export function SiteHeader() {
   const { isAdmin } = useSession();
@@ -28,6 +30,16 @@ export function SiteHeader() {
       </nav>
       <div className="header-actions">
         <WelcomeLink />
+        <a
+          className="icon-button repo-link"
+          href={SITE.repository}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="ProofMesh GitHub 仓库"
+          title="ProofMesh GitHub 仓库"
+        >
+          <GithubMark />
+        </a>
         <AuthControl />
         <ThemeToggle />
       </div>
@@ -73,7 +85,7 @@ function GithubAuth() {
   return (
     <div className="account-chip">
       <Link to="/account" className="account-name" title="个人中心">
-        <GithubMark />
+        <GithubAvatar login={login} size={18} className="header-avatar" />
         <span>{login}</span>
       </Link>
       <button type="button" className="text-button" onClick={() => void signOutGithub()}>
