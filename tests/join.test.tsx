@@ -146,7 +146,9 @@ describe('join page — Verifier node onboarding', () => {
     }));
     renderJoin('/join#invite?code=advanced-example&scope=planner');
     await screen.findByRole('link', { name: '在个人中心追加身份' });
-    expect(sessionStorage.getItem('proofmesh_github_invite')).toBe('advanced-example');
+    await waitFor(() =>
+      expect(sessionStorage.getItem('proofmesh_github_invite')).toBe('advanced-example'),
+    );
     expect(screen.getByText(/DEV 测试版/)).toBeInTheDocument();
     expect(screen.getByText(/其他成员的共享草稿/)).toBeInTheDocument();
     expect(calls.some((call) => call.path === '/client-bundle.json')).toBe(false);
