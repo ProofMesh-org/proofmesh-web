@@ -259,10 +259,11 @@ main:focus {
 
 .sliding-indicator {
   position: absolute;
-  top: 4px;
-  bottom: 4px;
+  top: var(--indicator-top, 4px);
+  bottom: auto;
   left: 0;
   width: var(--indicator-width, 0px);
+  height: var(--indicator-height, 30px);
   border-radius: 999px;
   background: var(--surface-raised);
   box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.18);
@@ -278,8 +279,6 @@ main:focus {
 }
 
 .site-nav .sliding-indicator {
-  top: 3px;
-  bottom: 3px;
   background: var(--accent-soft);
   box-shadow: none;
 }

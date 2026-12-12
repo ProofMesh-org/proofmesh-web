@@ -2,7 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 
 interface IndicatorTarget {
   x: number;
+  y: number;
   width: number;
+  height: number;
 }
 
 const STIFFNESS = 240;
@@ -20,7 +22,7 @@ const STOP_VELOCITY = 0.25;
 export function useSlidingIndicator<T extends HTMLElement = HTMLElement>(activeKey: unknown) {
   const containerRef = useRef<T>(null);
   const current = useRef<IndicatorTarget | null>(null);
-  const target = useRef<IndicatorTarget>({ x: 0, width: 0 });
+  const target = useRef<IndicatorTarget>({ x: 0, y: 0, width: 0, height: 0 });
   const velocity = useRef(0);
   const frame = useRef<number | null>(null);
   const lastTime = useRef(0);
@@ -30,6 +32,8 @@ export function useSlidingIndicator<T extends HTMLElement = HTMLElement>(activeK
     if (!root) return;
     root.style.setProperty('--indicator-left', `${value.x}px`);
     root.style.setProperty('--indicator-width', `${Math.max(0, value.width)}px`);
+    root.style.setProperty('--indicator-top', `${value.y}px`);
+    root.style.setProperty('--indicator-height', `${Math.max(0, value.height)}px`);
     root.style.setProperty('--indicator-opacity', value.width > 0 ? '1' : '0');
   }, []);
 
@@ -52,20 +56,25 @@ export function useSlidingIndicator<T extends HTMLElement = HTMLElement>(activeK
       const dt = Math.min(0.032, Math.max(0.001, (now - lastTime.current) / 1000));
       lastTime.current = now;
 
-      const dx = target.current.x - from.x;
+      const root = containerRef.current;
+      const maxX = root ? Math.max(0, root.scrollWidth - from.width) : Number.POSITIVE_INFINITY;
+      const targetX = Math.min(target.current.x, maxX);
+      const dx = targetX - from.x;
       const acceleration = dx * STIFFNESS - velocity.current * DAMPING;
       velocity.current += acceleration * dt;
       from.x += velocity.current * dt;
       from.width = target.current.width;
-
-      const root = containerRef.current;
+      from.y = target.current.y;
+      from.height = target.current.height;
       if (root) {
-        from.x = Math.min(Math.max(0, from.x), Math.max(0, root.clientWidth - from.width));
+        from.x = Math.min(Math.max(0, from.x), maxX);
       }
 
       if (Math.abs(dx) < STOP_DISTANCE && Math.abs(velocity.current) < STOP_VELOCITY) {
-        from.x = target.current.x;
+        from.x = targetX;
         from.width = target.current.width;
+        from.y = target.current.y;
+        from.height = target.current.height;
         velocity.current = 0;
         apply(from);
         frame.current = null;
@@ -86,12 +95,16 @@ export function useSlidingIndicator<T extends HTMLElement = HTMLElement>(activeK
     const active = root.querySelector<HTMLElement>('[aria-current="page"], [aria-selected="true"]');
     const rootRect = root.getBoundingClientRect();
     const activeRect = active?.getBoundingClientRect();
+    const width = activeRect?.width ?? 0;
+    const maxX = Math.max(0, root.scrollWidth - width);
     target.current = activeRect
       ? {
-          x: activeRect.left - rootRect.left + root.scrollLeft - root.clientLeft,
-          width: activeRect.width,
+          x: Math.min(Math.max(0, activeRect.left - rootRect.left + root.scrollLeft - root.clientLeft), maxX),
+          y: activeRect.top - rootRect.top + root.scrollTop - root.clientTop,
+          width,
+          height: activeRect.height,
         }
-      : { x: 0, width: 0 };
+      : { x: 0, y: 0, width: 0, height: 0 };
 
     const reduceMotion =
       typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -104,6 +117,8 @@ export function useSlidingIndicator<T extends HTMLElement = HTMLElement>(activeK
     }
 
     current.current.width = target.current.width;
+    current.current.y = target.current.y;
+    current.current.height = target.current.height;
     apply(current.current);
     runSpring();
   }, [apply, runSpring, settle]);
@@ -116,15 +131,19 @@ export function useSlidingIndicator<T extends HTMLElement = HTMLElement>(activeK
     const root = containerRef.current;
     if (!root) return;
 
-    const observe = (element: Element) => {
-      if (typeof ResizeObserver === 'undefined') return undefined;
-      const observer = new ResizeObserver(measure);
-      observer.observe(element);
-      return observer;
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    const observeChildren = () => {
+      if (!observer) return;
+      observer.observe(root);
+      Array.from(root.children).forEach((child) => observer.observe(child));
     };
-    const observers = [observe(root), ...Array.from(root.children).map(observe)].filter(
-      (observer): observer is ResizeObserver => Boolean(observer),
-    );
+    observeChildren();
+    const mutations = new MutationObserver(() => {
+      observeChildren();
+      measure();
+    });
+    mutations.observe(root, { childList: true });
     const onScroll = () => measure();
     root.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', measure);
@@ -132,7 +151,8 @@ export function useSlidingIndicator<T extends HTMLElement = HTMLElement>(activeK
     if (fontsReady) void fontsReady.then(measure).catch(() => undefined);
 
     return () => {
-      observers.forEach((observer) => observer.disconnect());
+      observer?.disconnect();
+      mutations.disconnect();
       root.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', measure);
       settle();

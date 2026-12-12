@@ -12,7 +12,7 @@ import { GithubMark, MoonIcon, ProofMeshMark, SunIcon } from './icons';
 export function SiteHeader() {
   const { isAdmin } = useSession();
   const location = useLocation();
-  const navRef = useSlidingIndicator<HTMLElement>(location.pathname);
+  const navRef = useSlidingIndicator<HTMLElement>(`${location.pathname}:${isAdmin ? 1 : 0}`);
 
   return (
     <header className="site-header">
