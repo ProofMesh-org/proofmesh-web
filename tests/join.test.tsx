@@ -81,10 +81,14 @@ describe('join page — quick start & artifacts', () => {
     expect(screen.getByRole('heading', { level: 1, name: '接入指南' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: 'Windows' }));
-    expect(await screen.findByText('irm https://host.proofmesh.test/install.ps1 | iex')).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('.install-command')).toHaveTextContent(
+    'irm https://host.proofmesh.test/install.ps1 | iex',
+  ));
 
     fireEvent.click(screen.getByRole('tab', { name: 'Linux / WSL' }));
-    expect(screen.getByText('curl -fsSL https://host.proofmesh.test/install.sh | sh')).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('.install-command')).toHaveTextContent(
+    'curl -fsSL https://host.proofmesh.test/install.sh | sh',
+  ));
 
     fireEvent.keyDown(screen.getByRole('tab', { name: 'Linux / WSL' }), { key: 'ArrowRight' });
     expect(screen.getByRole('tab', { name: 'macOS' })).toHaveAttribute('aria-selected', 'true');
@@ -132,7 +136,9 @@ describe('join page — Verifier node onboarding', () => {
     renderJoin('/join');
     await screen.findByText(/其他成员的共享草稿/);
     fireEvent.click(screen.getByRole('tab', { name: 'Linux / WSL' }));
-    expect(screen.getByText(`curl -fsSL ${origin}/install.sh | sh`)).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('.install-command')).toHaveTextContent(
+    `curl -fsSL ${origin}/install.sh | sh`,
+  ));
     expect(screen.queryByText(/DEV 测试版/)).not.toBeInTheDocument();
     expect(screen.queryByText(/worker enroll/)).not.toBeInTheDocument();
   });
@@ -151,7 +157,9 @@ describe('join page — Verifier node onboarding', () => {
     expect(screen.getByText(/其他成员的共享草稿/)).toBeInTheDocument();
     expect(calls.some((call) => call.path === '/client-bundle.json')).toBe(false);
     fireEvent.click(screen.getByRole('tab', { name: 'Windows' }));
-    expect(screen.getByText('irm https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist/install.ps1 | iex')).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('.install-command')).toHaveTextContent(
+    'irm https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist/install.ps1 | iex',
+  ));
     fireEvent.click(screen.getByRole('checkbox', { name: /Prover/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Verifier/ }));
     expect(screen.getByText(/身份为 verifier，使用 Host 返回的成员 ID/)).toHaveTextContent('仅选 Verifier 无需 MCP');
@@ -342,7 +350,9 @@ describe('join page — community & static feedback links', () => {
     renderJoin('/join?code=pmi_secret_should_not_leak#invite');
 
     expect(await screen.findByText('839963861')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'QQ 群 839963861 二维码' })).toHaveAttribute('src', SITE.community.qrImage);
+    const qr = screen.getByRole('img', { name: 'QQ 群 839963861 二维码' });
+  expect(qr).toHaveClass('qr');
+  expect(qr.querySelector('svg')).not.toBeNull();
     expect(screen.getByRole('link', { name: '在 QQ 中打开' })).toHaveAttribute('href', SITE.community.qqJoinUrl);
 
     const feedback = screen.getByRole('link', { name: /问题反馈与功能建议/ });

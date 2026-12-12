@@ -7,6 +7,8 @@ import { SITE } from '@/config/site';
 import { useSession } from '@/core/session';
 import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 import { CopyButton } from '@/components/CopyButton';
+import { InstallCommand } from '@/components/InstallCommand';
+import { CommunityQr } from '@/features/join/CommunityQr';
 import { ArrowIcon, ProofMeshMark } from '@/components/icons';
 import { OnlineBadge } from '@/components/OnlineBadge';
 import {
@@ -132,7 +134,7 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
           </span>
           {command ? (
             <>
-              <code>{command}</code>
+              <InstallCommand command={command} />
               <CopyButton text={command} label="安装命令" />
             </>
           ) : (
@@ -162,9 +164,7 @@ function CommunityCard() {
       </div>
       <div className="community-body">
         {qrImage ? (
-          <div className="qr">
-            <img src={qrImage} width={124} height={124} alt={`QQ 群 ${qqGroup} 二维码`} />
-          </div>
+          <CommunityQr qqGroup={qqGroup} />
         ) : (
           <div className="qr qr-placeholder" role="img" aria-label="群二维码待发布">
             <span>二维码</span>

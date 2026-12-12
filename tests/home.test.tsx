@@ -34,7 +34,9 @@ describe('landing page', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'ProofMesh' })).toBeInTheDocument();
     expect(document.querySelector('.tagline')).toHaveTextContent(SITE.tagline);
     expect(screen.getByText('839963861')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'QQ 群 839963861 二维码' })).toHaveAttribute('src', SITE.community.qrImage);
+    const qr = screen.getByRole('img', { name: 'QQ 群 839963861 二维码' });
+  expect(qr).toHaveClass('qr');
+  expect(qr.querySelector('svg')).not.toBeNull();
     expect(screen.getByRole('link', { name: '在 QQ 中打开' })).toHaveAttribute('href', 'https://qm.qq.com/q/QOqRXRIByy');
 
     const login = await screen.findByRole('link', { name: 'GitHub 登录' });
@@ -51,10 +53,14 @@ describe('landing page', () => {
     const origin = location.origin;
 
     fireEvent.click(screen.getByRole('tab', { name: 'Windows' }));
-    expect(await screen.findByText(`irm ${origin}/install.ps1 | iex`)).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('.install-command')).toHaveTextContent(
+      `irm ${origin}/install.ps1 | iex`,
+    ));
 
     fireEvent.click(screen.getByRole('tab', { name: 'macOS' }));
-    expect(screen.getByText(`curl -fsSL ${origin}/install.sh | sh`)).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('.install-command')).toHaveTextContent(
+      `curl -fsSL ${origin}/install.sh | sh`,
+    ));
 
     fireEvent.click(screen.getByRole('tab', { name: 'Linux / WSL' }));
     expect(screen.getByRole('tab', { name: 'Linux / WSL' })).toHaveAttribute('aria-selected', 'true');
@@ -112,9 +118,11 @@ describe('landing page', () => {
     expect(await screen.findByRole('link', { name: 'octocat' })).toHaveAttribute('href', '/account');
     expect(screen.getByRole('button', { name: '退出' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'GitHub 登录' })).not.toBeInTheDocument();
-    expect(
-      await screen.findByText(/^(irm|curl -fsSL) https:\/\/proofmesh\.goldbach\.tech\/install\.(ps1|sh)/),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.querySelector('.install-command')).toHaveTextContent(
+        /^(irm|curl -fsSL) https:\/\/proofmesh\.goldbach\.tech\/install\.(ps1|sh)/,
+      ),
+    );
     await screen.findByText('44');
     /* The first paint reads the public scope; once the identity resolves the
        snapshot is revalidated in place with the member scope (#66). */
