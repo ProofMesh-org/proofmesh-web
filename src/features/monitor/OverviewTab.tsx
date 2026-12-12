@@ -17,8 +17,8 @@ import {
   formatDuration,
   formatInteger,
   formatMillis,
-  formatPercent,
 } from '@/core/format';
+import { PassRateValue } from '@/components/PassRateValue';
 import { TASK_STATUS } from './types';
 
 export function OverviewTab({ snapshot }: { snapshot: LiveSnapshot }) {
@@ -72,7 +72,7 @@ export function OverviewTab({ snapshot }: { snapshot: LiveSnapshot }) {
         <dl className="stats">
           <Stat
             label="验证通过率"
-            value={formatPercent(runtime?.verify_pass_rate_pct)}
+            value={<PassRateValue value={runtime?.verify_pass_rate_pct} />}
             hint={`${formatInteger(runtime?.verify_runs_passed)} / ${formatInteger(runtime?.verify_runs_total)} 次`}
           />
           <Stat
@@ -135,7 +135,7 @@ function Stat({
   emphasis = false,
 }: {
   label: string;
-  value: string;
+  value: ReactNode;
   hint?: string;
   emphasis?: boolean;
 }) {

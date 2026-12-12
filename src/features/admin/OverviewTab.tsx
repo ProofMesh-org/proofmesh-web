@@ -10,7 +10,8 @@ import { errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { AdminOverview, CommandResult } from '@/api/types';
 import { Badge, DataTable, useConfirm, useToast, type DataColumn } from '@/components/ui';
-import { formatCompact, formatDuration, formatInteger, formatPercent } from '@/core/format';
+import { PassRateValue } from '@/components/PassRateValue';
+import { formatCompact, formatDuration, formatInteger } from '@/core/format';
 import { useSession } from '@/core/session';
 import { formatTimestamp, RELOAD_LABELS } from './utils';
 
@@ -292,7 +293,7 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
             <div className="stat">
               <dt>验证通过率</dt>
               <dd>
-                <span className="stat-value">{formatPercent(runtime?.verify_pass_rate_pct)}</span>
+                <PassRateValue value={runtime?.verify_pass_rate_pct} />
                 <small>
                   {formatInteger(runtime?.verify_runs_passed)} / {formatInteger(runtime?.verify_runs_total)} 次
                 </small>
