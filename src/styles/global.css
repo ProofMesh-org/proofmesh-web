@@ -2477,32 +2477,43 @@ main:focus {
 }
 
 .qr-svg .dot {
-  opacity: 0;
+  opacity: 0.12;
   transition: opacity 0.18s ease;
 }
 
 .qr-svg .qr-anchor {
-  opacity: 0;
+  opacity: 0.45;
   transform-box: fill-box;
   transform-origin: center;
-  transform: translateY(14px) scale(0.2) rotate(-120deg);
-  transition:
-    opacity 0.24s ease,
-    transform 0.65s cubic-bezier(0.175, 0.885, 0.32, 1.275);
 }
 
-.qr-art.qr-converging .qr-svg .qr-anchor,
+.qr-art.qr-converging .qr-svg .qr-anchor {
+  animation: qr-anchor-in 0.65s cubic-bezier(0.175, 0.885, 0.32, 1.275) both;
+}
+
 .qr-art.qr-complete .qr-svg .qr-anchor {
   opacity: 1;
   transform: none;
+  animation: none;
+}
+
+@keyframes qr-anchor-in {
+  from {
+    opacity: 0.45;
+    transform: translateY(14px) scale(0.2) rotate(-120deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .qr-svg .qr-anchor-2 {
-  transition-delay: 0.08s;
+  animation-delay: 0.08s;
 }
 
 .qr-svg .qr-anchor-3 {
-  transition-delay: 0.16s;
+  animation-delay: 0.16s;
 }
 
 .qr-art.qr-complete .qr-svg .dot {
@@ -2523,17 +2534,13 @@ main:focus {
 }
 
 :root[data-theme='dark'] .qr-art {
-  --qr-ink: #f3efe2;
+  --qr-ink: #182016;
   border: 0;
-  background: #0b0e0a;
+  background: #f6f3ea;
   box-shadow:
-    0 0 0 1px rgba(246, 243, 234, 0.55),
-    0 0 0 4px rgba(11, 14, 10, 0.45),
+    0 0 0 1px rgba(11, 14, 10, 0.45),
+    0 0 0 4px rgba(246, 243, 234, 0.16),
     0 18px 34px -24px rgba(0, 0, 0, 0.85);
-}
-
-:root[data-theme='dark'] .qr-svg svg {
-  filter: invert(1);
 }
 
 @keyframes qr-float {
@@ -2548,6 +2555,12 @@ main:focus {
 
 @media (prefers-reduced-motion: reduce) {
   .qr-art {
+    animation: none;
+  }
+  .qr-svg .dot,
+  .qr-svg .qr-anchor {
+    opacity: 1;
+    transform: none;
     animation: none;
   }
 }

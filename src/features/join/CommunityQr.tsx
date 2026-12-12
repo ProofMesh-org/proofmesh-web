@@ -19,7 +19,7 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
 
-/** Scroll-triggered community QR: converge once, scan once, settle on the SVG. */
+/** Community QR: visible at rest, converges once when partially in view. */
 export function CommunityQr({ qqGroup }: { qqGroup: string }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const artRef = useRef<HTMLDivElement>(null);
@@ -98,6 +98,22 @@ export function CommunityQr({ qqGroup }: { qqGroup: string }) {
       context.globalAlpha = 1;
     };
 
+    const resize =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => draw(progress));
+    resize?.observe(art);
+    const theme = new MutationObserver(() => draw(progress));
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+    let observer: IntersectionObserver | null = null;
+
+    const cleanupObservers = () => {
+      observer?.disconnect();
+      resize?.disconnect();
+      theme.disconnect();
+    };
+
     const stop = () => {
       if (frame !== null) {
         cancelAnimationFrame(frame);
@@ -113,8 +129,7 @@ export function CommunityQr({ qqGroup }: { qqGroup: string }) {
       draw(1);
       art.classList.add('qr-complete');
       stop();
-      window.removeEventListener('scroll', checkVisible);
-      window.removeEventListener('resize', checkVisible);
+      cleanupObservers();
     };
 
     const tick = (now: number) => {
@@ -135,42 +150,42 @@ export function CommunityQr({ qqGroup }: { qqGroup: string }) {
     const start = () => {
       if (started || complete) return;
       started = true;
-      art.classList.add('qr-converging');
-      window.removeEventListener('scroll', checkVisible);
-      window.removeEventListener('resize', checkVisible);
+      observer?.disconnect();
+      observer = null;
       const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
       if (reduced) {
         finish();
         return;
       }
+      art.classList.add('qr-converging');
       startedAt = performance.now();
       frame = requestAnimationFrame(tick);
     };
 
-    const checkVisible = () => {
-      if (started || complete) return;
-      const rect = stage.getBoundingClientRect();
-      if (rect.top >= 0 && rect.bottom <= window.innerHeight) start();
-    };
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
+    if (reduced) {
+      finish();
+      return () => stop();
+    }
 
-    const resize =
-      typeof ResizeObserver === 'undefined'
-        ? null
-        : new ResizeObserver(() => draw(progress));
-    resize?.observe(art);
-    const theme = new MutationObserver(() => draw(progress));
-    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    if (typeof IntersectionObserver === 'undefined') {
+      finish();
+      return () => stop();
+    }
 
-    window.addEventListener('scroll', checkVisible, { passive: true });
-    window.addEventListener('resize', checkVisible);
-    checkVisible();
+    observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.25)) {
+          start();
+        }
+      },
+      { threshold: [0, 0.25, 0.6, 1] },
+    );
+    observer.observe(stage);
 
     return () => {
       stop();
-      resize?.disconnect();
-      theme.disconnect();
-      window.removeEventListener('scroll', checkVisible);
-      window.removeEventListener('resize', checkVisible);
+      cleanupObservers();
     };
   }, []);
 
