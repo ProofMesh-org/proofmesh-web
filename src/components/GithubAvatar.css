@@ -12,10 +12,6 @@
   object-fit: cover;
 }
 
-img.github-avatar {
-  object-fit: cover;
-}
-
 .header-avatar {
   border-color: var(--line-strong);
   background: var(--well);

@@ -8,12 +8,10 @@ describe('deploy CSP', () => {
       .split(/\r?\n/)
       .filter((line) => line.includes('Content-Security-Policy'));
 
-    expect(policies.length).toBeGreaterThanOrEqual(1);
+    expect(policies).toHaveLength(4);
     for (const policy of policies) {
-      expect(policy).toContain('img-src');
-      expect(policy).toContain("'self'");
-      expect(policy).toContain('https://github.com');
-      expect(policy).toContain('https://avatars.githubusercontent.com');
+      const images = policy.match(/\bimg-src\s+([^;"]+)/)?.[1].trim().split(/\s+/);
+      expect(images).toEqual(["'self'", 'data:', 'https://github.com', 'https://avatars.githubusercontent.com']);
     }
   });
 });

@@ -33,6 +33,14 @@ describe('landing page', () => {
 
     expect(screen.getByRole('heading', { level: 1, name: 'ProofMesh' })).toBeInTheDocument();
     expect(document.querySelector('.tagline')).toHaveTextContent(SITE.tagline);
+    const repo = within(screen.getByRole('banner')).getByRole('link', { name: 'ProofMesh GitHub 仓库' });
+    const feedback = screen.getByRole('link', { name: '用户反馈' });
+    expect(repo).toHaveAttribute('href', SITE.repository);
+    expect(feedback).toHaveAttribute('href', SITE.feedbackUrl);
+    for (const link of [repo, feedback]) {
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noreferrer');
+    }
     expect(screen.getByText('839963861')).toBeInTheDocument();
     const qr = screen.getByRole('img', { name: 'QQ 群 839963861 二维码' });
     expect(qr).toHaveClass('qr');

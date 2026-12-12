@@ -78,7 +78,8 @@ tests/                   单元测试、全页面集成测试与 mock 契约测�
 
 ## 配置与安全
 
-- **社群**：`src/config/site.ts` 的 `community`。QQ 群号取自 ProofMesh 主仓 README「联系我们与支持」；二维码 `src/assets/qq-group-qr.png` 随构建同源发布（部署 CSP 仅允许 `img-src 'self' data:`）。
+- **社群**：QQ 群号和链接配置在 `src/config/site.ts` 的 `community` 中。二维码使用内置的 `src/assets/qq-group-qr-standardized.svg`。
+- **GitHub 头像**：部署示例的 `img-src` 允许同源、数据图片、`https://github.com` 和 `https://avatars.githubusercontent.com`。头像加载失败时显示用户名首字母。
 - **品牌**：`src/assets/proofmesh-logo.png` 与 `public/favicon.png` 取自 ProofMesh-org 官方标志。
 - **安装命令**：优先使用 Host 公布的安装器地址（bootstrap `installer_origin`，或 `/api/runtime.client_artifacts_hosted` 时的同源地址），否则使用 `fallbackInstallerOrigin`；严格校验纯 `http(s)` 来源。
 - **页脚反馈**：页脚「问题反馈」链接为静态模板 URL（`SITE.feedbackUrl`），不拼接当前路由、查询串或凭据。
