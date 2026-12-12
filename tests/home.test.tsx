@@ -27,6 +27,22 @@ afterEach(() => {
 });
 
 describe('landing page', () => {
+  it('reports a failed GitHub logout without navigating away or losing the account', async () => {
+    mockHost({
+      'GET /api/web/bootstrap': {
+        body: { github_enabled: true, github_username: 'octocat', github_bound: true },
+      },
+      '/api/health': { body: { ok: true, member_id: 'octo', roles: ['prover'] } },
+      '/api/cluster/live': { body: sampleSnapshot() },
+      'POST /auth/github/logout': { status: 503, body: { error: 'temporarily unavailable' } },
+    });
+    renderAt('/monitor');
+    fireEvent.click(await screen.findByRole('button', { name: '退出' }));
+    expect(await screen.findByText(/未能确认退出登录/)).toHaveAttribute('role', 'alert');
+    expect(location.pathname).toBe('/monitor');
+    expect(screen.getByRole('link', { name: 'octocat' })).toBeInTheDocument();
+  });
+
   it('shows the tagline, community contact, online count and GitHub sign-in', async () => {
     mockHost(anonymousHost());
     renderAt('/');

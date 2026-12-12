@@ -51,6 +51,7 @@ export interface SessionValue {
   canOpenWorkbench: boolean;
   setToken: (value: string) => void;
   signOutGithub: () => Promise<void>;
+  githubLogoutFailed: boolean;
   /** Re-resolves the deployment facts in place (no reset of `bootstrapReady`, #66). */
   refreshBootstrap: () => Promise<void>;
 }
@@ -225,13 +226,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [client],
   );
 
+  const [githubLogoutFailed, setGithubLogoutFailed] = useState(false);
   const signOutGithub = useCallback(async () => {
+    setGithubLogoutFailed(false);
     try {
       await commands.logoutGithub(client);
-    } finally {
-      writeStoredToken('');
-      location.assign('/');
+    } catch {
+      setGithubLogoutFailed(true);
+      return;
     }
+    writeStoredToken('');
+    location.assign('/');
   }, [client]);
 
   const connected = Boolean(bootstrap.github_bound || token);
@@ -267,9 +272,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       canOpenWorkbench: connected || Boolean(bootstrap.tokenless_workbench),
       setToken,
       signOutGithub,
+      githubLogoutFailed,
       refreshBootstrap,
     };
-  }, [bootstrap, bootstrapReady, token, connected, authEpoch, client, currentHealth, roles, setToken, signOutGithub, refreshBootstrap]);
+  }, [bootstrap, bootstrapReady, token, connected, authEpoch, client, currentHealth, roles, setToken, signOutGithub, githubLogoutFailed, refreshBootstrap]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

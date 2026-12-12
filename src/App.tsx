@@ -62,6 +62,7 @@ function PageFallback() {
 }
 
 function Layout() {
+  const { bootstrap, githubLogoutFailed } = useSession();
   const notices = useSiteNotices();
   return (
     <div className="shell">
@@ -69,6 +70,9 @@ function Layout() {
         跳到正文
       </a>
       <SiteHeader />
+      {githubLogoutFailed && bootstrap.github_username ? (
+        <p role="alert" className="notice">未能确认退出登录，请重试。当前账号可能仍处于登录状态。</p>
+      ) : null}
       <WelcomeBanner />
       <SiteNoticeBar notices={notices} />
       <main id="content" tabIndex={-1}>
