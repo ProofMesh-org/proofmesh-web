@@ -5,6 +5,7 @@ import { errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { CountCounterexample, Solvability } from '@/api/types';
 import { CopyButton } from '@/components/CopyButton';
+import { MarkdownBody } from '@/components/MarkdownPreview';
 import { Badge, LeanCode, useConfirm, useToast } from '@/components/ui';
 import { formatClock } from '@/core/format';
 import { useSession } from '@/core/session';
@@ -251,7 +252,7 @@ export function NodeInspector({
             <Badge tone="flesh">Planner 权威</Badge>
           </div>
           {node.planner_guidance ? (
-            <div className="wb-guidance-box">{node.planner_guidance}</div>
+            <MarkdownBody source={node.planner_guidance} className="wb-guidance-box" />
           ) : (
             <p className="hint">暂无 Planner 数学指引。</p>
           )}

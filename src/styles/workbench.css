@@ -656,7 +656,192 @@
   color: var(--text);
   font-size: 13.5px;
   line-height: 1.65;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wb-guidance-box,
+.wb-note-body,
+.editor-preview {
+  white-space: normal;
+}
+
+.wb-guidance-box > :first-child,
+.wb-note-body > :first-child,
+.editor-preview > :first-child {
+  margin-top: 0;
+}
+
+.wb-guidance-box > :last-child,
+.wb-note-body > :last-child,
+.editor-preview > :last-child {
+  margin-bottom: 0;
+}
+
+.wb-guidance-box h1,
+.wb-guidance-box h2,
+.wb-guidance-box h3,
+.wb-guidance-box h4,
+.wb-note-body h1,
+.wb-note-body h2,
+.wb-note-body h3,
+.wb-note-body h4,
+.editor-preview h1,
+.editor-preview h2,
+.editor-preview h3,
+.editor-preview h4 {
+  margin: 0.8em 0 0.35em;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.wb-guidance-box p,
+.wb-note-body p,
+.editor-preview p {
+  margin: 0.45em 0;
+}
+
+.wb-guidance-box ul,
+.wb-guidance-box ol,
+.wb-note-body ul,
+.wb-note-body ol,
+.editor-preview ul,
+.editor-preview ol {
+  margin: 0.45em 0;
+  padding-inline-start: 1.5em;
+}
+
+.wb-guidance-box blockquote,
+.wb-note-body blockquote,
+.editor-preview blockquote {
+  margin: 0.6em 0;
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--line-strong);
+  color: var(--muted);
+}
+
+.wb-guidance-box code,
+.wb-note-body code,
+.editor-preview code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.wb-guidance-box :not(pre) > code,
+.wb-note-body :not(pre) > code,
+.editor-preview :not(pre) > code {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+
+.wb-guidance-box pre,
+.wb-note-body pre,
+.editor-preview pre {
+  max-width: 100%;
+  margin: 0.65em 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  line-height: 1.6;
+}
+
+.wb-guidance-box table,
+.wb-note-body table,
+.editor-preview table {
+  display: block;
+  max-width: 100%;
+  margin: 0.65em 0;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.wb-guidance-box th,
+.wb-guidance-box td,
+.wb-note-body th,
+.wb-note-body td,
+.editor-preview th,
+.editor-preview td {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  text-align: start;
+}
+
+.wb-guidance-box a,
+.wb-note-body a,
+.editor-preview a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.workbench-math-display {
+  display: block;
+  max-width: 100%;
+  margin: 0.65em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 4px;
+}
+
+.workbench-math-source {
+  display: inline-block;
+  max-width: 100%;
+  font-family: var(--font-mono);
+  font-size: 0.92em;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.editor-tabs {
+  display: inline-flex;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--well);
+}
+
+.editor-tab {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.editor-tab[aria-selected='true'] {
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.editor-tab:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 1px;
+}
+
+.editor-preview {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 96px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--well);
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
