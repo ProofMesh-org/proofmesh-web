@@ -131,10 +131,12 @@ describe('join page — Verifier node onboarding', () => {
     const production = 'https://proofmesh.goldbach.tech';
     vi.stubEnv('VITE_API_BASE', production);
     vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', '');
-    expect(installerChannel(null).scripts).toBe(production);
+    expect(installerChannel(null)).toEqual({ scripts: production, dev: false, external: false });
 
     vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', 'v3-dist');
-    expect(installerChannel('https://self-host.example').scripts).toBe('https://self-host.example');
+    expect(installerChannel('https://self-host.example/team/')).toEqual({
+      scripts: 'https://self-host.example/team', dev: false, external: false,
+    });
     expect(installerChannel('https://proofmesh.dwknowledge.cloud').dev).toBe(true);
     const { calls } = mockHost(defaultHost({
       'GET /api/web/bootstrap': { body: { github_enabled: true, installer_origin: production } },
@@ -143,26 +145,30 @@ describe('join page — Verifier node onboarding', () => {
     await screen.findByText(/其他成员的共享草稿/);
     fireEvent.click(screen.getByRole('tab', { name: 'Linux / WSL' }));
     await waitFor(() => expect(document.querySelector('.install-command')).toHaveTextContent(
-      'curl -fsSL https://raw.githubusercontent.com/ProofMesh-org/proofmesh-client/v3-dist/install.sh | sh',
+      'curl -fsSL https://proofmesh.goldbach.tech/client/v3/install.sh | sh',
     ));
     expect(calls.some((call) => call.path === '/client-bundle.json')).toBe(false);
     expect(screen.queryByText(/worker enroll/)).not.toBeInTheDocument();
   });
 
   it.each([
-    'https://raw.githubusercontent.com/ProofMesh-org/proofmesh-client/v3-dist',
-    'https://self-host.example',
-  ])('uses the configured v3 channel for %s without legacy worker instructions', async (origin) => {
-    mockHost(defaultHost({
+    ['https://raw.githubusercontent.com/ProofMesh-org/proofmesh-client/v3-dist', false],
+    ['https://proofmesh.goldbach.tech/client/v3', false],
+    ['https://self-host.example', true],
+  ])('uses the configured v3 channel for %s without legacy worker instructions', async (origin, usesRootBundle) => {
+    vi.stubEnv('VITE_API_BASE', 'https://self-host.example');
+    vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', 'v3-dist');
+    const { calls } = mockHost(defaultHost({
       'GET /api/web/bootstrap': { body: { github_enabled: true, installer_origin: origin } },
       '/client-bundle.json': { body: { client_version: '3.0.0' } },
     }));
     renderJoin('/join');
     await screen.findByText(/其他成员的共享草稿/);
+    expect(calls.some((call) => call.path === '/client-bundle.json')).toBe(usesRootBundle);
     fireEvent.click(screen.getByRole('tab', { name: 'Linux / WSL' }));
     await waitFor(() => expect(document.querySelector('.install-command')).toHaveTextContent(
-    `curl -fsSL ${origin}/install.sh | sh`,
-  ));
+      `curl -fsSL ${origin}/install.sh | sh`,
+    ));
     expect(screen.queryByText(/DEV 测试版/)).not.toBeInTheDocument();
     expect(screen.queryByText(/worker enroll/)).not.toBeInTheDocument();
   });

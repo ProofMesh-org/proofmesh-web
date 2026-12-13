@@ -41,18 +41,23 @@ export function safeInstallerOrigin(value: string | null | undefined): string | 
 const STAGING = 'https://proofmesh.dwknowledge.cloud';
 const DEV_CHANNEL = 'https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist';
 const RELEASE_CHANNEL = 'https://raw.githubusercontent.com/ProofMesh-org/proofmesh-client/v3-dist';
+const PRODUCTION_V3 = `${SITE.fallbackInstallerOrigin}${paths.v3InstallerBase()}`;
 
 export function installerChannel(advertised: string | null) {
   const host = safeInstallerOrigin(apiBase() || location.origin);
   const origin = safeInstallerOrigin(advertised) ?? host ?? SITE.fallbackInstallerOrigin;
   if (host === STAGING || origin === STAGING) return { scripts: DEV_CHANNEL, dev: true, external: true };
-  // Only the coordinated release build has a separate v3 channel. Legacy
-  // profiles still use the same-origin /client-bundle.json for in-place updates.
+  // The same-origin v3 scripts are still external to the root bundle:
+  // /client-bundle.json is reserved for v2 profile upgrades.
   if (import.meta.env.VITE_PROOFMESH_INSTALLER_CHANNEL === 'v3-dist' &&
       host === SITE.fallbackInstallerOrigin && origin === host) {
-    return { scripts: RELEASE_CHANNEL, dev: false, external: true };
+    return { scripts: PRODUCTION_V3, dev: false, external: true };
   }
-  return { scripts: origin, dev: false, external: origin === RELEASE_CHANNEL };
+  return {
+    scripts: origin,
+    dev: false,
+    external: origin === RELEASE_CHANNEL || origin === PRODUCTION_V3,
+  };
 }
 
 export function installCommand(platform: Platform, origin: string): string {

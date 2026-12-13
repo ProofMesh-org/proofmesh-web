@@ -23,6 +23,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -188,6 +189,40 @@ describe('landing page', () => {
     expect(document.documentElement.dataset.theme).toBe('light');
     expect(document.cookie).toContain('proofmesh_theme=light');
     await screen.findByText('44');
+  });
+});
+
+describe.each(['/', '/join'])('installer on %s', (path) => {
+  it.each([
+    ['https://proofmesh.goldbach.tech', 'https://proofmesh.goldbach.tech/client/v3'],
+    ['https://proofmesh.dwknowledge.cloud', 'https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist'],
+  ])('shows and copies the selected platform command for %s', async (host, scripts) => {
+    vi.stubEnv('VITE_API_BASE', host);
+    vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', 'v3-dist');
+    const { calls } = mockHost(anonymousHost());
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    renderAt(path);
+
+    const copy = await screen.findByRole('button', { name: '复制安装命令' });
+    expect(Boolean(screen.queryByText(/DEV 测试版/))).toBe(scripts.includes('v3-dev-dist'));
+    for (const [tab, command] of [
+      ['Windows', `irm ${scripts}/install.ps1 | iex`],
+      ['Linux / WSL', `curl -fsSL ${scripts}/install.sh | sh`],
+      ['macOS', `curl -fsSL ${scripts}/install.sh | sh`],
+    ]) {
+      fireEvent.click(screen.getByRole('tab', { name: tab }));
+      expect(document.querySelector('.install-command')?.textContent).toBe(command);
+      await act(async () => { fireEvent.click(copy); });
+      expect(writeText).toHaveBeenLastCalledWith(command);
+      if (path === '/join') {
+        const prompt = screen.getByText(/请帮我接入 ProofMesh/).textContent;
+        expect(prompt).toContain(`使用安装命令 ${command}。`);
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: '复制开工提示词' })); });
+        expect(writeText).toHaveBeenLastCalledWith(prompt);
+      }
+    }
+    expect(calls.some((call) => call.path === '/client-bundle.json')).toBe(false);
   });
 });
 
