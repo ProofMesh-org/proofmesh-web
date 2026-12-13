@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App, { resolveLegacyHash } from '../src/App';
-import { SITE } from '../src/config/site';
 import { mockHost, sampleSnapshot, type Route } from './helpers';
 
 function host(extra: Record<string, Route> = {}) {
@@ -221,44 +220,18 @@ describe('routes', () => {
     expect(adminLink).toHaveAttribute('aria-current', 'page');
   });
 
-  it('renders the static footer feedback link without leaking route, query or credentials (web#77)', async () => {
+  it('renders a footer that only carries the Host version badge (web#77 follow-up)', async () => {
     host();
     renderAt('/join?code=pmi_secret_token_99#invite');
     expect(await screen.findByRole('heading', { level: 1, name: '接入指南' })).toBeInTheDocument();
 
     const footer = screen.getByRole('contentinfo');
     expect(footer).toHaveTextContent('ProofMesh · Host v3.0.0');
-
-    const feedback = within(footer).getByRole('link', { name: '问题反馈' });
-    expect(feedback).toHaveAttribute(
-      'href',
-      'https://github.com/ProofMesh-org/ProofMesh/issues/new?template=bug_report.yml',
-    );
-    expect(feedback).toHaveAttribute('target', '_blank');
-    expect(feedback).toHaveAttribute('rel', 'noreferrer');
-    expect(feedback.getAttribute('href')).not.toContain('pmi_secret');
-    expect(feedback.getAttribute('href')).not.toContain('/join');
-
-    expect(feedback).toHaveAccessibleDescription(/公开可见/);
-    expect(footer).toHaveTextContent('QQ 交流群 839963861');
-    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'));
-    vi.stubGlobal('navigator', { clipboard: { writeText } });
-    try {
-      const copy = within(footer).getByRole('button', { name: '复制群号' });
-      fireEvent.click(copy);
-      expect(await within(footer).findByText('群号已复制')).toBeInTheDocument();
-      expect(writeText).toHaveBeenCalledWith('839963861');
-      fireEvent.click(copy);
-      expect(await within(footer).findByText('请手动复制')).toBeInTheDocument();
-      expect(footer).toHaveTextContent('QQ 交流群 839963861');
-    } finally {
-      vi.unstubAllGlobals();
-    }
-
-    const repo = within(footer).getByRole('link', { name: 'GitHub' });
-    expect(repo).toHaveAttribute('href', SITE.repository);
-    expect(repo).toHaveAttribute('target', '_blank');
-    expect(repo).toHaveAttribute('rel', 'noreferrer');
+    // 群号、复制按钮、问题反馈/GitHub 链接与提醒小字都已移除。
+    expect(within(footer).queryAllByRole('link')).toHaveLength(0);
+    expect(within(footer).queryAllByRole('button')).toHaveLength(0);
+    expect(footer).not.toHaveTextContent('QQ 交流群');
+    expect(footer).not.toHaveTextContent('公开可见');
   });
 
   it('shows site notices under the header on every page', async () => {

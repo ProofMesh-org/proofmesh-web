@@ -307,20 +307,12 @@ main:focus {
   position: relative;
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
   align-items: center;
   gap: 10px 16px;
   padding-block: 26px 36px;
   color: var(--subtle);
   font-size: 12.5px;
   letter-spacing: 0.01em;
-}
-
-.footer-links {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 16px;
 }
 
 .site-footer::before {
@@ -330,16 +322,6 @@ main:focus {
   left: 28px;
   right: 28px;
   border-top: 1px solid var(--line);
-}
-
-.site-footer a {
-  color: var(--subtle);
-  text-decoration: none;
-  transition: color var(--speed) var(--ease);
-}
-
-.site-footer a:hover {
-  color: var(--text);
 }
 
 /* --------------------------------- controls -------------------------------- */
