@@ -46,7 +46,12 @@ export function installerChannel(advertised: string | null) {
   const host = safeInstallerOrigin(apiBase() || location.origin);
   const origin = safeInstallerOrigin(advertised) ?? host ?? SITE.fallbackInstallerOrigin;
   if (host === STAGING || origin === STAGING) return { scripts: DEV_CHANNEL, dev: true, external: true };
-  // Production continues serving the same-origin installer until it advertises v3-dist.
+  // Only the coordinated release build has a separate v3 channel. Legacy
+  // profiles still use the same-origin /client-bundle.json for in-place updates.
+  if (import.meta.env.VITE_PROOFMESH_INSTALLER_CHANNEL === 'v3-dist' &&
+      host === SITE.fallbackInstallerOrigin && origin === host) {
+    return { scripts: RELEASE_CHANNEL, dev: false, external: true };
+  }
   return { scripts: origin, dev: false, external: origin === RELEASE_CHANNEL };
 }
 

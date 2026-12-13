@@ -7,6 +7,7 @@ import { SessionProvider } from '../src/core/session';
 import {
   extractBundleInfo,
   installCommand,
+  installerChannel,
   safeInstallerOrigin,
   verifierEnrollCommand,
   verifierEnvTemplate,
@@ -68,6 +69,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -125,6 +127,28 @@ describe('join page — quick start & artifacts', () => {
 });
 
 describe('join page — Verifier node onboarding', () => {
+  it('uses v3-dist only for the coordinated production build, leaving v2 profiles alone', async () => {
+    const production = 'https://proofmesh.goldbach.tech';
+    vi.stubEnv('VITE_API_BASE', production);
+    vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', '');
+    expect(installerChannel(null).scripts).toBe(production);
+
+    vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', 'v3-dist');
+    expect(installerChannel('https://self-host.example').scripts).toBe('https://self-host.example');
+    expect(installerChannel('https://proofmesh.dwknowledge.cloud').dev).toBe(true);
+    const { calls } = mockHost(defaultHost({
+      'GET /api/web/bootstrap': { body: { github_enabled: true, installer_origin: production } },
+    }));
+    renderJoin('/join');
+    await screen.findByText(/其他成员的共享草稿/);
+    fireEvent.click(screen.getByRole('tab', { name: 'Linux / WSL' }));
+    await waitFor(() => expect(document.querySelector('.install-command')).toHaveTextContent(
+      'curl -fsSL https://raw.githubusercontent.com/ProofMesh-org/proofmesh-client/v3-dist/install.sh | sh',
+    ));
+    expect(calls.some((call) => call.path === '/client-bundle.json')).toBe(false);
+    expect(screen.queryByText(/worker enroll/)).not.toBeInTheDocument();
+  });
+
   it.each([
     'https://raw.githubusercontent.com/ProofMesh-org/proofmesh-client/v3-dist',
     'https://self-host.example',
