@@ -10,6 +10,7 @@ import { POLL_INTERVAL_MS } from '@/api/config';
 import { paths, reads } from '@/api/endpoints';
 import type { AdminOverview } from '@/api/types';
 import { GithubMark } from '@/components/icons';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Badge, SubTabs, subTabPanelProps, type SubTab } from '@/components/ui';
 import { formatClock } from '@/core/format';
 import { useQuery } from '@/core/hooks';
@@ -150,25 +151,36 @@ export function AdminPage() {
       </div>
 
       <div {...subTabPanelProps('admin', activeTab)}>
-        {activeTab === 'overview' ? (
-          <OverviewTab
-            overview={overview}
-            loading={overviewQuery.loading}
-            error={overviewQuery.error}
-            onRefresh={overviewQuery.refresh}
-            onSelectTab={setActiveTab}
-          />
-        ) : activeTab === 'access' ? (
-          <AccessTab />
-        ) : activeTab === 'config' ? (
-          <ConfigTab overview={overview} onRefreshOverview={overviewQuery.refresh} />
-        ) : activeTab === 'verifiers' ? (
-          <VerifiersTab overview={overview} onRefreshOverview={overviewQuery.refresh} />
-        ) : activeTab === 'github' ? (
-          <GithubTab onRefreshOverview={overviewQuery.refresh} />
-        ) : (
-          <GoldbachTab overview={overview} onRefreshOverview={overviewQuery.refresh} />
-        )}
+        <ErrorBoundary key={activeTab} label="管理员控制台内容">
+          {activeTab === 'overview' ? (
+            <OverviewTab
+              overview={overview}
+              loading={overviewQuery.loading}
+              error={overviewQuery.error}
+              onRefresh={overviewQuery.refresh}
+              onSelectTab={setActiveTab}
+            />
+          ) : activeTab === 'access' ? (
+            <AccessTab />
+          ) : activeTab === 'config' ? (
+            <ConfigTab
+              overview={overview}
+              overviewReady={overview !== null || overviewQuery.error !== null}
+              overviewError={overviewQuery.error}
+              onRefreshOverview={overviewQuery.refresh}
+            />
+          ) : activeTab === 'verifiers' ? (
+            <VerifiersTab overview={overview} onRefreshOverview={overviewQuery.refresh} />
+          ) : activeTab === 'github' ? (
+            <GithubTab
+              overview={overview}
+              overviewError={overviewQuery.error}
+              onRefreshOverview={overviewQuery.refresh}
+            />
+          ) : (
+            <GoldbachTab overview={overview} onRefreshOverview={overviewQuery.refresh} />
+          )}
+        </ErrorBoundary>
       </div>
     </div>
   );

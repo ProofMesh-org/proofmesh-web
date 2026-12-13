@@ -317,9 +317,8 @@ Engine 的 `update()` 是「一个 15s 轮询重渲染全部」，React 侧改�
 | 17 | `GET /api/admin/overview` | `{config, live, gateway, broadcasts, github}`（见 5.5） | 管理员控制台 |
 | 18 | `GET /api/admin/invites` | `[]{invite_id,role,roles,remaining,expires_at,note,issuer}` | 邀请码管理 |
 | 19 | `GET /api/admin/tokens` | `[]{token_id,member_id,roles,active,source,created_at}` | 令牌管理 |
-| 20 | `GET /api/admin/github` | 同 `overview.github` | GitHub 迁移面板 |
-| 21 | `GET /auth/github/session` | `{login,bound}` | 启动探测 |
-| 22 | `GET /auth/github/account` | 见 5.2④（`POST {}` 的等价） | 个人中心 |
+| 20 | `GET /auth/github/session` | `{login,bound}` | 启动探测 |
+| 21 | `GET /auth/github/account` | 见 5.2④（`POST {}` 的等价） | 个人中心 |
 
 ### 5.4 写接口清单
 

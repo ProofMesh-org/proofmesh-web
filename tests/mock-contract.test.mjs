@@ -550,7 +550,9 @@ describe('itemized multi-role contract acceptance (#1)', () => {
     assert.equal((await post(path, promote, 'dev-prover')).status, 403);
     assert.deepEqual((await post(path, promote, 'dev-admin')).body, { promoted_devices: 0 });
     assert.equal((await post(path, promote, 'dev-admin')).status, 409);
-    const report = (await get('/api/admin/github', 'dev-admin')).body;
+    // Real Hosts expose no GET /api/admin/github; the report comes from the admin overview.
+    assert.equal((await get('/api/admin/github', 'dev-admin')).status, 404);
+    const report = (await get('/api/admin/overview', 'dev-admin')).body.github;
     const promoted = report.members.find((item) => item.github_id === 583231);
     assert.deepEqual(JSON.parse(promoted.roles), ['prover', 'trusted_verifier']);
     assert.ok(overviewAfter.github.deadline > Math.floor(Date.now() / 1000));
@@ -698,7 +700,6 @@ describe('v2 · auth & role matrix', () => {
       ['GET', '/api/admin/settings', null, adminOnly],
       ['GET', '/api/admin/invites', null, adminOnly],
       ['GET', '/api/admin/tokens', null, adminOnly],
-      ['GET', '/api/admin/github', null, adminOnly],
       ['GET', '/api/admin/verifiers/health-events', null, adminOnly],
       ['GET', '/api/admin/goldbach/catalogue', null, adminOnly],
       ['POST', '/api/admin/maintenance', { enabled: false }, adminOnly],

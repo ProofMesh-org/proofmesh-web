@@ -1,6 +1,8 @@
 /* Tab 5: GitHub 团队 (github)
  *
- * Reads GET /api/admin/github and mutates via POST /api/admin/github.
+ * Reads the GitHub report from `GET /api/admin/overview` (`.github`) and mutates
+ * via `POST /api/admin/github` / `POST /api/admin/github/promote-verifier`.
+ * The Host has no `GET /api/admin/github` route, so this tab never issues that read.
  * - Highlighted pending legacy-token binding requests with approve/reject (via useConfirm()).
  * - Searchable bound team members list (by member_id / login) with role adjustment Modal & remove/unbind.
  * - Legacy credential migration status (token_hint only; never exposes token secrets) & audit log.
@@ -8,10 +10,9 @@
 
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { errorMessage } from '@/api/client';
-import { commands, reads } from '@/api/endpoints';
-import type { GithubBinding, GithubReport, GithubRequest } from '@/api/types';
+import { commands } from '@/api/endpoints';
+import type { AdminOverview, GithubBinding, GithubReport, GithubRequest } from '@/api/types';
 import { Badge, DataTable, Modal, useConfirm, useToast, type DataColumn } from '@/components/ui';
-import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import { formatTimestamp, parseRoles } from './utils';
 
@@ -19,11 +20,13 @@ type LegacyRow = GithubReport['legacy'][number];
 type AuditRow = GithubReport['audit'][number];
 
 export interface GithubTabProps {
+  overview: AdminOverview | null;
+  overviewError: Error | null;
   onRefreshOverview: () => void;
 }
 
-export function GithubTab({ onRefreshOverview }: GithubTabProps) {
-  const { client, authEpoch } = useSession();
+export function GithubTab({ overview, overviewError, onRefreshOverview }: GithubTabProps) {
+  const { client, bootstrap } = useSession();
   const confirm = useConfirm();
   const toast = useToast();
 
@@ -38,12 +41,8 @@ export function GithubTab({ onRefreshOverview }: GithubTabProps) {
   const [roleError, setRoleError] = useState('');
   const [roleBusy, setRoleBusy] = useState(false);
 
-  const githubQuery = useQuery<GithubReport>({
-    key: `admin-github:${authEpoch}`,
-    fetcher: (signal) => reads.adminGithub(client, signal),
-  });
-
-  const report = githubQuery.data;
+  /* The Host exposes the GitHub team report only through the admin overview. */
+  const report = overview?.github ?? null;
   const requests = report?.requests ?? [];
   const members = report?.members ?? [];
   const legacy = report?.legacy ?? [];
@@ -75,10 +74,7 @@ export function GithubTab({ onRefreshOverview }: GithubTabProps) {
     [members],
   );
 
-  const refreshAll = () => {
-    githubQuery.refresh();
-    onRefreshOverview();
-  };
+  const refreshAll = () => onRefreshOverview();
 
   const handleRequestAction = async (req: GithubRequest, action: 'approve' | 'reject') => {
     const key = `${req.github_id}:${action}`;
@@ -325,10 +321,21 @@ export function GithubTab({ onRefreshOverview }: GithubTabProps) {
     { key: 'member_id', header: '成员 ID', mono: true, render: (row) => row.member_id || '—' },
   ];
 
-  if (githubQuery.error && !report) {
+  const githubEnabled = Boolean(bootstrap.github_enabled);
+
+  if (!githubEnabled) {
+    return (
+      <section className="card empty-state" role="status">
+        <p>当前 Host 未启用 GitHub 登录，因此没有需要管理的 GitHub 团队成员。</p>
+        <p className="hint">在 Host 启动参数中启用 GitHub 登录后，此页会显示绑定申请、团队成员与迁移状态。</p>
+      </section>
+    );
+  }
+
+  if (overviewError && !overview) {
     return (
       <section className="card empty-state" role="alert">
-        <p>读取 GitHub 团队信息失败：{errorMessage(githubQuery.error)}</p>
+        <p>读取管理员概览失败，无法加载 GitHub 团队信息：{errorMessage(overviewError)}</p>
         <button type="button" className="button button-small" onClick={refreshAll}>
           重试
         </button>
@@ -336,8 +343,35 @@ export function GithubTab({ onRefreshOverview }: GithubTabProps) {
     );
   }
 
+  /* `useQuery` starts with data:null/loading:false, so the first commit has no
+   * overview yet. Treat every not-yet-arrived overview as loading instead of
+   * briefly claiming the Host returned no GitHub report. */
+  if (!overview) {
+    return (
+      <section className="card skeleton-card" aria-busy="true">
+        <span className="sr-only">正在加载 GitHub 团队信息…</span>
+      </section>
+    );
+  }
+
+  if (!report) {
+    return (
+      <section className="card empty-state" role="status">
+        <p>Host 未返回 GitHub 团队数据，可能是未启用 GitHub 团队管理。</p>
+        <button type="button" className="button button-small" onClick={refreshAll}>
+          重新读取
+        </button>
+      </section>
+    );
+  }
+
   return (
     <div className="admin-panel">
+      {overviewError ? (
+        <p className="field-hint" role="status">
+          概览刷新失败，当前显示上次成功加载的数据：{errorMessage(overviewError)}
+        </p>
+      ) : null}
       {/* Migration status & action */}
       <div className="admin-callout">
         <div className="admin-callout-body">
@@ -457,7 +491,6 @@ export function GithubTab({ onRefreshOverview }: GithubTabProps) {
           columns={memberColumns}
           rowKey={(row) => `${row.github_id}:${row.member_id}`}
           label="已绑定 GitHub 成员"
-          loading={githubQuery.loading && !report}
           empty={needle ? `没有与「${search.trim()}」匹配的团队成员` : '暂无已绑定成员'}
         />
       </section>

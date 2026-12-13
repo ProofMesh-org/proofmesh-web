@@ -79,10 +79,13 @@ function noticeStatus(
 
 function mergeNotices(broadcasts: BroadcastNotice[] | undefined, siteNotices: SiteNotice[] | undefined): MergedNoticeRow[] {
   const byId = new Map<number, MergedNoticeRow>();
-  for (const item of broadcasts ?? []) {
+  for (const item of Array.isArray(broadcasts) ? broadcasts : []) {
+    if (!item || typeof item !== 'object') continue;
+    const numericId = typeof item.id === 'number' ? item.id : Number(item.id);
+    if (!Number.isFinite(numericId)) continue;
     const ext = item as BroadcastNotice & { audience?: string; level?: string; public?: boolean };
-    byId.set(item.id, {
-      id: item.id,
+    byId.set(numericId, {
+      id: numericId,
       publisher: item.publisher,
       body: item.body,
       audience: ext.audience ?? (item.action !== 'inform' ? 'agent' : 'human'),
@@ -96,7 +99,8 @@ function mergeNotices(broadcasts: BroadcastNotice[] | undefined, siteNotices: Si
       revoked_at: item.revoked_at ?? null,
     });
   }
-  for (const item of siteNotices ?? []) {
+  for (const item of Array.isArray(siteNotices) ? siteNotices : []) {
+    if (!item || typeof item !== 'object') continue;
     const numericId = typeof item.id === 'number' ? item.id : Number(item.id);
     if (!Number.isFinite(numericId) || byId.has(numericId)) continue;
     byId.set(numericId, {
@@ -117,17 +121,64 @@ function mergeNotices(broadcasts: BroadcastNotice[] | undefined, siteNotices: Si
   return [...byId.values()].sort((a, b) => b.id - a.id);
 }
 
+/** Top-level keys the Host `AdminSettings.snapshot()` config payload adds next to
+ *  the versioned settings. They are only treated as snapshot evidence when their
+ *  value is not itself a valid versioned setting (a Host may legitimately expose
+ *  a setting with one of these names). */
+const SNAPSHOT_SETTING_KEYS = [
+  'goldbach_focus',
+  'metacognition',
+  'persistent',
+  'advanced_worker_authorization',
+] as const;
+
+/** A `Record<string, RuntimeSettingValue>` entry always carries the versioned
+ *  `value` + `startup` + `overridden` fields. Snapshot fields such as
+ *  `goldbach_focus` (no `startup`) or `version: null` do not. */
+function isRuntimeSettingValue(value: unknown): value is RuntimeSettingValue {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return 'value' in record && 'startup' in record && 'overridden' in record;
+}
+
+/**
+ * Some Hosts answer `GET /api/admin/settings` with `AdminSettings.snapshot()`
+ * (`{goldbach_focus, metacognition, persistent, version, controls, deployment}`)
+ * instead of the versioned `Record<string, RuntimeSettingValue>` map. Rendering
+ * the snapshot as settings produced fake cards and crashed on `version: null`.
+ * Detect that shape so callers can fall back to `overview.config.controls`.
+ */
+function isConfigSnapshot(data: AdminSettingsResponse | null | undefined): boolean {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  const record = data as Record<string, unknown>;
+  if (Array.isArray(record.controls) || Array.isArray(record.deployment)) return true;
+  if ('version' in record && !isRuntimeSettingValue(record.version)) return true;
+  return SNAPSHOT_SETTING_KEYS.some((key) => key in record && !isRuntimeSettingValue(record[key]));
+}
+
 export interface ConfigTabProps {
   overview: AdminOverview | null;
+  /** True once the overview request has settled (data or error). */
+  overviewReady: boolean;
+  overviewError: Error | null;
   onRefreshOverview: () => void;
 }
 
-export function ConfigTab({ overview, onRefreshOverview }: ConfigTabProps) {
+export function ConfigTab({ overview, overviewReady, overviewError, onRefreshOverview }: ConfigTabProps) {
   const { client, authEpoch } = useSession();
+
+  /* Track which authEpoch a payload was fetched for. `useQuery` keeps the previous
+   * `data` for one render after a key change (the reset effect runs post-commit),
+   * so a plain ref cache would leak the previous identity's notices for a frame. */
+  const siteDataEpochRef = useRef(authEpoch);
+  const siteCacheRef = useRef<{ epoch: number; notices: SiteNotice[] } | null>(null);
 
   const siteNoticesQuery = useQuery<SiteNoticesResponse>({
     key: `admin-site-notices:${authEpoch}`,
-    fetcher: (signal) => reads.siteNotices(client, signal),
+    fetcher: (signal) => {
+      siteDataEpochRef.current = authEpoch;
+      return reads.siteNotices(client, signal);
+    },
   });
 
   const settingsQuery = useQuery<AdminSettingsResponse>({
@@ -145,15 +196,66 @@ export function ConfigTab({ overview, onRefreshOverview }: ConfigTabProps) {
     onRefreshOverview();
   };
 
+  /* Identity isolation: only trust payloads fetched for the current authEpoch.
+   * This hides the previous epoch's data from the very first render after a token
+   * change, before the hook's key-reset effect has cleared it. */
+  const siteDataForEpoch = siteDataEpochRef.current === authEpoch ? siteNoticesQuery.data : undefined;
+  const rawSiteNotices = siteDataForEpoch?.notices;
+  const sitePayloadInvalid = Boolean(siteDataForEpoch) && !Array.isArray(rawSiteNotices);
+  const siteCache = siteCacheRef.current;
+  const siteCacheMatchesEpoch = siteCache !== null && siteCache.epoch === authEpoch;
+
+  useEffect(() => {
+    if (Array.isArray(rawSiteNotices)) siteCacheRef.current = { epoch: authEpoch, notices: rawSiteNotices };
+  }, [rawSiteNotices, authEpoch]);
+
+  /* Same-identity refetch keeps the cached rows; a malformed payload surfaces an
+   * explicit warning instead of silently keeping or silently dropping data. A
+   * cache from another identity is never reused. */
+  const siteNotices = Array.isArray(rawSiteNotices)
+    ? rawSiteNotices
+    : sitePayloadInvalid && siteCacheMatchesEpoch
+      ? siteCache.notices
+      : undefined;
+  const siteRowsPresent = Array.isArray(siteNotices) && siteNotices.length > 0;
+
+  const overviewPending = !overviewReady;
+
   const mergedNotices = useMemo(
-    () => mergeNotices(overview?.broadcasts?.notices, siteNoticesQuery.data?.notices),
-    [overview?.broadcasts?.notices, siteNoticesQuery.data?.notices],
+    () => mergeNotices(overview?.broadcasts?.notices, siteNotices),
+    [overview?.broadcasts?.notices, siteNotices],
   );
 
-  const settingsEntries = useMemo(
-    () => Object.entries(settingsQuery.data ?? {}),
-    [settingsQuery.data],
-  );
+  const settingsIsSnapshot = isConfigSnapshot(settingsQuery.data);
+  const { entries: settingsEntries, dropped: settingsDroppedCount } = useMemo(() => {
+    const data = settingsQuery.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return { entries: [] as Array<[string, RuntimeSettingValue]>, dropped: 0 };
+    }
+    /* A config snapshot is rendered through overview.config.controls, never as settings cards. */
+    if (isConfigSnapshot(data)) return { entries: [] as Array<[string, RuntimeSettingValue]>, dropped: 0 };
+    const entries: Array<[string, RuntimeSettingValue]> = [];
+    let dropped = 0;
+    for (const [key, entry] of Object.entries(data)) {
+      if (isRuntimeSettingValue(entry)) entries.push([key, entry]);
+      else dropped += 1;
+    }
+    return { entries, dropped };
+  }, [settingsQuery.data]);
+
+  /* Initial `loading:false` is not enough: a request that has not settled yet has
+   * `updatedAt === 0`. The epoch guard also keeps the previous identity's stale
+   * payload from counting as settled. */
+  const siteNoticesSettled =
+    siteDataEpochRef.current === authEpoch &&
+    (siteNoticesQuery.updatedAt > 0 || Boolean(siteNoticesQuery.error));
+  const noticesLoading =
+    mergedNotices.length === 0 && (siteNoticesQuery.loading || !siteNoticesSettled || overviewPending);
+  const settingsSettled = settingsQuery.updatedAt > 0 || Boolean(settingsQuery.error);
+  const settingsLoading =
+    (!settingsQuery.data && !settingsQuery.error && (settingsQuery.loading || !settingsSettled || overviewPending)) ||
+    /* A snapshot-only payload can only be rendered through overview.config.controls. */
+    (settingsIsSnapshot && !overviewReady);
 
   const overviewControls = useMemo(
     () => (overview?.config?.controls ?? []).filter((ctrl) => ctrl.key !== 'advanced_worker_overrides'),
@@ -177,8 +279,12 @@ export function ConfigTab({ overview, onRefreshOverview }: ConfigTabProps) {
       <NoticesSection
         notices={mergedNotices}
         schedule={overview?.broadcasts?.schedule}
-        loading={siteNoticesQuery.loading && !siteNoticesQuery.data && !overview}
+        loading={noticesLoading}
         error={siteNoticesQuery.error}
+        overviewError={overviewError}
+        hasOverviewData={overview !== null}
+        siteRowsPresent={siteRowsPresent}
+        sitePayloadInvalid={sitePayloadInvalid}
         onChanged={refreshNotices}
       />
 
@@ -201,8 +307,26 @@ export function ConfigTab({ overview, onRefreshOverview }: ConfigTabProps) {
           </p>
         ) : null}
 
+        {overviewError && (settingsEntries.length > 0 || overviewControls.length > 0) ? (
+          <p className="field-hint" role="status" style={{ marginBottom: 14 }}>
+            管理员概览读取失败，当前显示上次成功加载或独立可用的运行时设置：{errorMessage(overviewError)}
+          </p>
+        ) : null}
+
+        {settingsDroppedCount > 0 ? (
+          <p className="field-hint" role="status" style={{ marginBottom: 14 }}>
+            已跳过 {settingsDroppedCount} 项数据格式异常的运行时设置。
+          </p>
+        ) : null}
+
         {settingsEntries.length === 0 && overviewControls.length === 0 ? (
-          <p className="muted">{settingsQuery.loading ? '正在加载设置…' : '暂无可在线编辑的运行时设置。'}</p>
+          overviewError ? (
+            <p className="field-error" role="alert">
+              读取管理员概览失败，运行时设置可能不完整：{errorMessage(overviewError)}
+            </p>
+          ) : (
+            <p className="muted">{settingsLoading ? '正在加载设置…' : '暂无可在线编辑的运行时设置。'}</p>
+          )
         ) : (
           <div className="admin-settings-grid">
             {settingsEntries.map(([settingKey, entry]) => (
@@ -244,12 +368,20 @@ function NoticesSection({
   schedule,
   loading,
   error,
+  overviewError,
+  hasOverviewData,
+  siteRowsPresent,
+  sitePayloadInvalid,
   onChanged,
 }: {
   notices: MergedNoticeRow[];
   schedule?: { mode: string; generation: number; task_id?: string | null; deadline?: number | null };
   loading: boolean;
   error: Error | null;
+  overviewError: Error | null;
+  hasOverviewData: boolean;
+  siteRowsPresent: boolean;
+  sitePayloadInvalid: boolean;
   onChanged: () => void;
 }) {
   const { client } = useSession();
@@ -583,20 +715,50 @@ function NoticesSection({
       </form>
 
       <div style={{ marginTop: 22 }}>
-        {error && notices.length === 0 ? (
+        {notices.length === 0 && (error || overviewError) ? (
           <p className="field-error" role="alert">
-            读取公告失败：{errorMessage(error)}
+            {error && overviewError
+              ? `读取公告失败：站点公告（${errorMessage(error)}）；管理员概览（${errorMessage(overviewError)}）`
+              : error
+                ? `读取公告失败：${errorMessage(error)}`
+                : `读取管理员概览失败，无法加载公告：${errorMessage(overviewError)}`}
           </p>
         ) : (
-          <DataTable
-            rows={notices}
-            columns={columns}
-            rowKey={(row) => String(row.id)}
-            caption="现有公告列表"
-            loading={loading}
-            empty="暂无公告"
-            pageSize={10}
-          />
+          <>
+            {sitePayloadInvalid ? (
+              <p className="field-hint" role="status" style={{ marginBottom: 10 }}>
+                站点公告响应格式异常，
+                {siteRowsPresent ? '显示上次成功加载的站点公告。' : '已忽略本次数据。'}
+              </p>
+            ) : null}
+            {error ? (
+              <p className="field-hint" role="status" style={{ marginBottom: 10 }}>
+                {siteRowsPresent
+                  ? '站点公告刷新失败，显示上次成功加载的站点公告（可能不是最新）：'
+                  : overviewError
+                    ? '站点公告读取失败，且管理员概览读取失败，当前公告可能不是最新：'
+                    : '站点公告读取失败，当前仅显示管理员概览中的公告：'}
+                {errorMessage(error)}
+              </p>
+            ) : null}
+            {overviewError ? (
+              <p className="field-hint" role="status" style={{ marginBottom: 10 }}>
+                {hasOverviewData
+                  ? '管理员概览读取失败，显示上次成功加载的概览数据（可能不是最新）：'
+                  : '管理员概览读取失败，当前仅显示站点公告，公告可能不完整：'}
+                {errorMessage(overviewError)}
+              </p>
+            ) : null}
+            <DataTable
+              rows={notices}
+              columns={columns}
+              rowKey={(row) => String(row.id)}
+              caption="现有公告列表"
+              loading={loading}
+              empty="暂无公告"
+              pageSize={10}
+            />
+          </>
         )}
       </div>
     </section>
@@ -605,17 +767,26 @@ function NoticesSection({
 
 /* -------------------------- Versioned Setting Card ------------------------- */
 
-function VersionedSettingCard({
+interface VersionedSettingCardProps {
+  settingKey: string;
+  entry: RuntimeSettingValue | null | undefined;
+  onSaved: () => void;
+  onReload: () => void;
+}
+
+/** Defensive shell: a malformed settings entry must render nothing instead of
+ *  throwing while reading `entry.value` (e.g. Host snapshot `version: null`). */
+function VersionedSettingCard(props: VersionedSettingCardProps) {
+  if (!isRuntimeSettingValue(props.entry)) return null;
+  return <VersionedSettingCardBody {...props} entry={props.entry} />;
+}
+
+function VersionedSettingCardBody({
   settingKey,
   entry,
   onSaved,
   onReload,
-}: {
-  settingKey: string;
-  entry: RuntimeSettingValue;
-  onSaved: () => void;
-  onReload: () => void;
-}) {
+}: VersionedSettingCardProps & { entry: RuntimeSettingValue }) {
   const { client } = useSession();
   const toast = useToast();
 

@@ -28,7 +28,6 @@ import type {
   GithubAccount,
   GithubAccountCommand,
   GithubAdminBody,
-  GithubReport,
   GithubSession,
   GoldbachCatalogue,
   GoldbachGap,
@@ -234,7 +233,6 @@ export const reads = {
   adminSettings: (api: Reader, signal?: Signal) => api.get<AdminSettingsResponse>(paths.adminSettings(), { signal }),
   healthEvents: (api: Reader, after?: number, signal?: Signal) =>
     api.get<HealthEventsResponse>(paths.adminHealthEvents(after), { signal }),
-  adminGithub: (api: Reader, signal?: Signal) => api.get<GithubReport>(paths.adminGithub(), { signal }),
   goldbachPlan: (api: Reader, signal?: Signal) => api.get<GoldbachPlan>(paths.adminGoldbach(), { signal }),
   goldbachGap: (api: Reader, gap: string, submitFormat?: 'source' | 'kproof', signal?: Signal) =>
     api.get<GoldbachGap>(paths.adminGoldbachGap(gap, submitFormat), { signal }),

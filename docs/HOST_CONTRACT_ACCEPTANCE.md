@@ -21,7 +21,7 @@
 - **`PASS`**：Web 调用契约、角色门禁、请求/响应字段及错误处理与 `ProofMesh@dev@25abd7a` 一致，自动化回归通过。
 - **`PASS (FIXED)`**：本次逐项交叉核对中发现明确的前端契约缺陷，已随本 PR 最小化定向修复并补齐自动化测试。
 - **`HOST_DIFF`**：前端兼容处理已就绪或已记录，但 `ProofMesh@dev@25abd7a` 与 `#273` 交接单或 Mock 行为存在状态码/字段/端点差异，详见第 5 节待回链 `ProofMesh#273` 差异清单。
-- **`GAP`**：一侧尚未实现该拟定端点（如 Host 侧尚未实现 `GET /api/web/bootstrap`；或前端声明了 Host 不存在的冗余读方法 `GET /api/admin/github`）。
+- **`GAP`**：一侧尚未实现该拟定端点（如 Host 侧尚未实现 `GET /api/web/bootstrap`）。
 
 ---
 
@@ -106,7 +106,7 @@
 | 40 | `AdminView` | `POST /api/admin/reload` | `admin` / Host 令牌（401/403） | 请求 `{}` → Host `202 Accepted {status: "pending"}`（未配置重载时 `409`）；Mock `200 {ok: true, reload_status: "applied"}` | 409/503 错误展示在 `#reload-status` | `PASS` (`HOST_DIFF`: 202 vs 200) |
 | 41 | `AdminView` (`CooldownButton`) | `POST /api/admin/verifiers/cooldown` | `admin` / Host 令牌（401/403） | 请求 `{worker_id, duration_seconds\|null, reason}` → `200`（本地验证模式 Host 返 `400`）；写后刷新 `#admin-workers` | 400/403 弹 danger toast | `PASS` |
 | 42 | `AdminView` (`GithubTeam`) | `POST /api/admin/github` | `admin` / Host 令牌（`start_migration` 要求已登录 GitHub 管理员 Cookie，否则 Host 返 403；GitHub 关闭返 404） | 5 类 action：`approve` / `reject`（含 `github_id` + `request_id` 十六进制串）、`roles`（`github_id` + `roles[]`）、`remove`（`github_id`）、`start_migration`；返回最新报告 | **已修复**：补齐操作成功后调用 `onChanged()` 刷新概览、将 `MemberActions` 移至模块级避免 15s 轮询重置下拉框、`request_id` 类型放宽为 `string \| number` 并安全解析 `roles` | `PASS (FIXED)` |
-| A3 | `endpoints.ts`（冗余未调用） | `GET /api/admin/github` | — | **Host 侧不存在此 GET 路由**（`ProofMesh@dev` `server.py` 返回 `404`）；管理台实际通过 `GET /api/admin/overview` 的 `github` 字段读取 | 前端 UI 零调用，仅保留兼容导出并标注废弃 | `GAP` / `HOST_DIFF` |
+| A3 | `endpoints.ts`（已清理） | `GET /api/admin/github` | — | **Host 侧不存在此 GET 路由**（`ProofMesh@dev` `server.py` 返回 `404`）；管理台实际通过 `GET /api/admin/overview` 的 `github` 字段读取 | 已在 #103 修复：`reads.adminGithub` 与所有 GET 调用已删除，`GithubTab` 仅消费 `overview.github`；mock 与契约测试同时断言 GET 返回 404 | `PASS (FIXED #103)` |
 
 #### §5.1 管理台无权限与失败态页面表现汇总
 
@@ -189,7 +189,7 @@
 | **HD-3** | `GET /auth/github/account` 响应体 | `server.py:573-576` 在 Host 侧返回轻量 JSON `{login, bound}`（仅会话状态），而非 `AccountPage` 所需完整账号结构 | 同域部署下 `GET /auth/github/account` 由 Web 提供 HTML 页面，`POST` 交 Host | Web 已修复 `App.tsx`、`Masthead.tsx`、`vite.config.ts`、`deploy/nginx.conf.example` 实现同路径 GET/POST 分流；生产 Nginx 配置须同步上线该分流规则 |
 | **HD-4** | `POST /api/invites/redeem` 返回字段与状态码 | `server.py:1254-1255` 返回 **HTTP `201`**，受管 Verifier 准入字段名为 **`verifier_admission: true`** | Web 原 `JoinView.tsx` 与 Mock 读取 **`admission`** 且 Mock 返回 `200` | Web 已兼容 `verifier_admission ?? admission`；`ApiClient` 接受所有 `2xx` |
 | **HD-5** | `GET /api/cluster/live` 验证模式字段名 | `service.py:2596` 仅返回 `online.verifiers.verifier_mode`（无 `mode` 键） | 原 `LiveView.tsx:193` 只读 `online.verifiers.mode` | Web 已修复优先读取 `verifier_mode ?? mode` |
-| **HD-6** | `GET /api/admin/github` 不存在 | `server.py` 仅实现 `POST /api/admin/github`（含空体 `{}` 读）与 `GET /api/admin/overview` 的 `.github` 字段；`GET /api/admin/github` 返 **`404`** | `endpoints.ts` 与 `REPORT.md §5.3` 列出了 `GET /api/admin/github`（`#273` 清单未列此 GET） | Web UI 实际不调用 `GET /api/admin/github`；建议后续移除该未用导出并在文档中以 `overview.github` 为准 |
+| **HD-6** | `GET /api/admin/github` 不存在 | `server.py` 仅实现 `POST /api/admin/github`（含空体 `{}` 读）与 `GET /api/admin/overview` 的 `.github` 字段；`GET /api/admin/github` 返 **`404`** | `endpoints.ts` 与 `REPORT.md §5.3` 列出了 `GET /api/admin/github`（`#273` 清单未列此 GET） | 已在 #103 移除该 read 导出与文档条目；`GithubTab` 改为消费 `overview.github`，mock/契约测试断言 GET 404 |
 | **HD-7** | `POST /api/admin/settings` 移除旧键 | `admin.py:122` 已移除 `advanced_worker_overrides`（仅支持 `CONTROLS` 列表 + `goldbach_focus`） | `REPORT.md §5.4` 与 `endpoints.ts` 注释仍提及 `advanced_worker_overrides` 成员覆盖体 | 无运行时影响（面板完全按服务端返回的 `controls[]` 动态渲染）；已在本文勘误 |
 | **HD-8** | 写接口 `201`/`202` 状态码与邀请链接前缀 | `POST /api/tasks/{task}/notes` (`201`)、`POST /api/invites/redeem` (`201`)、`POST /api/admin/invites` (`201`, `url: "/join#invite?..."`)、`POST /api/admin/reload` (`202 {status:"pending"}`) | Mock 统一返 `200` 且邀请链接为 `"/#invite?..."` | `ApiClient` 按 `response.ok`（全部 `2xx`）解析，且 `App.tsx` `JoinRedirect` 兼容 `/join#invite?...` |
 | **HD-9** | `POST /api/admin/github` 中 `request_id` 类型 | `github_auth.py:174` 生成 32 位十六进制字符串（`secrets.token_hex(16)`） | 原 `src/features/admin/types.ts` 误标注为 `number` | 已修复前端类型兼容 `string \| number` |

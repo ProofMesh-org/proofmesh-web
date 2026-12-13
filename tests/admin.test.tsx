@@ -1,9 +1,13 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useLayoutEffect } from 'react';
+import { renderToString } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { InviteRecord, TokenRecord } from '../src/api/types';
+import type { AdminOverview, InviteRecord, TokenRecord } from '../src/api/types';
 import { ConfirmProvider, ToastProvider } from '../src/components/ui';
-import { SessionProvider, writeStoredToken } from '../src/core/session';
+import { useSession, SessionProvider, writeStoredToken } from '../src/core/session';
+import { ConfigTab } from '../src/features/admin/ConfigTab';
+import { GithubTab } from '../src/features/admin/GithubTab';
 import { AdminPage } from '../src/pages/AdminPage';
 import { mockHost, type Route as MockRoute } from './helpers';
 
@@ -204,6 +208,39 @@ function renderAdmin(initialPath = '/admin') {
   );
 }
 
+function renderConfigTab(
+  overview: AdminOverview | null,
+  options: { overviewReady?: boolean; overviewError?: Error | null } = {},
+) {
+  const overviewError = options.overviewError ?? null;
+  const overviewReady = options.overviewReady ?? (overview !== null || overviewError !== null);
+  function Harness() {
+    const { setToken } = useSession();
+    return (
+      <>
+        <button type="button" onClick={() => setToken('next-credential')}>
+          刷新身份
+        </button>
+        <ConfigTab
+          overview={overview}
+          overviewReady={overviewReady}
+          overviewError={overviewError}
+          onRefreshOverview={() => {}}
+        />
+      </>
+    );
+  }
+  return render(
+    <SessionProvider>
+      <ToastProvider>
+        <ConfirmProvider>
+          <Harness />
+        </ConfirmProvider>
+      </ToastProvider>
+    </SessionProvider>,
+  );
+}
+
 beforeEach(() => {
   localStorage.clear();
 });
@@ -341,6 +378,21 @@ describe('Tab 1: Overview & operations', () => {
     fireEvent.click(accessTab);
     expect(accessTab).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByRole('heading', { name: '生成新邀请码' })).toBeInTheDocument();
+  });
+});
+
+describe('Admin panel error boundary', () => {
+  it('contains a crashing tab and resets the boundary when switching away and back', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const base = sampleOverview();
+    const badOverview = sampleOverview({ config: { ...base.config, controls: [null] } });
+    mockHost(adminBaseRoutes({ '/api/admin/overview': { body: badOverview } }));
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText(/管理员控制台内容渲染失败/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请与令牌' }));
+    await waitFor(() => expect(screen.queryByText(/管理员控制台内容渲染失败/)).toBeNull());
+    fireEvent.click(screen.getByRole('tab', { name: '公告与设置' }));
+    expect(await screen.findByText(/管理员控制台内容渲染失败/)).toBeInTheDocument();
   });
 });
 
@@ -659,6 +711,527 @@ describe('Tab 3: Notices & settings (409 conflict + advanced_worker_overrides)',
   });
 });
 
+describe('Tab 3 hardening: settings shapes & notices resilience', () => {
+  function configHost(extra: Record<string, MockRoute> = {}) {
+    return mockHost({
+      'GET /api/web/bootstrap': {
+        body: { github_enabled: true, github_username: 'ada', github_bound: true, installer_origin: null },
+      },
+      '/api/health': { body: { ok: true, role: 'admin', roles: ['admin'], member_id: 'ada' } },
+      '/api/admin/overview': { body: sampleOverview() },
+      '/api/admin/settings': {
+        body: { planner_can_create_tasks: { value: false, startup: true, overridden: true, version: 1 } },
+      },
+      ...extra,
+    });
+  }
+
+  const overviewWithoutNotices = () => {
+    const base = sampleOverview();
+    return {
+      ...base,
+      broadcasts: {
+        schedule: { mode: 'normal', generation: 4, task_id: null, deadline: null },
+        notices: [],
+        leases: [],
+      },
+    };
+  };
+
+  it('treats a minimal {version:null} snapshot as a config snapshot, not a settings map', async () => {
+    configHost({
+      '/api/site-notices': { body: { notices: [], next_cursor: 0 } },
+      '/api/admin/settings': { body: { version: null } },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText('运行时设置')).toBeInTheDocument();
+    expect(await screen.findByText('验证并发上限')).toBeInTheDocument();
+    expect(screen.queryByText('version')).toBeNull();
+    expect(screen.queryByText(/已跳过 \d+ 项数据格式异常的运行时设置/)).toBeNull();
+  });
+
+  it('treats a minimal {version:7} snapshot as a config snapshot, not a settings map', async () => {
+    configHost({
+      '/api/site-notices': { body: { notices: [], next_cursor: 0 } },
+      '/api/admin/settings': { body: { version: 7 } },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText('运行时设置')).toBeInTheDocument();
+    expect(await screen.findByText('验证并发上限')).toBeInTheDocument();
+    expect(screen.queryByText('version')).toBeNull();
+    expect(screen.queryByText(/已跳过 \d+ 项数据格式异常的运行时设置/)).toBeNull();
+  });
+
+  it('treats a minimal {goldbach_focus} snapshot as a config snapshot', async () => {
+    configHost({
+      '/api/site-notices': { body: { notices: [], next_cursor: 0 } },
+      '/api/admin/settings': {
+        body: { goldbach_focus: { editable: false, registered: false, candidates: [], overridden: false } },
+      },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText('运行时设置')).toBeInTheDocument();
+    expect(await screen.findByText('验证并发上限')).toBeInTheDocument();
+    expect(screen.queryByText('goldbach_focus')).toBeNull();
+    expect(screen.queryByText(/已跳过 \d+ 项数据格式异常的运行时设置/)).toBeNull();
+  });
+
+  it('treats a minimal {persistent,metacognition} snapshot as a config snapshot', async () => {
+    configHost({
+      '/api/site-notices': { body: { notices: [], next_cursor: 0 } },
+      '/api/admin/settings': { body: { persistent: true, metacognition: false } },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText('运行时设置')).toBeInTheDocument();
+    expect(await screen.findByText('验证并发上限')).toBeInTheDocument();
+    expect(screen.queryByText('persistent')).toBeNull();
+    expect(screen.queryByText('metacognition')).toBeNull();
+    expect(screen.queryByText(/已跳过 \d+ 项数据格式异常的运行时设置/)).toBeNull();
+  });
+
+  it('drops null / non-object settings entries but keeps valid versioned ones', async () => {
+    configHost({
+      '/api/site-notices': { body: { notices: [], next_cursor: 0 } },
+      '/api/admin/settings': {
+        body: {
+          planner_can_create_tasks: { value: false, startup: true, overridden: true, version: 3 },
+          broken: null,
+        },
+      },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText('允许 Planner 创建任务')).toBeInTheDocument();
+    expect(screen.queryByText('broken')).toBeNull();
+    expect(screen.queryByText('version')).toBeNull();
+  });
+
+  it('shows the settings read error without taking the panel down', async () => {
+    configHost({
+      '/api/site-notices': { body: { notices: [], next_cursor: 0 } },
+      '/api/admin/settings': { status: 500, body: { error: 'settings boom' } },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText(/读取运行时设置失败/)).toBeInTheDocument();
+    expect(screen.getByText(/settings boom/)).toBeInTheDocument();
+    expect(screen.getByText('站点公告与调度广播')).toBeInTheDocument();
+  });
+
+  it('keeps overview notices visible during an authEpoch reset', async () => {
+    configHost({
+      '/api/site-notices': {
+        body: { notices: [{ id: 2, body: '站点公告', level: 'info', starts_at: NOW }], next_cursor: 2 },
+      },
+    });
+    renderConfigTab(sampleOverview() as unknown as AdminOverview);
+    expect(await screen.findByText('站点公告')).toBeInTheDocument();
+    expect(screen.getByText('今晚维护 Mathlib 依赖')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '刷新身份' }));
+    /* The overview row must survive the query reset; the site row is refetched. */
+    expect(screen.getByText('今晚维护 Mathlib 依赖')).toBeInTheDocument();
+    expect(screen.queryByText('读取公告失败')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('站点公告')).not.toBeNull());
+  });
+
+  it('keeps rows and shows a non-blocking hint when site notices fail', async () => {
+    configHost({
+      '/api/site-notices': { status: 500, body: { error: 'site down' } },
+    });
+    renderConfigTab(sampleOverview() as unknown as AdminOverview);
+    expect(await screen.findByText('今晚维护 Mathlib 依赖')).toBeInTheDocument();
+    expect(await screen.findByText(/站点公告读取失败/)).toBeInTheDocument();
+    expect(screen.getByText(/当前仅显示管理员概览中的公告/)).toBeInTheDocument();
+    expect(screen.getByText(/site down/)).toBeInTheDocument();
+    expect(screen.queryByText(/读取公告失败/)).toBeNull();
+  });
+
+  it('shows the blocking error when neither source has notices', async () => {
+    configHost({
+      '/api/site-notices': { status: 500, body: { error: 'site down' } },
+    });
+    renderConfigTab(null);
+    expect(await screen.findByText(/读取公告失败/)).toBeInTheDocument();
+  });
+
+  it('renders the empty state when both sources are empty', async () => {
+    const overview = sampleOverview({
+      broadcasts: {
+        schedule: { mode: 'normal', generation: 4, task_id: null, deadline: null },
+        notices: [],
+        leases: [],
+      },
+    });
+    configHost({ '/api/site-notices': { body: { notices: [], next_cursor: 0 } } });
+    renderConfigTab(overview as unknown as AdminOverview);
+    expect(await screen.findByText('暂无公告')).toBeInTheDocument();
+  });
+
+  it('tolerates non-array notice payloads without unmounting the panel', async () => {
+    configHost({ '/api/site-notices': { body: { notices: {} } } });
+    renderConfigTab(sampleOverview() as unknown as AdminOverview);
+    expect(await screen.findByText('站点公告与调度广播')).toBeInTheDocument();
+    expect(await screen.findByText('今晚维护 Mathlib 依赖')).toBeInTheDocument();
+  });
+
+  it('tolerates a non-object settings payload', async () => {
+    configHost({
+      '/api/site-notices': { body: { notices: [], next_cursor: 0 } },
+      '/api/admin/settings': { body: [] },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText('运行时设置')).toBeInTheDocument();
+    expect(await screen.findByText('验证并发上限')).toBeInTheDocument();
+  });
+
+  it('keeps a valid settings map whose keys collide with snapshot marker names', async () => {
+    configHost({
+      '/api/site-notices': { body: { notices: [], next_cursor: 0 } },
+      '/api/admin/settings': {
+        body: {
+          persistent: { value: true, startup: true, overridden: false, version: 1 },
+          metacognition: { value: false, startup: false, overridden: false, version: 2 },
+        },
+      },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText('运行时设置')).toBeInTheDocument();
+    expect((await screen.findAllByText('persistent')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('metacognition').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/暂无可在线编辑的运行时设置/)).toBeNull();
+  });
+
+  it('surfaces malformed settings entries instead of silently swallowing them', async () => {
+    configHost({
+      '/api/site-notices': { body: { notices: [], next_cursor: 0 } },
+      '/api/admin/settings': {
+        body: {
+          planner_can_create_tasks: { value: false, startup: true, overridden: true, version: 3 },
+          broken: { value: 1 },
+        },
+      },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText('允许 Planner 创建任务')).toBeInTheDocument();
+    expect(await screen.findByText(/已跳过 1 项数据格式异常的运行时设置/)).toBeInTheDocument();
+    expect(screen.queryByText('broken')).toBeNull();
+  });
+
+  it('shows loading instead of empty states on the first ConfigTab commit', () => {
+    /* SSR covers the initial commit: no effects have run, queries report
+       data:null/loading:false/updatedAt:0 and the overview is not ready yet. */
+    const html = renderToString(
+      <SessionProvider>
+        <ToastProvider>
+          <ConfirmProvider>
+            <ConfigTab overview={null} overviewReady={false} overviewError={null} onRefreshOverview={() => {}} />
+          </ConfirmProvider>
+        </ToastProvider>
+      </SessionProvider>,
+    );
+    expect(html).not.toContain('暂无公告');
+    expect(html).not.toContain('暂无可在线编辑的运行时设置。');
+    expect(html).toContain('正在加载设置…');
+  });
+
+  it('keeps loading when snapshot settings arrive before the overview', async () => {
+    const { fetchMock } = mockHost({
+      'GET /api/web/bootstrap': {
+        body: { github_enabled: true, github_username: 'ada', github_bound: true, installer_origin: null },
+      },
+      '/api/health': { body: { ok: true, role: 'admin', roles: ['admin'], member_id: 'ada' } },
+      '/api/admin/settings': { body: { version: 7 } },
+      '/api/site-notices': { body: { notices: [], next_cursor: 0 } },
+    });
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/admin/overview') return new Promise<Response>(() => {});
+      return original(input, init);
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText('正在加载设置…')).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    /* Snapshot arrived, overview still pending: must not claim there are no settings. */
+    expect(screen.getByText('正在加载设置…')).toBeInTheDocument();
+    expect(screen.queryByText(/暂无可在线编辑的运行时设置/)).toBeNull();
+  });
+
+  it('reports the overview failure instead of a permanent empty settings state for snapshot Hosts', async () => {
+    configHost({
+      '/api/admin/overview': { status: 500, body: { error: 'overview down' } },
+      '/api/site-notices': { body: { notices: [], next_cursor: 0 } },
+      '/api/admin/settings': { body: { version: 7 } },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText(/读取管理员概览失败，运行时设置可能不完整/)).toBeInTheDocument();
+    expect(screen.queryByText(/暂无可在线编辑的运行时设置/)).toBeNull();
+  });
+
+  it('keeps independently usable versioned settings when the overview fails', async () => {
+    configHost({
+      '/api/admin/overview': { status: 500, body: { error: 'overview down' } },
+      '/api/site-notices': { body: { notices: [], next_cursor: 0 } },
+      '/api/admin/settings': {
+        body: { planner_can_create_tasks: { value: false, startup: true, overridden: true, version: 3 } },
+      },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText('允许 Planner 创建任务')).toBeInTheDocument();
+    expect(await screen.findByText(/上次成功加载或独立可用的运行时设置/)).toBeInTheDocument();
+  });
+
+  it('drops identity A site notices immediately on an authEpoch change and shows only identity B', async () => {
+    const { fetchMock } = configHost({
+      '/api/site-notices': {
+        body: { notices: [{ id: 9, body: '身份A公告', level: 'info', starts_at: NOW }], next_cursor: 9 },
+      },
+    });
+    const original = fetchMock.getMockImplementation()!;
+    let siteCalls = 0;
+    let resolveB: ((response: Response) => void) | undefined;
+    fetchMock.mockImplementation((input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/site-notices') {
+        siteCalls += 1;
+        if (siteCalls === 1) return original(input, init);
+        return new Promise<Response>((resolve) => {
+          resolveB = resolve;
+        });
+      }
+      return original(input, init);
+    });
+    renderConfigTab(overviewWithoutNotices() as unknown as AdminOverview);
+    expect(await screen.findByText('身份A公告')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '刷新身份' }));
+    /* While B is still pending, A must already be gone (not just after settle). */
+    expect(screen.queryByText('身份A公告')).toBeNull();
+    expect(screen.queryByText('身份B公告')).toBeNull();
+    await act(async () => {
+      resolveB?.(
+        new Response(
+          JSON.stringify({ notices: [{ id: 10, body: '身份B公告', level: 'info', starts_at: NOW }], next_cursor: 10 }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+      await Promise.resolve();
+    });
+    expect(await screen.findByText('身份B公告')).toBeInTheDocument();
+    expect(screen.queryByText('身份A公告')).toBeNull();
+  });
+
+  it('never paints identity A notices in the first layout frame after authEpoch changes', async () => {
+    const frames: string[] = [];
+    function FrameProbe() {
+      useLayoutEffect(() => {
+        frames.push(document.body.textContent ?? '');
+      });
+      return null;
+    }
+    const overview = overviewWithoutNotices() as unknown as AdminOverview;
+    const { fetchMock } = configHost({
+      '/api/site-notices': {
+        body: { notices: [{ id: 9, body: '身份A公告', level: 'info', starts_at: NOW }], next_cursor: 9 },
+      },
+    });
+    const original = fetchMock.getMockImplementation()!;
+    let siteCalls = 0;
+    fetchMock.mockImplementation((input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/site-notices') {
+        siteCalls += 1;
+        if (siteCalls === 1) return original(input, init);
+        /* Identity B stays pending so only transition frames are observed. */
+        return new Promise<Response>(() => {});
+      }
+      return original(input, init);
+    });
+    function Harness() {
+      const { setToken } = useSession();
+      return (
+        <>
+          <button type="button" onClick={() => setToken('next-credential')}>
+            刷新身份
+          </button>
+          <ConfigTab overview={overview} overviewReady overviewError={null} onRefreshOverview={() => {}} />
+          <FrameProbe />
+        </>
+      );
+    }
+    render(
+      <SessionProvider>
+        <ToastProvider>
+          <ConfirmProvider>
+            <Harness />
+          </ConfirmProvider>
+        </ToastProvider>
+      </SessionProvider>,
+    );
+    expect(await screen.findByText('身份A公告')).toBeInTheDocument();
+    const before = frames.length;
+    fireEvent.click(screen.getByRole('button', { name: '刷新身份' }));
+    const transitionFrames = frames.slice(before);
+    /* Layout effects run before useQuery's key-reset passive effect, so this
+       catches the pre-effect frame where old `data` is still in hook state. */
+    expect(transitionFrames.length).toBeGreaterThan(0);
+    expect(transitionFrames.every((text) => !text.includes('身份A公告'))).toBe(true);
+  });
+
+  it('does not fall back to identity A site notices when identity B fails', async () => {
+    let siteCalls = 0;
+    configHost({
+      '/api/site-notices': () => {
+        siteCalls += 1;
+        return siteCalls === 1
+          ? { body: { notices: [{ id: 9, body: '身份A公告', level: 'info', starts_at: NOW }], next_cursor: 9 } }
+          : { status: 500, body: { error: 'identity B site failed' } };
+      },
+    });
+    renderConfigTab(overviewWithoutNotices() as unknown as AdminOverview);
+    expect(await screen.findByText('身份A公告')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '刷新身份' }));
+    expect(screen.queryByText('身份A公告')).toBeNull();
+    expect(await screen.findByText(/读取公告失败：identity B site failed/)).toBeInTheDocument();
+    expect(screen.queryByText('身份A公告')).toBeNull();
+  });
+
+  it('does not reuse identity A rows when identity B returns a malformed notices payload', async () => {
+    let siteCalls = 0;
+    configHost({
+      '/api/site-notices': () => {
+        siteCalls += 1;
+        return siteCalls === 1
+          ? { body: { notices: [{ id: 9, body: '身份A公告', level: 'info', starts_at: NOW }], next_cursor: 9 } }
+          : { body: { notices: {} } };
+      },
+    });
+    renderConfigTab(overviewWithoutNotices() as unknown as AdminOverview);
+    expect(await screen.findByText('身份A公告')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '刷新身份' }));
+    expect(await screen.findByText(/站点公告响应格式异常，已忽略本次数据/)).toBeInTheDocument();
+    expect(screen.queryByText('身份A公告')).toBeNull();
+  });
+
+  it('keeps same-identity site rows and uses retained-data copy when a refresh fails', async () => {
+    let siteCalls = 0;
+    configHost({
+      '/api/site-notices': () => {
+        siteCalls += 1;
+        return siteCalls === 1
+          ? { body: { notices: [{ id: 9, body: '同身份公告', level: 'info', starts_at: NOW }], next_cursor: 9 } }
+          : { status: 500, body: { error: 'refresh failed' } };
+      },
+      'POST /api/admin/notices': { body: { id: 2 } },
+    });
+    renderConfigTab(overviewWithoutNotices() as unknown as AdminOverview);
+    expect(await screen.findByText('同身份公告')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('公告正文'), { target: { value: '触发同一身份刷新' } });
+    fireEvent.click(screen.getByRole('button', { name: '发布公告' }));
+    expect(await screen.findByText(/显示上次成功加载的站点公告（可能不是最新）/)).toBeInTheDocument();
+    expect(screen.getByText('同身份公告')).toBeInTheDocument();
+    expect(screen.queryByText(/仅显示管理员概览/)).toBeNull();
+  });
+
+  it('shows an explicit malformed-response warning while keeping the last same-identity site rows', async () => {
+    let siteCalls = 0;
+    configHost({
+      '/api/site-notices': () => {
+        siteCalls += 1;
+        return siteCalls === 1
+          ? { body: { notices: [{ id: 9, body: '同身份公告', level: 'info', starts_at: NOW }], next_cursor: 9 } }
+          : { body: { notices: {} } };
+      },
+      'POST /api/admin/notices': { body: { id: 2 } },
+    });
+    renderConfigTab(overviewWithoutNotices() as unknown as AdminOverview);
+    expect(await screen.findByText('同身份公告')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('公告正文'), { target: { value: '触发格式异常' } });
+    fireEvent.click(screen.getByRole('button', { name: '发布公告' }));
+    expect(await screen.findByText(/站点公告响应格式异常，显示上次成功加载的站点公告/)).toBeInTheDocument();
+    expect(screen.getByText('同身份公告')).toBeInTheDocument();
+  });
+
+  it('shows the combined error copy when both overview and site notices fail without rows', async () => {
+    configHost({
+      '/api/admin/overview': { status: 500, body: { error: 'overview down' } },
+      '/api/site-notices': { status: 500, body: { error: 'site down' } },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(
+      await screen.findByText(/读取公告失败：站点公告（site down）；管理员概览（overview down）/),
+    ).toBeInTheDocument();
+  });
+
+  it('does not claim stale overview data when the overview never loaded but site notices exist', async () => {
+    configHost({
+      '/api/admin/overview': { status: 500, body: { error: 'overview down' } },
+      '/api/site-notices': {
+        body: { notices: [{ id: 7, body: '站点公告A', level: 'info', starts_at: NOW }], next_cursor: 7 },
+      },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText('站点公告A')).toBeInTheDocument();
+    expect(await screen.findByText(/当前仅显示站点公告，公告可能不完整/)).toBeInTheDocument();
+    expect(screen.queryByText(/上次成功加载的概览数据/)).toBeNull();
+  });
+
+  it('uses accurate copy when both sources fail while stale overview rows are still shown', async () => {
+    let overviewCalls = 0;
+    configHost({
+      '/api/admin/overview': () => {
+        overviewCalls += 1;
+        return overviewCalls === 1
+          ? { body: sampleOverview() }
+          : { status: 500, body: { error: 'overview down' } };
+      },
+      '/api/site-notices': { status: 500, body: { error: 'site down' } },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText('今晚维护 Mathlib 依赖')).toBeInTheDocument();
+    expect(await screen.findByText(/当前仅显示管理员概览中的公告/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '刷新设置' }));
+    expect(await screen.findByText(/且管理员概览读取失败，当前公告可能不是最新/)).toBeInTheDocument();
+    expect(screen.getByText(/显示上次成功加载的概览数据（可能不是最新）/)).toBeInTheDocument();
+  });
+
+  it('keeps stale overview controls with a neutral hint when a same-identity overview refetch fails', async () => {
+    let overviewCalls = 0;
+    configHost({
+      '/api/admin/overview': () => {
+        overviewCalls += 1;
+        return overviewCalls === 1
+          ? { body: sampleOverview() }
+          : { status: 500, body: { error: 'overview refresh failed' } };
+      },
+      '/api/site-notices': { body: { notices: [], next_cursor: 0 } },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText('验证并发上限')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '刷新设置' }));
+    expect(await screen.findByText(/上次成功加载或独立可用的运行时设置/)).toBeInTheDocument();
+    expect(screen.getByText('验证并发上限')).toBeInTheDocument();
+  });
+
+  it('does not fall back to a normal empty settings state when the stale overview has no controls', async () => {
+    const base = sampleOverview();
+    const overviewWithoutControls = sampleOverview({ config: { ...base.config, controls: [] } });
+    let overviewCalls = 0;
+    configHost({
+      '/api/admin/overview': () => {
+        overviewCalls += 1;
+        return overviewCalls === 1
+          ? { body: overviewWithoutControls }
+          : { status: 500, body: { error: 'overview refresh failed' } };
+      },
+      '/api/site-notices': { body: { notices: [], next_cursor: 0 } },
+      '/api/admin/settings': { body: { version: 7 } },
+    });
+    renderAdmin('/admin?tab=config');
+    expect(await screen.findByText('运行时设置')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '刷新设置' }));
+    expect(await screen.findByText(/读取管理员概览失败，运行时设置可能不完整/)).toBeInTheDocument();
+    expect(screen.queryByText(/暂无可在线编辑的运行时设置/)).toBeNull();
+  });
+});
+
 describe('Tab 4: Verifiers & health events', () => {
   it('renders verifiers pool, health events stream, and applies/lifts cooldown via Modal', async () => {
     const { calls } = mockHost(
@@ -768,8 +1341,9 @@ describe('Tab 5: GitHub team management', () => {
     const member = { login: 'proofsmith', github_id: 4410, member_id: 'bob', roles: ['prover', 'draft_verifier'] };
     const path = '/api/admin/github/promote-verifier';
     let attempt = 0;
+    const github = { deadline: null, requests: [], members: [member], legacy: [], audit: [] };
     const { calls } = mockHost(adminBaseRoutes({
-      '/api/admin/github': () => ({ body: { members: [member] } }),
+      '/api/admin/overview': { body: sampleOverview({ github }) },
       [`POST ${path}`]: () => {
         attempt += 1;
         if (attempt === 1) return { status: 409, body: { error: 'refresh the membership' } };
@@ -796,28 +1370,29 @@ describe('Tab 5: GitHub team management', () => {
       github_id: 4410, member_id: 'bob', expected_roles: ['prover', 'draft_verifier'],
     });
     expect(calls.some((call) => call.method === 'POST' && call.path === '/api/admin/github')).toBe(false);
+    /* The Host has no GET /api/admin/github; the report is read from the overview. */
+    expect(calls.some((call) => call.method === 'GET' && call.path === '/api/admin/github')).toBe(false);
     expect(await screen.findByText('trusted_verifier')).toBeInTheDocument();
   });
 
   it('approves pending requests with confirm, searches bound members, and adjusts/removes members', async () => {
+    const github = {
+      deadline: null,
+      requests: [
+        { login: 'octocat', github_id: 583231, member_id: 'octo', roles: '["prover"]', request_id: 'req_7' },
+      ],
+      members: [
+        { login: 'proofsmith', github_id: 4410, member_id: 'bob', roles: '["prover"]' },
+        { login: 'ada-lovelace', github_id: 1815, member_id: 'ada', roles: '["admin","planner"]' },
+      ],
+      legacy: [
+        { source: 'tokens.json', member_id: 'chen', token_hint: 'pm_…c0d1', last_used_at: NOW - 3600, revoked_at: null },
+      ],
+      audit: [{ at: NOW - 5400, actor: 'ada', action: 'approve', github_id: 4410, member_id: 'bob' }],
+    };
     const { calls } = mockHost(
       adminBaseRoutes({
-        '/api/admin/github': {
-          body: {
-            deadline: null,
-            requests: [
-              { login: 'octocat', github_id: 583231, member_id: 'octo', roles: '["prover"]', request_id: 'req_7' },
-            ],
-            members: [
-              { login: 'proofsmith', github_id: 4410, member_id: 'bob', roles: '["prover"]' },
-              { login: 'ada-lovelace', github_id: 1815, member_id: 'ada', roles: '["admin","planner"]' },
-            ],
-            legacy: [
-              { source: 'tokens.json', member_id: 'chen', token_hint: 'pm_…c0d1', last_used_at: NOW - 3600, revoked_at: null },
-            ],
-            audit: [{ at: NOW - 5400, actor: 'ada', action: 'approve', github_id: 4410, member_id: 'bob' }],
-          },
-        },
+        '/api/admin/overview': { body: sampleOverview({ github }) },
         'POST /api/admin/github': { body: { ok: true } },
       }),
     );
@@ -871,6 +1446,101 @@ describe('Tab 5: GitHub team management', () => {
         .find((c) => (c.body as Record<string, unknown>).action === 'remove');
       expect(removeCall?.body).toMatchObject({ action: 'remove', github_id: 4410 });
     });
+  });
+  it('shows a stable loading skeleton and never requests GET /api/admin/github', async () => {
+    const { calls, fetchMock } = mockHost(adminBaseRoutes());
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/admin/overview') return new Promise<Response>(() => {});
+      return original(input, init);
+    });
+    renderAdmin('/admin?tab=github');
+    expect(await screen.findByText('正在加载 GitHub 团队信息…')).toBeInTheDocument();
+    expect(calls.some((call) => call.method === 'GET' && call.path === '/api/admin/github')).toBe(false);
+  });
+
+  it('reports overview read failures accurately', async () => {
+    mockHost(adminBaseRoutes({
+      '/api/admin/overview': { status: 500, body: { error: 'overview down' } },
+    }));
+    renderAdmin('/admin?tab=github');
+    expect(await screen.findByText(/读取管理员概览失败/)).toBeInTheDocument();
+    expect(screen.getByText(/overview down/)).toBeInTheDocument();
+  });
+
+  it('has an explicit empty state when the Host disables GitHub login', async () => {
+    mockHost({
+      'GET /api/web/bootstrap': { body: { github_enabled: false, github_username: null, github_bound: false } },
+    });
+    render(
+      <SessionProvider>
+        <ToastProvider>
+          <ConfirmProvider>
+            <GithubTab overview={null} overviewError={null} onRefreshOverview={() => {}} />
+          </ConfirmProvider>
+        </ToastProvider>
+      </SessionProvider>,
+    );
+    expect(await screen.findByText(/当前 Host 未启用 GitHub 登录/)).toBeInTheDocument();
+  });
+
+  it('shows the loading skeleton on the very first commit when no overview has arrived yet', () => {
+    window.__PROOFMESH_CONFIG__ = {
+      bootstrap: { github_enabled: true, github_username: 'ada', github_bound: true },
+    };
+    try {
+      /* Server render exercises the initial commit only (no effects, no fetching). */
+      const html = renderToString(
+        <SessionProvider>
+          <ToastProvider>
+            <ConfirmProvider>
+              <GithubTab overview={null} overviewError={null} onRefreshOverview={() => {}} />
+            </ConfirmProvider>
+          </ToastProvider>
+        </SessionProvider>,
+      );
+      expect(html).toContain('正在加载 GitHub 团队信息…');
+      expect(html).not.toContain('Host 未返回 GitHub 团队数据');
+    } finally {
+      delete window.__PROOFMESH_CONFIG__;
+    }
+  });
+
+  it('falls back to a clear empty state when the overview omits github', async () => {
+    mockHost(adminBaseRoutes({
+      '/api/admin/overview': { body: sampleOverview({ github: null }) },
+    }));
+    renderAdmin('/admin?tab=github');
+    expect(await screen.findByText(/Host 未返回 GitHub 团队数据/)).toBeInTheDocument();
+  });
+
+  it('keeps the rendered report when an overview refetch fails', async () => {
+    const github = {
+      deadline: null,
+      requests: [
+        { login: 'octocat', github_id: 583231, member_id: 'octo', roles: '["prover"]', request_id: 'req_7' },
+      ],
+      members: [],
+      legacy: [],
+      audit: [],
+    };
+    let overviewCalls = 0;
+    mockHost(adminBaseRoutes({
+      '/api/admin/overview': () => {
+        overviewCalls += 1;
+        return overviewCalls === 1
+          ? { body: sampleOverview({ github }) }
+          : { status: 500, body: { error: 'overview refresh failed' } };
+      },
+    }));
+    renderAdmin('/admin?tab=github');
+    expect(await screen.findByText('@octocat')).toBeInTheDocument();
+    const refreshButtons = screen.getAllByRole('button', { name: '刷新' });
+    fireEvent.click(refreshButtons[refreshButtons.length - 1]);
+    expect(await screen.findByText(/概览刷新失败/)).toBeInTheDocument();
+    expect(screen.getByText(/overview refresh failed/)).toBeInTheDocument();
+    expect(screen.getByText('@octocat')).toBeInTheDocument();
   });
 });
 

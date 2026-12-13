@@ -2383,11 +2383,6 @@ function getHealthEvents(ctx) {
   return send(ctx, 200, { events });
 }
 
-function getGithub(ctx) {
-  requireAdmin(ctx);
-  return send(ctx, 200, STATE.github);
-}
-
 function promoteGithubVerifier(ctx) {
   const me = requireAdmin(ctx);
   const { github_id, member_id, expected_roles } = ctx.body;
@@ -2811,7 +2806,10 @@ const ROUTES = [
   ['POST', /^\/api\/admin\/settings$/, postSettings],
   ['POST', /^\/api\/admin\/verifiers\/cooldown$/, postCooldown],
   ['GET', /^\/api\/admin\/verifiers\/health-events$/, getHealthEvents],
-  ['GET', /^\/api\/admin\/github$/, getGithub],
+  /* The Host exposes no GET /api/admin/github (the report comes from the admin
+     overview). Match the miss explicitly so the generic method-mismatch branch
+     does not answer 405 where the real Host answers 404. */
+  ['GET', /^\/api\/admin\/github$/, () => fail(404, 'not found')],
   ['POST', /^\/api\/admin\/github$/, postGithub],
   ['POST', /^\/api\/admin\/github\/promote-verifier$/, promoteGithubVerifier],
   ['POST', /^\/api\/admin\/explorations\/(\d+)\/candidates\/(\d+)\/adopt$/, postAdopt],
