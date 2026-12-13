@@ -27,6 +27,37 @@ const DEFAULT_TIER_LABELS: Record<string, string> = {
   U: '未定级',
 };
 
+function QueueDependencyStatus({ row }: { row: QueueItem }) {
+  const tags = [...new Set(row.solvability_tags ?? row.solvability?.tags ?? [])];
+  const hasReady = row.deps_ready !== undefined;
+  return (
+    <div className="queue-deps">
+      {hasReady ? (
+        <Badge tone={row.deps_ready ? 'flesh' : 'pit'}>{row.deps_ready ? '依赖就绪' : '等待前置'}</Badge>
+      ) : null}
+      {tags.length ? (
+        <details className="queue-deps-details">
+          <summary
+            title={tags.join(' · ')}
+            aria-label={`查看全部 ${tags.length} 项依赖状态`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <span className="queue-deps-count">{tags.length} 项状态</span>
+          </summary>
+          <div className="queue-deps-popover">
+            {tags.map((tag) => (
+              <Badge key={tag} tone={solvabilityTagTone(tag)}>
+                {tag}
+              </Badge>
+            ))}
+          </div>
+        </details>
+      ) : null}
+      {!hasReady && tags.length === 0 ? <span className="muted">—</span> : null}
+    </div>
+  );
+}
+
 export function ModelsTab({ snapshot }: { snapshot: LiveSnapshot | null }) {
   return (
     <div className="tab-section">
@@ -295,20 +326,7 @@ function DispatchQueueSection() {
       {
         key: 'deps',
         header: '依赖状态',
-        render: (row) => (
-          <div className="badge-group">
-            {row.deps_ready !== undefined ? (
-              <Badge tone={row.deps_ready ? 'flesh' : 'pit'}>
-                {row.deps_ready ? '依赖就绪' : '等待前置'}
-              </Badge>
-            ) : null}
-            {(row.solvability_tags ?? row.solvability?.tags ?? []).map((tag) => (
-              <Badge key={tag} tone={solvabilityTagTone(tag)}>
-                {tag}
-              </Badge>
-            ))}
-          </div>
-        ),
+        render: (row) => <QueueDependencyStatus row={row} />,
       },
       {
         key: 'leased',
