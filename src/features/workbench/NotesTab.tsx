@@ -2,36 +2,32 @@
 
 import { useState, type FormEvent } from 'react';
 import { errorMessage } from '@/api/client';
-import { commands, reads } from '@/api/endpoints';
-import type { TaskDetail, TaskNote, TaskNotesResponse } from '@/api/types';
+import { commands } from '@/api/endpoints';
+import type { TaskDetail, TaskNote } from '@/api/types';
 import { Badge, useToast } from '@/components/ui';
 import { MarkdownBody, MarkdownEditor } from '@/components/MarkdownPreview';
-import { useQuery } from '@/core/hooks';
+import type { QueryResult } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import {
   NOTE_KIND_OPTIONS,
   formatTimestamp,
   isVerifierOnlyRoles,
   noteKindMeta,
-  unwrapNotes,
 } from './utils';
 
 export interface NotesTabProps {
   task: TaskDetail;
+  query: QueryResult<TaskNote[]>;
   onJumpNode: (nodeId: string) => void;
   onNotePosted: () => void;
 }
 
-export function NotesTab({ task, onJumpNode, onNotePosted }: NotesTabProps) {
-  const { client, authEpoch, connected, isPlanner, isAdmin, roles } = useSession();
+export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProps) {
+  const { client, connected, isPlanner, isAdmin, roles } = useSession();
   const toast = useToast();
 
-  const { data, error, loading, refresh } = useQuery<TaskNotesResponse | TaskNote[]>({
-    key: `wb-notes:${task.task_id}:${authEpoch}`,
-    fetcher: (signal) => reads.taskNotes(client, task.task_id, signal),
-  });
-
-  const notes = data ? unwrapNotes(data) : task.recent_notes ?? [];
+  const { data, error, loading, refresh } = query;
+  const notes = data ?? task.recent_notes ?? [];
   const canPost = connected && !isVerifierOnlyRoles(roles);
   const canBroadcast = isPlanner || isAdmin;
 
@@ -62,7 +58,6 @@ export function NotesTab({ task, onJumpNode, onNotePosted }: NotesTabProps) {
       setEditorRevision((value) => value + 1);
       setNodeId('');
       toast.show('笔记已发布', { tone: 'success' });
-      refresh();
       onNotePosted();
     } catch (caught) {
       setFormError(errorMessage(caught));
@@ -75,22 +70,25 @@ export function NotesTab({ task, onJumpNode, onNotePosted }: NotesTabProps) {
     <div className="split" data-ratio="wide-start">
       <section className="card stack" aria-label="笔记与公告时间线">
         <div className="section-head">
-          <h2>时间线（{notes.length}）</h2>
+          <h2>{data ? `时间线（${data.length}）` : '时间线'}</h2>
           <button type="button" className="button button-small button-quiet" onClick={refresh} disabled={loading}>
             {loading ? '刷新中…' : '刷新'}
           </button>
         </div>
 
-        {error && notes.length === 0 ? (
+        {error ? (
           <div className="empty-state" role="alert">
             <p>读取笔记失败：{errorMessage(error)}</p>
             <button type="button" className="button button-small" onClick={refresh}>
               重试
             </button>
           </div>
-        ) : notes.length === 0 ? (
+        ) : null}
+        {!data && notes.length > 0 ? <p className="hint">仅显示任务摘要中的近期笔记。</p> : null}
+        {data && notes.length === 0 ? (
           <div className="empty">该任务暂无笔记或规划广播。</div>
-        ) : (
+        ) : null}
+        {notes.length > 0 ? (
           <ol className="wb-timeline">
             {notes.map((note) => {
               const kindMeta = noteKindMeta(note.kind);
@@ -119,7 +117,7 @@ export function NotesTab({ task, onJumpNode, onNotePosted }: NotesTabProps) {
               );
             })}
           </ol>
-        )}
+        ) : null}
       </section>
 
       <section className="card stack" aria-label="发布新笔记">

@@ -273,13 +273,12 @@ export const commands = {
   updatePolicy: (api: Writer, taskId: string, body: TaskPolicyBody) =>
     api.post<TaskPolicyResult>(paths.taskPolicy(taskId), body),
   /** MCP over HTTP (`tools/call`), e.g. `verify_draft`, `set_node_dispatch`. */
-  callMcpTool: (api: Writer, name: string, args: Json) =>
-    api.post<McpCallResponse>(paths.mcp(), {
-      jsonrpc: '2.0',
-      id: ++mcpRequestId,
-      method: 'tools/call',
-      params: { name, arguments: args },
-    }),
+  callMcpTool: (api: Writer, name: string, args: Json, signal?: Signal) =>
+    api.post<McpCallResponse>(
+      paths.mcp(),
+      { jsonrpc: '2.0', id: ++mcpRequestId, method: 'tools/call', params: { name, arguments: args } },
+      { signal },
+    ),
 
   /* admin console */
   setMaintenance: (api: Writer, enabled: boolean) => api.post<MaintenanceState>(paths.adminMaintenance(), { enabled }),

@@ -5,22 +5,25 @@ import { errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { ProposalRow, TaskDetail, TaskPolicyBody } from '@/api/types';
 import { Badge, LeanCode, Modal, useToast } from '@/components/ui';
+import type { QueryResult } from '@/core/hooks';
 import { canApproveProposals, useSession } from '@/core/session';
 import { checkLabel, isGoldbachGapId, parseListInput } from './utils';
 
 export interface ProposalsPolicyTabProps {
   task: TaskDetail;
+  proposals: ProposalRow[] | null;
+  query: QueryResult<ProposalRow[]>;
   canManage: boolean;
   onJumpNode: (nodeId: string) => void;
   onMutated: () => void;
 }
 
-export function ProposalsPolicyTab({ task, canManage, onJumpNode, onMutated }: ProposalsPolicyTabProps) {
+export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNode, onMutated }: ProposalsPolicyTabProps) {
   const { client, health, isAdmin } = useSession();
   const toast = useToast();
 
-  const canApprove = canManage && canApproveProposals(health);
-  const proposals = task.pending_proposals ?? [];
+  // The list-only MCP response omits the child specifications needed for review.
+  const canApprove = Boolean(task.pending_proposals) && canManage && canApproveProposals(health);
 
   /* Proposal review modal state */
   const [reviewTarget, setReviewTarget] = useState<{ proposal: ProposalRow; decision: 'approve' | 'reject' } | null>(
@@ -183,14 +186,23 @@ export function ProposalsPolicyTab({ task, canManage, onJumpNode, onMutated }: P
       <section className="card stack" aria-label="待审批重规划提案">
         <div className="section-head">
           <div className="cluster">
-            <h2>重规划提案（{proposals.length}）</h2>
-            {proposals.length > 0 && !canApprove ? (
-              <Badge tone="muted">当前账号为只读查看</Badge>
+            <h2>待审批重规划提案{proposals ? `（${proposals.length}）` : null}</h2>
+            {proposals && proposals.length > 0 && !canApprove ? (
+              <Badge tone="muted">{task.pending_proposals ? '当前账号为只读查看' : '仅提供提案摘要'}</Badge>
             ) : null}
           </div>
         </div>
 
-        {proposals.length === 0 ? (
+        {!proposals ? (
+          query.error ? (
+            <div className="empty-state" role="alert">
+              <p>读取待审批提案失败：{errorMessage(query.error)}</p>
+              <button type="button" className="button button-small" onClick={query.refresh}>重试</button>
+            </div>
+          ) : (
+            <p className="hint">{query.loading ? '正在加载待审批提案…' : '任务详情未提供待审批提案列表。'}</p>
+          )
+        ) : proposals.length === 0 ? (
           <div className="empty">当前任务没有待审批的重规划提案。</div>
         ) : (
           <div className="stack">
@@ -207,7 +219,7 @@ export function ProposalsPolicyTab({ task, canManage, onJumpNode, onMutated }: P
                       目标节点 {proposal.target_node_id}
                     </button>
                     <Badge tone="flesh">
-                      提案人 {proposal.proposer_member} · {proposal.proposer_tier}
+                      提案人 {proposal.proposer_member}{proposal.proposer_tier ? ` · ${proposal.proposer_tier}` : null}
                     </Badge>
                     {proposal.glue_check ? (
                       <Badge tone="skin">胶水：{checkLabel(proposal.glue_check)}</Badge>

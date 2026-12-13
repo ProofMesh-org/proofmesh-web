@@ -462,9 +462,9 @@ export interface ProposalRow {
   proposal_id: string;
   target_node_id: string;
   proposer_member: string;
-  proposer_tier: string;
-  keep_children: string[];
-  child_specs: ChildSpec[];
+  proposer_tier?: string;
+  keep_children?: string[];
+  child_specs?: ChildSpec[];
   rationale: string;
   glue_check?: string | null;
 }
@@ -500,8 +500,8 @@ export interface TaskDetail extends TaskListItem {
   merge_version?: number | null;
   nodes: NodeRow[];
   shared_prelude?: string | null;
-  pending_proposals: ProposalRow[];
-  recent_notes: TaskNote[];
+  pending_proposals?: ProposalRow[];
+  recent_notes?: TaskNote[];
   exploration?: ExplorationSettings;
   /** Planner/admin only. */
   merged_source?: string | null;

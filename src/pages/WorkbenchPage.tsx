@@ -7,8 +7,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
-import { reads } from '@/api/endpoints';
-import type { TaskDetail, TaskListItem } from '@/api/types';
+import { commands, mcpToolResult, reads } from '@/api/endpoints';
+import type { ProposalRow, TaskDetail, TaskListItem } from '@/api/types';
 import { CopyButton } from '@/components/CopyButton';
 import { Badge, LeanCode, SubTabs, subTabPanelProps, type SubTab } from '@/components/ui';
 import { formatInteger } from '@/core/format';
@@ -30,6 +30,7 @@ import {
   isVerifierOnlyRoles,
   taskProgress,
   taskStatusMeta,
+  unwrapNotes,
 } from '@/features/workbench/utils';
 import '@/styles/workbench.css';
 
@@ -82,7 +83,37 @@ export function WorkbenchPage() {
   });
 
   const tasks = tasksQuery.data ?? [];
-  const task = taskQuery.data;
+  const task = taskQuery.data?.task_id === taskId ? taskQuery.data : null;
+
+  // Keep the last loaded counts when switching tabs, but only fetch the visible list.
+  const listKey = canLoadWorkbench && task ? `${task.task_id}:${session.authEpoch}` : null;
+  const notesQuery = useQuery({
+    key: listKey && `wb-notes:${listKey}`,
+    enabled: activeTab === 'notes',
+    fetcher: async (signal) => unwrapNotes(await reads.taskNotes(session.client, taskId!, signal)),
+  });
+  const explorationsQuery = useQuery({
+    key: listKey && `wb-explorations:${listKey}`,
+    enabled: activeTab === 'explorations',
+    fetcher: (signal) => reads.taskExplorations(session.client, taskId!, { limit: 50 }, signal),
+  });
+  // Some Hosts omit the pending queue from the task overview.
+  const canListProposals = session.connected && (session.isPlanner || session.roles.includes('prover'));
+  const proposalsQuery = useQuery({
+    key: listKey && canListProposals && !task?.pending_proposals ? `wb-proposals:${listKey}` : null,
+    enabled: activeTab === 'proposals',
+    fetcher: async (signal) => {
+      const reply = await commands.callMcpTool(
+        session.client, 'list_replan_proposals', { task_id: taskId!, status: 'PENDING' }, signal,
+      );
+      const result = mcpToolResult<{ proposals: ProposalRow[] }>(reply);
+      if (!result || typeof result === 'string' || !Array.isArray(result.proposals)) {
+        throw new Error('Host 未返回待审批提案列表');
+      }
+      return result.proposals;
+    },
+  });
+  const pendingProposals = task?.pending_proposals ?? proposalsQuery.data;
 
   const canManage = useMemo(() => canManageTask(task, session), [task, session]);
   const isPlannerNonOwner = Boolean(task && session.isPlanner && !canManage);
@@ -108,27 +139,24 @@ export function WorkbenchPage() {
     setActiveTab('draft');
   }, []);
 
-  const refreshAll = useCallback(() => {
+  const refreshAll = () => {
     taskQuery.refresh();
     tasksQuery.refresh();
-  }, [taskQuery, tasksQuery]);
+    if (activeTab === 'notes') notesQuery.refresh();
+    if (activeTab === 'explorations') explorationsQuery.refresh();
+    if (activeTab === 'proposals') proposalsQuery.refresh();
+  };
 
-  const subTabs = useMemo<Array<SubTab<WorkbenchTabId>>>(() => {
-    const nodeCount = task?.nodes?.length ?? 0;
-    const noteCount = task?.recent_notes?.length ?? 0;
-    const proposalCount = task?.pending_proposals?.length ?? 0;
-    const pendingDecisions = task?.exploration?.pending_decisions;
-    return [
-      { id: 'tree', label: '证明树', count: nodeCount },
-      { id: 'merged', label: '合并证明' },
-      { id: 'notes', label: '笔记与公告', count: noteCount },
-      { id: 'proposals', label: '提案与策略', count: proposalCount },
-      { id: 'explorations', label: '探索工单', count: pendingDecisions && pendingDecisions > 0 ? pendingDecisions : undefined },
-      { id: 'verifications', label: '验证与贡献' },
-      { id: 'draft', label: '草稿验证' },
-      { id: 'toolkit', label: '工具库检索' },
-    ];
-  }, [task]);
+  const subTabs: Array<SubTab<WorkbenchTabId>> = [
+    { id: 'tree', label: '证明树', count: task?.nodes?.length ?? 0 },
+    { id: 'merged', label: '合并证明' },
+    { id: 'notes', label: '笔记与公告', count: notesQuery.data?.length },
+    { id: 'proposals', label: '提案与策略', count: pendingProposals?.length },
+    { id: 'explorations', label: '探索工单', count: explorationsQuery.data?.orders?.length },
+    { id: 'verifications', label: '验证与贡献' },
+    { id: 'draft', label: '草稿验证' },
+    { id: 'toolkit', label: '工具库检索' },
+  ];
 
   /* Wait for bootstrap before showing auth gate to avoid flashing (#66). */
   if (!session.bootstrapReady) {
@@ -274,12 +302,14 @@ export function WorkbenchPage() {
                 {activeTab === 'merged' ? <MergedProofTab task={task} /> : null}
 
                 {activeTab === 'notes' ? (
-                  <NotesTab task={task} onJumpNode={jumpToNode} onNotePosted={refreshAll} />
+                  <NotesTab task={task} query={notesQuery} onJumpNode={jumpToNode} onNotePosted={refreshAll} />
                 ) : null}
 
                 {activeTab === 'proposals' ? (
                   <ProposalsPolicyTab
                     task={task}
+                    proposals={pendingProposals}
+                    query={proposalsQuery}
                     canManage={canManage}
                     onJumpNode={jumpToNode}
                     onMutated={refreshAll}
@@ -287,7 +317,7 @@ export function WorkbenchPage() {
                 ) : null}
 
                 {activeTab === 'explorations' ? (
-                  <ExplorationsTab task={task} onJumpNode={jumpToNode} onAdopted={refreshAll} />
+                  <ExplorationsTab task={task} query={explorationsQuery} onJumpNode={jumpToNode} onAdopted={refreshAll} />
                 ) : null}
 
                 {activeTab === 'verifications' ? (

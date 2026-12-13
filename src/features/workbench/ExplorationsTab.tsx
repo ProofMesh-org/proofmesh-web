@@ -2,16 +2,17 @@
 
 import { useMemo, useState } from 'react';
 import { errorMessage } from '@/api/client';
-import { commands, reads } from '@/api/endpoints';
+import { commands } from '@/api/endpoints';
 import type { ExplorationEvent, ExplorationFeed, TaskDetail } from '@/api/types';
 import { Badge, useConfirm, useToast } from '@/components/ui';
 import { formatInteger } from '@/core/format';
-import { useQuery } from '@/core/hooks';
+import type { QueryResult } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import { stripUntrustedDelimiter } from './utils';
 
 export interface ExplorationsTabProps {
   task: TaskDetail;
+  query: QueryResult<ExplorationFeed>;
   onJumpNode: (nodeId: string) => void;
   onAdopted: () => void;
 }
@@ -31,18 +32,15 @@ function candidatePayload(event: ExplorationEvent, delimiter?: string): string |
   return null;
 }
 
-export function ExplorationsTab({ task, onJumpNode, onAdopted }: ExplorationsTabProps) {
-  const { client, authEpoch, isAdmin } = useSession();
+export function ExplorationsTab({ task, query, onJumpNode, onAdopted }: ExplorationsTabProps) {
+  const { client, isAdmin } = useSession();
   const confirm = useConfirm();
   const toast = useToast();
 
   const [selectedWorkId, setSelectedWorkId] = useState<number | null>(null);
   const [adoptingKey, setAdoptingKey] = useState<string | null>(null);
 
-  const { data, error, loading, refresh } = useQuery<ExplorationFeed>({
-    key: `wb-explorations:${task.task_id}:${authEpoch}`,
-    fetcher: (signal) => reads.taskExplorations(client, task.task_id, { limit: 50 }, signal),
-  });
+  const { data, error, loading, refresh } = query;
 
   const orders = data?.orders ?? [];
   const events = data?.events ?? [];
@@ -75,7 +73,6 @@ export function ExplorationsTab({ task, onJumpNode, onAdopted }: ExplorationsTab
     try {
       await commands.adoptCandidate(client, event.work_id, candidateId);
       toast.show(`已采纳工单 #${event.work_id} 的候选 #${candidateId}`, { tone: 'success' });
-      refresh();
       onAdopted();
     } catch (caught) {
       toast.show(errorMessage(caught), { tone: 'error' });
@@ -125,7 +122,7 @@ export function ExplorationsTab({ task, onJumpNode, onAdopted }: ExplorationsTab
             <dt>工单 / 事件</dt>
             <dd>
               <span className="stat-value">
-                {formatInteger(orders.length)} / {formatInteger(events.length)}
+                {data ? `${formatInteger(orders.length)} / ${formatInteger(events.length)}` : '—'}
               </span>
             </dd>
           </div>
@@ -139,6 +136,8 @@ export function ExplorationsTab({ task, onJumpNode, onAdopted }: ExplorationsTab
             重试
           </button>
         </section>
+      ) : !data ? (
+        <div className="card skeleton-card" aria-busy="true" />
       ) : (
         <div className="split" data-ratio="wide-start">
           {/* Orders */}
