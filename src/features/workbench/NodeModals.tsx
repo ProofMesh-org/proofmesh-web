@@ -77,6 +77,7 @@ export function GuidanceModal({
 
   return (
     <Modal
+      key={nodeId}
       open={open && Boolean(node)}
       onClose={onClose}
       title={node ? `数学指引 · ${node.node_id}` : '数学指引'}

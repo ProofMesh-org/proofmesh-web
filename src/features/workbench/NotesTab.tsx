@@ -38,6 +38,7 @@ export function NotesTab({ task, onJumpNode, onNotePosted }: NotesTabProps) {
   const [kind, setKind] = useState('proof_idea');
   const [nodeId, setNodeId] = useState('');
   const [content, setContent] = useState('');
+  const [editorRevision, setEditorRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
 
@@ -58,6 +59,7 @@ export function NotesTab({ task, onJumpNode, onNotePosted }: NotesTabProps) {
         content: trimmed,
       });
       setContent('');
+      setEditorRevision((value) => value + 1);
       setNodeId('');
       toast.show('笔记已发布', { tone: 'success' });
       refresh();
@@ -171,6 +173,7 @@ export function NotesTab({ task, onJumpNode, onNotePosted }: NotesTabProps) {
                 内容 *
               </label>
               <MarkdownEditor
+                key={editorRevision}
                 idPrefix="wb-note"
                 ariaLabel="笔记 Markdown 编辑"
                 textareaId="wb-note-content"
