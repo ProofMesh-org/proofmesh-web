@@ -445,7 +445,7 @@ describe('monitor models & dispatch tab', () => {
                   active_leased_in_task: 1,
                   difficulty: 'normal',
                   min_tier: 'B',
-                  solvability_tags: ['依赖就绪'],
+                  solvability_tags: ['依赖就绪', 'missing_signature_indexes', 'catalogue_paused', 'very_long_solvability_tag_name'],
                 },
               ],
             },
@@ -516,6 +516,12 @@ describe('monitor models & dispatch tab', () => {
 
     const { container } = renderMonitorIsolated('/monitor?tab=models');
     expect(await screen.findByText('L-q-01')).toBeInTheDocument();
+    expect(screen.getAllByText('依赖就绪')[0]).toBeVisible();
+    expect(screen.getByText('4 项状态')).toBeVisible();
+    expect(screen.queryByText('missing_signature_indexes')).not.toBeVisible();
+    fireEvent.click(screen.getByText('4 项状态'));
+    expect(screen.getByText('missing_signature_indexes')).toBeVisible();
+    expect(screen.getByText('very_long_solvability_tag_name')).toBeVisible();
     expect(await screen.findByText('验证节点 #1')).toBeInTheDocument();
     expect(screen.getByText('验证节点 #2')).toBeInTheDocument();
     expect(screen.getByText('16 核 · 32 GiB 内存')).toBeInTheDocument();
