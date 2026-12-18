@@ -338,4 +338,62 @@ describe('ProjectsPage #725 entry', () => {
     expect(screen.getByRole('button', { name: '清理令牌' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '重新读取' })).toBeInTheDocument();
   });
+
+  it('gates verifier-only tokens without requesting /api/research/projects', async () => {
+    writeStoredToken('tok-verifier');
+    const { calls } = mockHost(
+      authRoutes({
+        'GET /api/health': {
+          status: 200,
+          body: { ok: true, role: 'verifier', roles: ['draft_verifier'], member_id: 'v-1', version: '3.3.0' },
+        },
+      }),
+    );
+    renderProjects();
+    expect(await screen.findByText(/验证节点|verifier/i)).toBeInTheDocument();
+    expect(calls.some((call) => call.path === '/api/research/projects')).toBe(false);
+  });
+
+  it('keeps rendering the loaded catalog while revalidating on visibilitychange', async () => {
+    writeStoredToken('tok-prover');
+    let resolveReload!: (res: Response) => void;
+    const reloadPromise = new Promise<Response>((resolve) => {
+      resolveReload = resolve;
+    });
+    let catalogCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === '/api/health') {
+          return new Response(JSON.stringify({ ok: true, role: 'prover', roles: ['prover'], member_id: 'ada', version: '3.3.0' }), { status: 200 });
+        }
+        if (url.pathname === '/api/web/bootstrap') {
+          return new Response(JSON.stringify({ github_enabled: false, tokenless_workbench: false }), { status: 200 });
+        }
+        if (url.pathname === '/api/runtime') {
+          return new Response(JSON.stringify({ github_login: false, version: '3.3.0' }), { status: 200 });
+        }
+        if (url.pathname === '/api/research/projects') {
+          catalogCalls += 1;
+          if (catalogCalls === 1) {
+            return new Response(JSON.stringify(catalog), { status: 200 });
+          }
+          return reloadPromise;
+        }
+        return new Response(JSON.stringify({ error: 'not found' }), { status: 404 });
+      }),
+    );
+
+    renderProjects();
+    expect(await screen.findByText('ProofMesh #725 · Parity-Lab 1218')).toBeInTheDocument();
+
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(catalogCalls).toBe(2));
+    expect(screen.getByText('ProofMesh #725 · Parity-Lab 1218')).toBeInTheDocument();
+    expect(screen.queryByText('正在读取项目目录…')).not.toBeInTheDocument();
+
+    resolveReload(new Response(JSON.stringify(catalog), { status: 200 }));
+  });
 });

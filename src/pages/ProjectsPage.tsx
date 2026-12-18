@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import { WorkbenchAuthGate } from '@/features/workbench/AuthGate';
+import { isVerifierOnlyRoles } from '@/features/workbench/utils';
 
 function followKey(host: string, memberId: string | null): string {
   const identity = memberId === null ? 'host' : encodeURIComponent(memberId);
@@ -156,6 +157,7 @@ function ProjectCard({
 
 export function ProjectsPage() {
   const session = useSession();
+  const verifierOnly = session.connected && isVerifierOnlyRoles(session.roles);
   const identityReady = session.connected && session.health !== null;
   const memberId = identityReady ? session.memberId : null;
   const host = typeof window === 'undefined' ? 'no-window' : window.location.host;
@@ -177,16 +179,16 @@ export function ProjectsPage() {
     return readFollowed(followStorageKey);
   }, [followStorageKey, followedState]);
   const query = useQuery<ResearchProjectCatalog>({
-    key: identityReady ? `research-projects:${memberId ?? 'host'}:${session.authEpoch}` : null,
-    enabled: identityReady,
+    key: identityReady && !verifierOnly ? `research-projects:${memberId ?? 'host'}:${session.authEpoch}` : null,
+    enabled: identityReady && !verifierOnly,
     fetcher: (signal) => reads.researchProjects(session.client, signal),
   });
 
-  if (!session.connected) {
+  if (!session.connected || verifierOnly) {
     return (
       <div className="section">
         <h1>研究项目 / #725</h1>
-        <WorkbenchAuthGate />
+        <WorkbenchAuthGate verifierOnly={verifierOnly} />
       </div>
     );
   }
@@ -254,7 +256,7 @@ export function ProjectsPage() {
       </div>
     );
   }
-  if (query.loading || (query.data === null && !query.error)) {
+  if ((query.loading && !query.data) || (query.data === null && !query.error)) {
     return (
       <div className="section">
         <h1>研究项目 / #725</h1>
