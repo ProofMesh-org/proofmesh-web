@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
 import { readStoredToken, writeStoredToken } from '../src/core/session';
 import type { ResearchProjectCatalog } from '../src/api/types';
-import { mockHost } from './helpers';
+import { mockHost, type Route } from './helpers';
 
 const project = {
   project_id: 'parity-725',
@@ -43,7 +43,7 @@ const catalog: ResearchProjectCatalog = {
   projects: [project],
 };
 
-function authRoutes(extra: Record<string, unknown> = {}) {
+function authRoutes(extra: Record<string, Route> = {}): Record<string, Route> {
   return {
     'GET /api/web/bootstrap': { body: { github_enabled: false, tokenless_workbench: false } },
     'GET /api/health': {
@@ -160,5 +160,127 @@ describe('ProjectsPage #725 entry', () => {
     );
     renderProjects();
     expect(await screen.findByText('当前没有可见的研究项目')).toBeInTheDocument();
+  });
+
+  it('waits for delayed /api/health, loads the resolved member scope, and never writes anonymous', async () => {
+    const host = window.location.host;
+    const adaKey = `proofmesh:research-projects:follow:${host}:ada`;
+    const anonKey = `proofmesh:research-projects:follow:${host}:anonymous`;
+    localStorage.setItem(adaKey, JSON.stringify(['parity-725']));
+    writeStoredToken('tok-ada');
+
+    let resolveHealth!: (res: Response) => void;
+    const healthPromise = new Promise<Response>((resolve) => {
+      resolveHealth = resolve;
+    });
+    const requested: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        requested.push(url.pathname);
+        if (url.pathname === '/api/health') return healthPromise;
+        if (url.pathname === '/api/web/bootstrap') {
+          return new Response(JSON.stringify({ github_enabled: false, tokenless_workbench: false }), { status: 200 });
+        }
+        if (url.pathname === '/api/runtime') {
+          return new Response(JSON.stringify({ github_login: false, version: '3.3.0' }), { status: 200 });
+        }
+        if (url.pathname === '/api/research/projects') {
+          return new Response(JSON.stringify(catalog), { status: 200 });
+        }
+        return new Response(JSON.stringify({ error: 'not found' }), { status: 404 });
+      }),
+    );
+
+    renderProjects();
+    expect(await screen.findByText('正在读取项目目录…')).toBeInTheDocument();
+    expect(requested).not.toContain('/api/research/projects');
+    expect(localStorage.getItem(anonKey)).toBeNull();
+
+    resolveHealth(
+      new Response(JSON.stringify({ ok: true, role: 'prover', roles: ['prover'], member_id: 'ada', version: '3.3.0' }), {
+        status: 200,
+      }),
+    );
+
+    const btn = await screen.findByRole('button', { name: '取消关注' });
+    expect(btn).toHaveAttribute('aria-pressed', 'true');
+    expect(localStorage.getItem(anonKey)).toBeNull();
+    expect(document.querySelector(`[data-follow-scope="${adaKey}"]`)).not.toBeNull();
+  });
+
+  it('restores a member follow preference after remounting the page', async () => {
+    writeStoredToken('tok-prover');
+    mockHost(authRoutes());
+    const first = renderProjects();
+    fireEvent.click(await screen.findByRole('button', { name: '关注' }));
+    const adaKey = `proofmesh:research-projects:follow:${window.location.host}:ada`;
+    await waitFor(() => expect(localStorage.getItem(adaKey)).toBe(JSON.stringify(['parity-725'])));
+    first.unmount();
+
+    renderProjects();
+    const restored = await screen.findByRole('button', { name: '取消关注' });
+    expect(restored).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('isolates follow state across an in-route A to B member switch without overwriting B', async () => {
+    const host = window.location.host;
+    const adaKey = `proofmesh:research-projects:follow:${host}:ada`;
+    const bobKey = `proofmesh:research-projects:follow:${host}:bob`;
+    const anonKey = `proofmesh:research-projects:follow:${host}:anonymous`;
+    const secondProject = { ...project, project_id: 'beta-2', display_name: 'Beta Project' };
+    const twoCatalog: ResearchProjectCatalog = { ...catalog, projects: [project, secondProject] };
+    localStorage.setItem(adaKey, JSON.stringify(['parity-725']));
+    writeStoredToken('tok-ada');
+
+    mockHost(
+      authRoutes({
+        'GET /api/research/projects': { body: twoCatalog },
+        'GET /api/health': (init) => {
+          const auth = new Headers(init?.headers).get('Authorization');
+          const memberId = auth === 'Bearer tok-bob' ? 'bob' : 'ada';
+          return { body: { ok: true, role: 'prover', roles: ['prover'], member_id: memberId, version: '3.3.0' } };
+        },
+      }),
+    );
+
+    renderProjects();
+    const buttonsAda = await screen.findAllByRole('button', { name: /关注/ });
+    expect(buttonsAda.map((b) => b.textContent)).toEqual(['取消关注', '关注']);
+
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    const tokenInput = await screen.findByLabelText('成员访问令牌');
+    fireEvent.change(tokenInput, { target: { value: 'tok-bob' } });
+    fireEvent.submit(tokenInput.closest('form')!);
+
+    await waitFor(() => {
+      expect(document.querySelector(`[data-follow-scope="${bobKey}"]`)).not.toBeNull();
+    });
+    const buttonsBob = screen.getAllByRole('button', { name: /关注/ });
+    expect(buttonsBob.map((b) => b.textContent)).toEqual(['关注', '关注']);
+
+    fireEvent.click(buttonsBob[1]);
+    await waitFor(() => expect(localStorage.getItem(bobKey)).toBe(JSON.stringify(['beta-2'])));
+    expect(localStorage.getItem(adaKey)).toBe(JSON.stringify(['parity-725']));
+    expect(localStorage.getItem(anonKey)).toBeNull();
+  });
+
+  it('scopes authenticated host credentials with null member_id under host instead of anonymous', async () => {
+    const host = window.location.host;
+    const hostKey = `proofmesh:research-projects:follow:${host}:host`;
+    const anonKey = `proofmesh:research-projects:follow:${host}:anonymous`;
+    writeStoredToken('tok-host');
+    mockHost(
+      authRoutes({
+        'GET /api/health': {
+          body: { ok: true, role: 'planner', roles: ['planner'], member_id: null, version: '3.3.0' },
+        },
+      }),
+    );
+    renderProjects();
+    fireEvent.click(await screen.findByRole('button', { name: '关注' }));
+    await waitFor(() => expect(localStorage.getItem(hostKey)).toBe(JSON.stringify(['parity-725'])));
+    expect(localStorage.getItem(anonKey)).toBeNull();
   });
 });

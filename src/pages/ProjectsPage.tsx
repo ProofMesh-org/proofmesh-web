@@ -5,7 +5,7 @@
  * preference and never starts a model call, claim or background loop.
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
 import { reads } from '@/api/endpoints';
@@ -15,14 +15,14 @@ import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import { WorkbenchAuthGate } from '@/features/workbench/AuthGate';
 
-function followKey(memberId: string | null): string {
-  const scope = typeof window === 'undefined' ? 'no-window' : window.location.host;
-  return `proofmesh:research-projects:follow:${scope}:${memberId ?? 'anonymous'}`;
+function followKey(host: string, memberId: string | null): string {
+  const identity = memberId === null ? 'host' : encodeURIComponent(memberId);
+  return `proofmesh:research-projects:follow:${host}:${identity}`;
 }
 
-function readFollowed(memberId: string | null): Set<string> {
+function readFollowed(storageKey: string): Set<string> {
   try {
-    const raw = window.localStorage.getItem(followKey(memberId));
+    const raw = window.localStorage.getItem(storageKey);
     const parsed: unknown = raw ? JSON.parse(raw) : [];
     return new Set(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []);
   } catch {
@@ -30,9 +30,9 @@ function readFollowed(memberId: string | null): Set<string> {
   }
 }
 
-function writeFollowed(memberId: string | null, followed: Set<string>): void {
+function writeFollowed(storageKey: string, followed: Set<string>): void {
   try {
-    window.localStorage.setItem(followKey(memberId), JSON.stringify([...followed]));
+    window.localStorage.setItem(storageKey, JSON.stringify([...followed]));
   } catch {
     /* Private mode can deny localStorage; following is best-effort only. */
   }
@@ -45,10 +45,12 @@ function statusLabel(status: ResearchProject['status']): string {
 function ProjectCard({
   project,
   followed,
+  followDisabled = false,
   onToggleFollow,
 }: {
   project: ResearchProject;
   followed: boolean;
+  followDisabled?: boolean;
   onToggleFollow: () => void;
 }) {
   const configured = project.binding_status === 'configured';
@@ -68,6 +70,7 @@ function ProjectCard({
           type="button"
           className={followed ? 'button button-small' : 'button button-small button-quiet'}
           aria-pressed={followed}
+          disabled={followDisabled}
           onClick={onToggleFollow}
         >
           {followed ? '取消关注' : '关注'}
@@ -150,14 +153,31 @@ function ProjectCard({
 
 export function ProjectsPage() {
   const session = useSession();
-  const memberId = session.memberId;
-  const [followed, setFollowed] = useState<Set<string>>(() => readFollowed(memberId));
+  const identityReady = session.connected && session.health !== null;
+  const memberId = identityReady ? session.memberId : null;
+  const host = typeof window === 'undefined' ? 'no-window' : window.location.host;
+  const followStorageKey = useMemo(
+    () => (identityReady ? followKey(host, memberId) : null),
+    [identityReady, host, memberId],
+  );
+  const [followedState, setFollowedState] = useState<{ scopeKey: string; ids: Set<string> } | null>(() =>
+    followStorageKey ? { scopeKey: followStorageKey, ids: readFollowed(followStorageKey) } : null,
+  );
+  useEffect(() => {
+    setFollowedState(
+      followStorageKey ? { scopeKey: followStorageKey, ids: readFollowed(followStorageKey) } : null,
+    );
+  }, [followStorageKey]);
+  const followed = useMemo(() => {
+    if (!followStorageKey) return new Set<string>();
+    if (followedState?.scopeKey === followStorageKey) return followedState.ids;
+    return readFollowed(followStorageKey);
+  }, [followStorageKey, followedState]);
   const query = useQuery<ResearchProjectCatalog>({
-    key: session.connected ? `research-projects:${memberId ?? ''}:${session.authEpoch}` : null,
-    enabled: session.connected,
+    key: identityReady ? `research-projects:${memberId ?? 'host'}:${session.authEpoch}` : null,
+    enabled: identityReady,
     fetcher: (signal) => reads.researchProjects(session.client, signal),
   });
-  const followStorageKey = useMemo(() => followKey(memberId), [memberId]);
 
   if (!session.connected) {
     return (
@@ -167,7 +187,7 @@ export function ProjectsPage() {
       </div>
     );
   }
-  if (!session.bootstrapReady || query.loading) {
+  if (!session.bootstrapReady || !identityReady || query.loading) {
     return (
       <div className="section">
         <h1>研究项目 / #725</h1>
@@ -191,11 +211,16 @@ export function ProjectsPage() {
   }
   const projects = query.data?.projects ?? [];
   const toggle = (projectId: string) => {
-    const next = new Set(followed);
+    if (!followStorageKey) return;
+    const base =
+      followedState?.scopeKey === followStorageKey
+        ? followedState.ids
+        : readFollowed(followStorageKey);
+    const next = new Set(base);
     if (next.has(projectId)) next.delete(projectId);
     else next.add(projectId);
-    setFollowed(next);
-    writeFollowed(memberId, next);
+    writeFollowed(followStorageKey, next);
+    setFollowedState({ scopeKey: followStorageKey, ids: next });
   };
   return (
     <div className="section">
@@ -227,12 +252,13 @@ export function ProjectsPage() {
               key={project.project_id}
               project={project}
               followed={followed.has(project.project_id)}
+              followDisabled={!followStorageKey}
               onToggleFollow={() => toggle(project.project_id)}
             />
           ))}
         </div>
       )}
-      <p className="hint" data-follow-scope={followStorageKey}>
+      <p className="hint" data-follow-scope={followStorageKey ?? undefined}>
         关注偏好按当前 Host 与成员身份保存在浏览器作用域；退出登录、切换身份或版本变化后需重新核对项目。
       </p>
     </div>
