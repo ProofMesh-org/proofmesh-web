@@ -235,8 +235,11 @@ function makeDeepTaskDetail(): TaskDetail {
 
 // Exercise the same fixtures with full and proof-free task overviews.
 function overviewRoutes(task: TaskDetail) {
-  const path = `GET /api/tasks/${task.task_id}`;
-  return { [path]: { body: task }, [`${path}?include_proofs=0`]: { body: task } };
+  const path = `GET /api/tasks/${task.task_id}?include_proofs=1`;
+  return {
+    [path]: { body: task },
+    [`GET /api/tasks/${task.task_id}?include_proofs=0`]: { body: task },
+  };
 }
 
 function authRoutes(
@@ -632,7 +635,7 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
 describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, explorations, verifications, draft, toolkit)', () => {
   it('loads planner source only when opening the proof tab on an overview-only Host', async () => {
     writeStoredToken('tok-admin');
-    const full = '/api/tasks/L-deep-tree-069';
+    const full = '/api/tasks/L-deep-tree-069?include_proofs=1';
     const { calls } = mockHost(authRoutes('admin', {
       [full]: { body: { ...makeDeepTaskDetail(), merged_source: 'example : True := trivial' } },
     }));

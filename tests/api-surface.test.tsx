@@ -1,7 +1,7 @@
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { commands, mcpToolResult, paths, type Writer } from '../src/api/endpoints';
+import { commands, mcpToolResult, paths, reads, type Reader, type Writer } from '../src/api/endpoints';
 import type { McpCallResponse } from '../src/api/types';
 import { useSiteNotices } from '../src/core/notices';
 import { canApproveProposals, healthRoles, SessionProvider, useSession } from '../src/core/session';
@@ -84,6 +84,27 @@ describe('commands', () => {
     expect(() => mcpToolResult(flagged)).toThrow('bad draft');
     const failed: McpCallResponse = { jsonrpc: '2.0', id: 1, error: { code: -32602, message: 'invalid params' } };
     expect(() => mcpToolResult(failed)).toThrow('invalid params');
+  });
+});
+
+describe('task readers', () => {
+  it('requests proofs for the full task detail while keeping summaries proof-free', async () => {
+    const calls: Array<{ path: string; signal?: AbortSignal }> = [];
+    const reader: Reader = {
+      get: async <T,>(path: string, options?: { signal?: AbortSignal }) => {
+        calls.push({ path, signal: options?.signal });
+        return {} as T;
+      },
+    };
+    const controller = new AbortController();
+
+    await reads.task(reader, 'L-a/b ?中文', controller.signal);
+    await reads.taskSummary(reader, 'L-a/b ?中文', controller.signal);
+
+    expect(calls).toEqual([
+      { path: '/api/tasks/L-a%2Fb%20%3F%E4%B8%AD%E6%96%87?include_proofs=1', signal: controller.signal },
+      { path: '/api/tasks/L-a%2Fb%20%3F%E4%B8%AD%E6%96%87?include_proofs=0', signal: controller.signal },
+    ]);
   });
 });
 

@@ -240,7 +240,8 @@ export const reads = {
 
   /* tasks & workbench */
   tasks: (api: Reader, signal?: Signal) => api.get<TaskListItem[]>(paths.tasks(), { signal }),
-  task: (api: Reader, taskId: string, signal?: Signal) => api.get<TaskDetail>(paths.task(taskId), { signal }),
+  task: (api: Reader, taskId: string, signal?: Signal) =>
+    api.get<TaskDetail>(withQuery(paths.task(taskId), { include_proofs: 1 }), { signal }),
   taskSummary: (api: Reader, taskId: string, signal?: Signal) =>
     api.get<TaskDetail>(withQuery(paths.task(taskId), { include_proofs: 0 }), { signal }),
   taskMerged: (api: Reader, taskId: string, signal?: Signal) =>
