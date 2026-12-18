@@ -137,6 +137,9 @@ function ProjectCard({
       </div>
 
       <div className="cluster project-actions">
+        <Link className="button button-small button-primary" to={`/projects/${encodeURIComponent(project.project_id)}`}>
+          进入项目工作台
+        </Link>
         <Link className="button button-small" to="/workbench">回到工作台</Link>
         {configured && project.task_bindings[0] ? (
           <Link

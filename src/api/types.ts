@@ -1193,3 +1193,64 @@ export interface ResearchProjectCatalog {
   catalog_version: string[];
   projects: ResearchProject[];
 }
+
+/* #725 B-batch E1/E2: server-side closeout delivery ledger.
+ *
+ * Mirrors the Host `research_closeout` domain types (engine PR #827). Review
+ * actions and their status transitions are enforced by the Host; the web only
+ * offers the actions the ledger's state machine permits.
+ */
+export type CloseoutDeliveryStatus =
+  | 'delivered_pending_review'
+  | 'accepted'
+  | 'repair'
+  | 'disputed'
+  | 'retracted'
+  | string;
+
+export interface CloseoutDeliveryRecord {
+  delivery_id: number;
+  project_id: string;
+  task_id: string;
+  target_version: number;
+  direction: string;
+  input_fingerprint: string;
+  attempt_purpose: string;
+  work_id: number;
+  member_id: string;
+  instance_id: string;
+  epoch: number;
+  event_ids: number[];
+  status: CloseoutDeliveryStatus;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface CloseoutDeliveryEventRecord {
+  event_id: number;
+  delivery_id: number;
+  actor_member: string;
+  actor_role: string;
+  action: string;
+  note: string;
+  created_at: number;
+}
+
+export interface CloseoutDeliveryListResponse {
+  deliveries: CloseoutDeliveryRecord[];
+  scoped_to_member: boolean;
+}
+
+export type CloseoutDeliveryDecisionAction = 'accepted' | 'repair' | 'disputed' | 'retracted';
+
+export interface CloseoutDeliveryDecisionBody {
+  delivery_id: number;
+  epoch: number;
+  action: CloseoutDeliveryDecisionAction;
+  note?: string;
+}
+
+export interface CloseoutDeliveryDecisionResponse {
+  delivery: CloseoutDeliveryRecord;
+  events: CloseoutDeliveryEventRecord[];
+}
