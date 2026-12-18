@@ -258,7 +258,12 @@ describe('ProjectWorkbenchPage #725 E2', () => {
     await waitFor(() => {
       const posted = calls.filter((call) => call.path === '/api/research/closeout/deliveries/decision');
       expect(posted).toHaveLength(1);
-      expect(posted[0].body).toEqual({ delivery_id: 11, epoch: 2, action: 'accepted' });
+      expect(posted[0].body).toEqual({
+        delivery_id: 11,
+        epoch: 2,
+        action: 'accepted',
+        expected_status: 'delivered_pending_review',
+      });
     });
   });
 
@@ -272,7 +277,12 @@ describe('ProjectWorkbenchPage #725 E2', () => {
     await waitFor(() => {
       const posted = calls.filter((call) => call.path === '/api/research/closeout/deliveries/decision');
       expect(posted).toHaveLength(1);
-      expect(posted[0].body).toEqual({ delivery_id: 12, epoch: 3, action: 'retracted' });
+      expect(posted[0].body).toEqual({
+        delivery_id: 12,
+        epoch: 3,
+        action: 'retracted',
+        expected_status: 'repair',
+      });
     });
   });
 
@@ -447,6 +457,10 @@ describe('ProjectWorkbenchPage #725 E2', () => {
     expect(await screen.findByText(/当前交付回执列表已截断/)).toBeInTheDocument();
     expect(screen.getByText(/展开全文/)).toBeInTheDocument();
     expect((await screen.findAllByText(/停止新领取/)).length).toBeGreaterThan(0);
+    expect(
+      screen.getByText('项目已暂停/归档或绑定未启用，当前仅支持只读查看。'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '通过' })).not.toBeInTheDocument();
   });
 
   it('opens the WorkbenchPage explorations tab directly when ?tab=explorations is provided', async () => {
@@ -455,5 +469,149 @@ describe('ProjectWorkbenchPage #725 E2', () => {
     renderWorkspace('/workbench/L-task-a?tab=explorations');
     const tab = await screen.findByRole('tab', { name: /探索工单/ });
     expect(tab).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('allows resolving disputed deliveries to accepted or repair and sends expected_review_version', async () => {
+    writeStoredToken('tok-planner');
+    const { calls } = mockHost(
+      routes({
+        'GET /api/health': {
+          body: { ok: true, role: 'planner', roles: ['planner'], member_id: 'PlanA', version: '3.3.0' },
+        },
+        [`GET ${closeoutPath}`]: {
+          body: {
+            scoped_to_member: false,
+            has_more: false,
+            next_after_delivery_id: null,
+            deliveries: [
+              {
+                ...closeout.deliveries[0],
+                status: 'disputed',
+                review_version: 2,
+                direction_sha256: 'a'.repeat(64),
+              },
+            ],
+          },
+        },
+      }),
+    );
+    renderWorkspace();
+
+    expect(await screen.findByRole('button', { name: '通过' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '退修' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '争议' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '退修' }));
+    await waitFor(() => {
+      const posted = calls.filter((call) => call.path === '/api/research/closeout/deliveries/decision');
+      expect(posted).toHaveLength(1);
+      expect(posted[0].body).toEqual({
+        delivery_id: 11,
+        epoch: 2,
+        action: 'repair',
+        expected_status: 'disputed',
+        expected_review_version: 2,
+      });
+    });
+  });
+
+  it('hides closeout decision and retract buttons when project is archived or binding is disabled', async () => {
+    writeStoredToken('tok-planner');
+    const archivedCatalog: ResearchProjectCatalog = {
+      ...catalog,
+      projects: [{ ...project, status: 'archived' }],
+    };
+
+    mockHost(
+      routes({
+        'GET /api/health': {
+          body: { ok: true, role: 'planner', roles: ['planner'], member_id: 'ada', version: '3.3.0' },
+        },
+        'GET /api/research/projects': { body: archivedCatalog },
+      }),
+    );
+    const archivedView = renderWorkspace();
+    expect(
+      await screen.findByText('项目已暂停/归档或绑定未启用，当前仅支持只读查看。'),
+    ).toBeInTheDocument();
+    expect(await screen.findByText(/交付 #11/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '通过' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '退修' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '争议' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '撤回' })).not.toBeInTheDocument();
+    expect(screen.queryByText('已获授权复核')).not.toBeInTheDocument();
+    archivedView.unmount();
+
+    const disabledBindingCatalog: ResearchProjectCatalog = {
+      ...catalog,
+      projects: [
+        {
+          ...project,
+          task_bindings: [{ ...project.task_bindings[0], enabled: false }],
+        },
+      ],
+    };
+    mockHost(
+      routes({
+        'GET /api/health': {
+          body: { ok: true, role: 'planner', roles: ['planner'], member_id: 'ada', version: '3.3.0' },
+        },
+        'GET /api/research/projects': { body: disabledBindingCatalog },
+      }),
+    );
+    renderWorkspace();
+    expect(
+      await screen.findByText('项目已暂停/归档或绑定未启用，当前仅支持只读查看。'),
+    ).toBeInTheDocument();
+    expect(await screen.findByText(/交付 #12/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '通过' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '撤回' })).not.toBeInTheDocument();
+  });
+
+  it('loads additional closeout delivery pages via after_delivery_id cursor and deduplicates', async () => {
+    writeStoredToken('tok-planner');
+    const page2Path = `${closeoutPath}&after_delivery_id=12`;
+    const { calls } = mockHost(
+      routes({
+        'GET /api/health': {
+          body: { ok: true, role: 'planner', roles: ['planner'], member_id: 'PlanA', version: '3.3.0' },
+        },
+        [`GET ${closeoutPath}`]: {
+          body: {
+            ...closeout,
+            scoped_to_member: false,
+            has_more: true,
+            next_after_delivery_id: 12,
+          },
+        },
+        [`GET ${page2Path}`]: {
+          body: {
+            scoped_to_member: false,
+            has_more: false,
+            next_after_delivery_id: null,
+            deliveries: [
+              closeout.deliveries[1],
+              {
+                ...closeout.deliveries[0],
+                delivery_id: 15,
+                work_id: 9,
+                direction: 'C',
+                status: 'accepted',
+              },
+            ],
+          },
+        },
+      }),
+    );
+    renderWorkspace();
+
+    const loadMore = await screen.findByRole('button', { name: '加载更多交付回执' });
+    expect(screen.queryByText(/当前交付回执列表已截断/)).not.toBeInTheDocument();
+    fireEvent.click(loadMore);
+
+    expect(await screen.findByText(/交付 #15/)).toBeInTheDocument();
+    expect(screen.getAllByText(/交付 #12/)).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: '加载更多交付回执' })).not.toBeInTheDocument();
+    expect(calls.some((call) => call.path === page2Path)).toBe(true);
   });
 });

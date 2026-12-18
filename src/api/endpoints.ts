@@ -154,8 +154,12 @@ export const paths = {
   /* tasks & workbench */
   tasks: () => '/api/tasks',
   researchProjects: () => '/api/research/projects',
-  researchCloseoutDeliveries: (params: { project_id: string; task_id: string }) =>
-    withQuery('/api/research/closeout/deliveries', params),
+  researchCloseoutDeliveries: (params: {
+    project_id: string;
+    task_id: string;
+    after_delivery_id?: number;
+    limit?: number;
+  }) => withQuery('/api/research/closeout/deliveries', params),
   researchCloseoutDecision: () => '/api/research/closeout/deliveries/decision',
   task: (taskId: string) => `/api/tasks/${enc(taskId)}`,
   taskMerged: (taskId: string) => `${paths.task(taskId)}/merged`,
@@ -252,7 +256,7 @@ export const reads = {
     api.get<ResearchProjectCatalog>(paths.researchProjects(), { signal }),
   researchCloseoutDeliveries: (
     api: Reader,
-    params: { project_id: string; task_id: string },
+    params: { project_id: string; task_id: string; after_delivery_id?: number; limit?: number },
     signal?: Signal,
   ) =>
     api.get<CloseoutDeliveryListResponse>(paths.researchCloseoutDeliveries(params), { signal }),

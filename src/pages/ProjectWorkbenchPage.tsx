@@ -3,7 +3,7 @@
  * Ties the read-only project entry (PR #122) to the member's actual flow:
  * discover the project → see claimable/open work → learn how to claim via the
  * MCP client → inspect progress & evidence → review or retract closeout
- * deliveries through the Host's research-closeout ledger (engine PR #827).
+ * deliveries through the Host's research-closeout ledger (engine PR #834).
  *
  * The page never claims work on the member's behalf, never fabricates a
  * "claimable count" and hides nothing when a dependency is unavailable: the
@@ -11,12 +11,13 @@
  * own with a retryable notice.
  */
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, reads } from '@/api/endpoints';
 import type {
   CloseoutDeliveryDecisionAction,
+  CloseoutDeliveryDecisionBody,
   CloseoutDeliveryListResponse,
   CloseoutDeliveryRecord,
   ExplorationFeed,
@@ -66,6 +67,7 @@ function taskStatusLabel(status: string | undefined): string {
 /** Actions the Host ledger allows from the current status for a non-author. */
 function reviewActionsFor(status: string): CloseoutDeliveryDecisionAction[] {
   if (status === 'delivered_pending_review') return ['accepted', 'repair', 'disputed'];
+  if (status === 'disputed') return ['accepted', 'repair'];
   if (status === 'repair') return ['disputed'];
   return [];
 }
@@ -129,12 +131,14 @@ function CloseoutDeliveryRow({
   delivery,
   memberId,
   isAuthorizedReviewer,
+  writesAllowed,
   busyKey,
   onDecide,
 }: {
   delivery: CloseoutDeliveryRecord;
   memberId: string | null;
   isAuthorizedReviewer: boolean;
+  writesAllowed: boolean;
   busyKey: string | null;
   onDecide: (delivery: CloseoutDeliveryRecord, action: CloseoutDeliveryDecisionAction) => void;
 }) {
@@ -158,7 +162,7 @@ function CloseoutDeliveryRow({
         {delivery.attempt_purpose} · v{delivery.target_version} · <DirectionText value={delivery.direction} /> ·{' '}
         {formatClock(delivery.updated_at)}
       </span>
-      {memberId === null ? null : !isAuthor && !canReview ? (
+      {!writesAllowed || memberId === null ? null : !isAuthor && !canReview ? (
         <span className="hint">需授权复核角色或指定复核者处理</span>
       ) : actions.length === 0 ? (
         <span className="hint">{isAuthor ? '当前状态不可撤回' : '当前状态不可再复核'}</span>
@@ -175,8 +179,10 @@ function CloseoutDeliveryRow({
           </button>
         ))
       )}
-      {isAuthor ? <span className="hint">本人交付，不能自审</span> : null}
-      {!isAuthor && canReview && actions.length ? <span className="hint">已获授权复核</span> : null}
+      {writesAllowed && isAuthor ? <span className="hint">本人交付，不能自审</span> : null}
+      {writesAllowed && !isAuthor && canReview && actions.length ? (
+        <span className="hint">已获授权复核</span>
+      ) : null}
     </li>
   );
 }
@@ -191,6 +197,18 @@ function TaskWorkbenchSection({
   const session = useSession();
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [pagedCloseout, setPagedCloseout] = useState<{
+    base: CloseoutDeliveryListResponse;
+    deliveries: CloseoutDeliveryRecord[];
+    hasMore: boolean;
+    nextCursor: number | null;
+  } | null>(null);
+  const [loadingMoreFor, setLoadingMoreFor] = useState<CloseoutDeliveryListResponse | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<{
+    base: CloseoutDeliveryListResponse;
+    message: string;
+  } | null>(null);
+  const closeoutBaseRef = useRef<CloseoutDeliveryListResponse | null>(null);
   const allowsExploration = binding.allowed_work_types.includes('exploration');
   const allowsProof = binding.allowed_work_types.includes('proof');
   const claimableByPolicy = project.status === 'active' && binding.enabled;
@@ -257,16 +275,76 @@ function TaskWorkbenchSection({
     };
   }, [task]);
 
+  closeoutBaseRef.current = closeoutQuery.data;
+  const activePaged =
+    pagedCloseout && pagedCloseout.base === closeoutQuery.data ? pagedCloseout : null;
+  const deliveries = activePaged ? activePaged.deliveries : (closeoutQuery.data?.deliveries ?? []);
+  const hasMoreDeliveries = activePaged
+    ? activePaged.hasMore
+    : Boolean(closeoutQuery.data?.has_more);
+  const nextDeliveryCursor = activePaged
+    ? activePaged.nextCursor
+    : (closeoutQuery.data?.next_after_delivery_id ?? null);
+  const truncatedDeliveries = Boolean(closeoutQuery.data?.truncated);
+  const loadingMoreDeliveries =
+    loadingMoreFor !== null && loadingMoreFor === closeoutQuery.data;
+  const activeLoadMoreError =
+    loadMoreError && loadMoreError.base === closeoutQuery.data ? loadMoreError.message : null;
+
+  const loadMoreDeliveries = async () => {
+    const base = closeoutQuery.data;
+    if (!base || nextDeliveryCursor === null || loadingMoreDeliveries) return;
+    const cursor = nextDeliveryCursor;
+    const existing = deliveries;
+    setLoadingMoreFor(base);
+    setLoadMoreError(null);
+    try {
+      const next = await reads.researchCloseoutDeliveries(session.client, {
+        project_id: project.project_id,
+        task_id: binding.task_id,
+        after_delivery_id: cursor,
+      });
+      if (closeoutBaseRef.current !== base) return;
+      const seen = new Set(existing.map((item) => item.delivery_id));
+      const merged = [...existing];
+      for (const item of next.deliveries) {
+        if (!seen.has(item.delivery_id)) {
+          seen.add(item.delivery_id);
+          merged.push(item);
+        }
+      }
+      const rawNextCursor = next.next_after_delivery_id ?? null;
+      const advancingCursor =
+        next.has_more && rawNextCursor !== null && rawNextCursor > cursor ? rawNextCursor : null;
+      setPagedCloseout({
+        base,
+        deliveries: merged,
+        hasMore: Boolean(next.has_more),
+        nextCursor: advancingCursor,
+      });
+    } catch (error) {
+      if (closeoutBaseRef.current !== base) return;
+      setLoadMoreError({ base, message: errorMessage(error) });
+    } finally {
+      setLoadingMoreFor((current) => (current === base ? null : current));
+    }
+  };
+
   const decide = async (delivery: CloseoutDeliveryRecord, action: CloseoutDeliveryDecisionAction) => {
-    if (!session.memberId) return;
+    if (!session.memberId || !claimableByPolicy) return;
     setBusyKey(`${delivery.delivery_id}:${action}`);
     setActionError(null);
     try {
-      await commands.researchCloseoutDecision(session.client, {
+      const body: CloseoutDeliveryDecisionBody = {
         delivery_id: delivery.delivery_id,
         epoch: delivery.epoch,
         action,
-      });
+        expected_status: delivery.status,
+        ...(typeof delivery.review_version === 'number'
+          ? { expected_review_version: delivery.review_version }
+          : {}),
+      };
+      await commands.researchCloseoutDecision(session.client, body);
       closeoutQuery.refresh();
     } catch (error) {
       setActionError(errorMessage(error));
@@ -274,8 +352,6 @@ function TaskWorkbenchSection({
       setBusyKey(null);
     }
   };
-
-  const deliveries = closeoutQuery.data?.deliveries ?? [];
 
   return (
     <section className="card" aria-label={`项目任务 ${binding.task_id}`}>
@@ -515,8 +591,11 @@ function TaskWorkbenchSection({
       <div className="stack" data-gap="xs">
         <h3>交付复核</h3>
         <p className="hint">
-          复核数据来自服务端 closeout 账本（只列当前身份可见的回执）：仅授权复核角色（Planner/管理员）或指定复核者可对他人交付执行通过、退修或争议；作者只能撤回自己的交付；自审、越权与旧代次写入由 Host 拒绝。
+          复核数据来自服务端 closeout 账本（只列当前身份可见的回执）：仅授权复核角色（Planner/管理员）或指定复核者可对他人交付执行通过、退修或争议（争议可再裁定为通过或退修）；作者只能撤回自己的交付；自审、越权与旧代次/版本冲突写入由 Host 拒绝。
         </p>
+        {!claimableByPolicy ? (
+          <p className="hint">项目已暂停/归档或绑定未启用，当前仅支持只读查看。</p>
+        ) : null}
         {closeoutQuery.error ? (
           <div role="status" className="stack" data-gap="xs">
             <p>交付复核服务未启用或暂不可用：{closeoutDegradedMessage(closeoutQuery.error)}</p>
@@ -543,6 +622,7 @@ function TaskWorkbenchSection({
                   delivery={delivery}
                   memberId={session.memberId}
                   isAuthorizedReviewer={isAuthorizedReviewer}
+                  writesAllowed={claimableByPolicy}
                   busyKey={busyKey}
                   onDecide={decide}
                 />
@@ -550,7 +630,27 @@ function TaskWorkbenchSection({
             </ul>
           )
         ) : null}
-        {closeoutQuery.data?.truncated || closeoutQuery.data?.has_more ? (
+        {!closeoutQuery.error &&
+        closeoutQuery.data &&
+        hasMoreDeliveries &&
+        nextDeliveryCursor !== null ? (
+          <div className="cluster" style={{ flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
+            <button
+              type="button"
+              className="button button-small"
+              disabled={loadingMoreDeliveries}
+              onClick={() => void loadMoreDeliveries()}
+            >
+              {loadingMoreDeliveries ? '正在加载更多交付回执…' : '加载更多交付回执'}
+            </button>
+            {activeLoadMoreError ? (
+              <span role="alert" className="hint">
+                加载更多交付回执失败：{activeLoadMoreError}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+        {truncatedDeliveries || (hasMoreDeliveries && nextDeliveryCursor === null) ? (
           <p className="hint">当前交付回执列表已截断，仅展示部分记录；请通过服务端游标分页获取完整列表。</p>
         ) : null}
         {closeoutQuery.data?.scoped_to_member ? (

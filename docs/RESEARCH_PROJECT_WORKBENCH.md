@@ -28,15 +28,17 @@
 - **进度与证据**：显示任务状态、派发开关与节点统计，并提供直达任务工作台对应标签页的链接
   （证明树、`?tab=explorations`、`?tab=notes`、`?tab=merged`）。
 - **交付复核**：读取服务端 closeout 账本
-  `GET /api/research/closeout/deliveries?project_id=…&task_id=…`，逐条显示状态、成员、
-  work/epoch、尝试目的、方向摘要（长文本可展开）与更新时间；若返回 `truncated`/`has_more`
-  则显示截断提示。可执行的动作同时受账本状态机与复核权限门禁约束：
+  `GET /api/research/closeout/deliveries?project_id=…&task_id=…[&after_delivery_id=…&limit=…]`，逐条显示状态、成员、
+  work/epoch、尝试目的、方向摘要（长文本可展开）与更新时间；当服务端返回
+  `has_more=true` 且提供递增的 `next_after_delivery_id` 时，展示「加载更多交付回执」按钮按游标向后翻页并按
+  `delivery_id` 去重合并（若返回 `truncated=true` 或无有效游标则显示截断提示）。可执行的动作同时受账本状态机、项目/绑定状态与复核权限门禁约束：
+  - 项目非 `active`（已暂停/已归档）或绑定未启用（`enabled=false`）时：隐藏全部复核与撤回按钮，仅支持只读查看（与 Host `decide_delivery` 写保护一致）；
   - 非作者且为授权复核角色（Planner / 管理员）、`assigned_reviewer` 为本人或服务端显式返回
-    `can_review=true`：`delivered_pending_review` → 通过 / 退修 / 争议；`repair` → 争议；
+    `can_review=true`：`delivered_pending_review` → 通过 / 退修 / 争议；`disputed` → 通过 / 退修；`repair` → 争议；
   - 其他非作者：不展示复核按钮，提示「需授权复核角色或指定复核者处理」；
   - 作者：`delivered_pending_review` / `repair` / `disputed` → 撤回；自审入口不出现；
   - 提交 `POST /api/research/closeout/deliveries/decision`
-    （`{delivery_id, epoch, action, note?}`，由 Host 最终校验角色、自审与旧代次）。
+    （`{delivery_id, epoch, action, note?, expected_status?, expected_review_version?}`；记录包含 `review_version` 时一并附带乐观并发校验字段，由 Host 最终校验角色、自审、旧代次与版本冲突）。
 
 ## 身份与降级
 
@@ -57,16 +59,15 @@
 ## 依赖与启用
 
 - Engine 需暴露 `GET /api/research/projects`（#816 / #725 1B，已合入 dev）。
-- 交付复核依赖 Engine 的 closeout 账本路由组 `research-closeout`（原 `#827` 已由 `#832` 回滚，
-  待 `#833` 重合入并收紧复核权限门禁），需在 `PROOFMESH_RUST_ROUTES` 中启用；未启用时复核区按降级提示处理。
+- 交付复核依赖 Engine 的 closeout 账本路由组 `research-closeout`（Engine PR `#834` 替换已由 `#832` 回滚的 `#827`，
+  补齐复核权限门禁、游标分页、`disputed → accepted | repair` 与乐观并发字段），需在 `PROOFMESH_RUST_ROUTES` 中启用；未启用时复核区按降级提示处理。
 - 本页不调用模型、不写 localStorage 之外的状态；关注偏好仍由 `/projects` 卡片管理，
   关注/浏览不会触发认领或模型调用。
 
 ## 验证
 
 - `npm run typecheck`
-- `npx vitest run tests/project-workbench.test.tsx`（8 例：成员/作者撤回/Planner/verifier/
-  未登录/closeout 降级/任务降级/未知项目）
+- `npx vitest run tests/project-workbench.test.tsx`（覆盖成员/作者撤回/Planner/`disputed` 裁定与乐观并发字段/游标翻页/暂停归档及禁用绑定只读/verifier/未登录/closeout 与探索降级/任务降级/未知项目等）
 - `npm test`、`npm run test:api`、`npm run build`
 - 隔离 PG16 + 真实 Host 联调：`tests/live-host.e2.test.tsx`（设 `E2_LIVE_API_BASE` 后运行），
   旧记录见 `docs/E2_JOINT_VERIFICATION.md`；待 Engine `#833` E1 账本重合入后需补跑新回执。
