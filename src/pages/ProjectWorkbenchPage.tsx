@@ -587,7 +587,12 @@ export function ProjectWorkbenchPage() {
       </div>
     );
   }
-  if (!session.bootstrapReady || (session.connected && !identityReady) || (query.loading && !query.data)) {
+  if (
+    !session.bootstrapReady ||
+    (session.connected && !identityReady) ||
+    (query.loading && !query.data) ||
+    (query.data === null && !query.error)
+  ) {
     return (
       <div className="section">
         <h1>研究项目工作台</h1>
