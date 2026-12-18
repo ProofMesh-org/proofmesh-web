@@ -59,3 +59,5 @@
 - `npx vitest run tests/project-workbench.test.tsx`（8 例：成员/作者撤回/Planner/verifier/
   未登录/closeout 降级/任务降级/未知项目）
 - `npm test`、`npm run test:api`、`npm run build`
+- 隔离 PG16 + 真实 Host 联调：`tests/live-host.e2.test.tsx`（设 `E2_LIVE_API_BASE` 后运行），
+  记录与脱敏回执见 `docs/E2_JOINT_VERIFICATION.md`

@@ -167,6 +167,14 @@ function TaskWorkbenchSection({
       ),
     [task],
   );
+  const nodeCounts = useMemo(() => {
+    const nodes = task?.nodes ?? [];
+    return {
+      verified: nodes.filter((node) => node.status === 'VERIFIED').length,
+      leased: nodes.filter((node) => node.status === 'LEASED').length,
+      total: nodes.length,
+    };
+  }, [task]);
 
   const decide = async (delivery: CloseoutDeliveryRecord, action: CloseoutDeliveryDecisionAction) => {
     if (!session.memberId) return;
@@ -231,8 +239,8 @@ function TaskWorkbenchSection({
               <Badge>派发开启</Badge>
             )}
             <span className="hint">
-              叶子：{task.verified_leaves ?? 0} / {task.total_leaves ?? 0} 已验证 · 开放节点{' '}
-              {openNodes.length} · 租约中 {task.leased_nodes ?? 0}
+              已验证叶节点 {nodeCounts.verified} · 开放节点 {openNodes.length} · 租约中{' '}
+              {nodeCounts.leased} · 节点总数 {nodeCounts.total}
             </span>
           </div>
 
