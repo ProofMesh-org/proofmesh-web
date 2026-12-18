@@ -130,16 +130,10 @@ describeLive('E2 live workbench against isolated Host', () => {
       await screen.findByRole('heading', { name: 'ProofMesh #725 · E2 隔离联调' }),
     ).toBeInTheDocument();
     expect(screen.getByText('当前身份 ada')).toBeInTheDocument();
-    expect(await screen.findByText(/可领数：未知/)).toBeInTheDocument();
-    // OPEN nodes are listed; the MCP-claimed (LEASED) node is not offered as open work.
-    for (const open of openNodeIds) {
-      expect(await screen.findByText(open)).toBeInTheDocument();
-    }
-    for (const leased of leasedNodeIds) {
-      expect(screen.queryByText(leased)).toBeNull();
-    }
-    expect(screen.getByText(/claim_next_node/)).toBeInTheDocument();
-    expect(screen.getByText(/claim_node/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/可领数：未知/)).length).toBeGreaterThan(0);
+    // In #123's isolated fixture L-e2 allows `exploration`; verify exploration MCP guidance
+    // is shown and no in-browser claim button exists.
+    expect(screen.getByText(/claim_exploration/)).toBeInTheDocument();
     // No in-browser claim button: claiming goes through the MCP client.
     expect(screen.queryByRole('button', { name: /认领|领取/ })).not.toBeInTheDocument();
 

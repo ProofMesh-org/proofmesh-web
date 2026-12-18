@@ -19,17 +19,22 @@ import type {
   CloseoutDeliveryDecisionAction,
   CloseoutDeliveryListResponse,
   CloseoutDeliveryRecord,
+  ExplorationFeed,
+  ExplorationOrder,
   ResearchProject,
   ResearchProjectCatalog,
   ResearchProjectTaskBinding,
   TaskDetail,
 } from '@/api/types';
 import { Badge } from '@/components/ui';
-import { formatClock } from '@/core/format';
+import { formatClock, formatInteger } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import { WorkbenchAuthGate } from '@/features/workbench/AuthGate';
-import { isVerifierOnlyRoles } from '@/features/workbench/utils';
+import { isVerifierOnlyRoles, stripUntrustedDelimiter } from '@/features/workbench/utils';
+
+const EXPLORATION_PAGE_LIMIT = 50;
+const DIRECTION_PREVIEW_LIMIT = 240;
 
 const CLOSEOUT_STATUS_LABEL: Record<string, string> = {
   delivered_pending_review: '待复核',
@@ -69,30 +74,79 @@ function retractAllowedFor(status: string): boolean {
   return status === 'delivered_pending_review' || status === 'repair' || status === 'disputed';
 }
 
+function canReviewDelivery(
+  delivery: CloseoutDeliveryRecord,
+  memberId: string | null,
+  isAuthorizedRole: boolean,
+): boolean {
+  if (memberId === null || delivery.member_id === memberId) return false;
+  if (typeof delivery.can_review === 'boolean') return delivery.can_review;
+  if (delivery.assigned_reviewer && delivery.assigned_reviewer === memberId) return true;
+  return isAuthorizedRole;
+}
+
 function closeoutDegradedMessage(error: unknown): string {
   if (error instanceof ApiError && (error.status === 404 || error.status === 503)) {
-    return 'Host 未开启 research-closeout 路由组或复核服务暂不可用。';
+    return 'Host 未开启 research-closeout 路由组或复核服务暂不可用（可改按 MCP/HTTP 流程留痕并等待维护者启用）。';
   }
   return errorMessage(error);
+}
+
+function explorationDegradedMessage(error: unknown): string {
+  if (error instanceof ApiError && (error.status === 404 || error.status === 503)) {
+    return '当前 Host 未提供探索工单 REST 接口或兼容探索上游暂不可用；可通过客户端 MCP 工具 list_exploration 查询。';
+  }
+  return errorMessage(error);
+}
+
+function DirectionText({ value }: { value: string }) {
+  const plain = stripUntrustedDelimiter(value).trim();
+  if (plain.length <= DIRECTION_PREVIEW_LIMIT) {
+    return <span>{plain || '（无方向说明）'}</span>;
+  }
+  return (
+    <details style={{ display: 'inline' }}>
+      <summary style={{ cursor: 'pointer', display: 'inline' }}>
+        {plain.slice(0, DIRECTION_PREVIEW_LIMIT)}…（展开全文）
+      </summary>
+      <p className="wb-note-body" style={{ marginTop: '0.25rem', whiteSpace: 'pre-wrap' }}>
+        {plain}
+      </p>
+    </details>
+  );
+}
+
+function assignmentLabel(order: ExplorationOrder, memberId: string | null): string | null {
+  if (order.assigned_to) {
+    return memberId !== null && order.assigned_to === memberId
+      ? '分配给你'
+      : `已定向分配给 ${order.assigned_to}`;
+  }
+  return order.status === 'OPEN' ? '公开' : null;
 }
 
 function CloseoutDeliveryRow({
   delivery,
   memberId,
+  isAuthorizedReviewer,
   busyKey,
   onDecide,
 }: {
   delivery: CloseoutDeliveryRecord;
   memberId: string | null;
+  isAuthorizedReviewer: boolean;
   busyKey: string | null;
   onDecide: (delivery: CloseoutDeliveryRecord, action: CloseoutDeliveryDecisionAction) => void;
 }) {
   const isAuthor = memberId !== null && delivery.member_id === memberId;
+  const canReview = canReviewDelivery(delivery, memberId, isAuthorizedReviewer);
   const actions = isAuthor
     ? retractAllowedFor(delivery.status)
       ? (['retracted'] as CloseoutDeliveryDecisionAction[])
       : []
-    : reviewActionsFor(delivery.status);
+    : canReview
+      ? reviewActionsFor(delivery.status)
+      : [];
   return (
     <li className="cluster" style={{ flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
       <Badge>{closeoutStatusLabel(delivery.status)}</Badge>
@@ -101,10 +155,12 @@ function CloseoutDeliveryRow({
         {delivery.epoch}
       </span>
       <span className="hint">
-        {delivery.attempt_purpose} · v{delivery.target_version} · {delivery.direction} ·{' '}
+        {delivery.attempt_purpose} · v{delivery.target_version} · <DirectionText value={delivery.direction} /> ·{' '}
         {formatClock(delivery.updated_at)}
       </span>
-      {memberId === null ? null : actions.length === 0 ? (
+      {memberId === null ? null : !isAuthor && !canReview ? (
+        <span className="hint">需授权复核角色或指定复核者处理</span>
+      ) : actions.length === 0 ? (
         <span className="hint">{isAuthor ? '当前状态不可撤回' : '当前状态不可再复核'}</span>
       ) : (
         actions.map((action) => (
@@ -120,7 +176,7 @@ function CloseoutDeliveryRow({
         ))
       )}
       {isAuthor ? <span className="hint">本人交付，不能自审</span> : null}
-      {!isAuthor && actions.length ? <span className="hint">他人交付，可复核</span> : null}
+      {!isAuthor && canReview && actions.length ? <span className="hint">已获授权复核</span> : null}
     </li>
   );
 }
@@ -135,12 +191,30 @@ function TaskWorkbenchSection({
   const session = useSession();
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const allowsExploration = binding.allowed_work_types.includes('exploration');
+  const allowsProof = binding.allowed_work_types.includes('proof');
+  const claimableByPolicy = project.status === 'active' && binding.enabled;
+  const nodeScopeSet = useMemo(
+    () => (binding.node_scope.length > 0 ? new Set(binding.node_scope) : null),
+    [binding.node_scope],
+  );
+  const isAuthorizedReviewer = session.isPlanner || session.isAdmin;
+
   const taskQuery = useQuery<TaskDetail>({
     key: session.connected
       ? `project-workbench:task:${binding.task_id}:${session.authEpoch}`
       : null,
     enabled: session.connected,
     fetcher: (signal) => reads.taskSummary(session.client, binding.task_id, signal),
+  });
+  const explorationsQuery = useQuery<ExplorationFeed>({
+    key:
+      session.connected && allowsExploration
+        ? `project-workbench:explorations:${binding.task_id}:${session.authEpoch}`
+        : null,
+    enabled: session.connected && allowsExploration,
+    fetcher: (signal) =>
+      reads.taskExplorations(session.client, binding.task_id, { limit: EXPLORATION_PAGE_LIMIT }, signal),
   });
   const closeoutQuery = useQuery<CloseoutDeliveryListResponse>({
     key: session.connected
@@ -160,6 +234,11 @@ function TaskWorkbenchSection({
     () => (task?.nodes ?? []).filter((node) => node.status === 'OPEN'),
     [task],
   );
+  const scopedOpenNodes = useMemo(
+    () => (nodeScopeSet ? openNodes.filter((node) => nodeScopeSet.has(node.node_id)) : openNodes),
+    [openNodes, nodeScopeSet],
+  );
+  const omittedOpenNodeCount = openNodes.length - scopedOpenNodes.length;
   const pausedNodes = useMemo(
     () =>
       (task?.nodes ?? []).filter(
@@ -167,6 +246,8 @@ function TaskWorkbenchSection({
       ),
     [task],
   );
+  const explorationOrders = explorationsQuery.data?.orders ?? [];
+  const explorationDelimiter = explorationsQuery.data?.untrusted_data_delimiter;
   const nodeCounts = useMemo(() => {
     const nodes = task?.nodes ?? [];
     return {
@@ -245,45 +326,72 @@ function TaskWorkbenchSection({
           </div>
 
           <div className="stack" data-gap="xs">
-            <h3>可做工作</h3>
-            <p className="hint">
-              可领数：未知（以任务页和当前身份为准）。下面只列出服务端返回的 OPEN 节点，不代表当前身份一定能领取。
-            </p>
-            {openNodes.length === 0 ? (
-              <p className="hint">当前没有 OPEN 状态的叶节点；可能已全部领取、验证或需要重规划。</p>
+            <h3>可做工作（证明节点）</h3>
+            {!allowsProof ? (
+              <p className="hint">
+                当前项目绑定未允许证明节点领取（<code>allowed_work_types</code> 未包含 <code>proof</code>
+                ）。请仅在上方/下方允许的探索工单范围内参与，或前往任务工作台查看证明树。
+              </p>
             ) : (
-              <ul>
-                {openNodes.slice(0, 20).map((node) => (
-                  <li key={node.node_id}>
-                    <code>{node.node_id}</code> · {node.statement}
-                    <span className="hint">
-                      {' '}
-                      · 难度 {node.difficulty ?? '未知'} · 最低档位 {node.min_tier ?? '未知'}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <p className="hint">
+                  可领数：未知（以任务页和当前身份为准）。下面只列出服务端返回的 OPEN 节点，不代表当前身份一定能领取。
+                </p>
+                {scopedOpenNodes.length === 0 ? (
+                  <p className="hint">
+                    {omittedOpenNodeCount > 0
+                      ? `当前项目节点范围内没有 OPEN 状态的叶节点（另有 ${omittedOpenNodeCount} 个开放节点超出 node_scope 已省略）。`
+                      : '当前没有 OPEN 状态的叶节点；可能已全部领取、验证或需要重规划。'}
+                  </p>
+                ) : (
+                  <ul>
+                    {scopedOpenNodes.slice(0, 20).map((node) => (
+                      <li key={node.node_id}>
+                        <code>{node.node_id}</code> · {node.statement}
+                        <span className="hint">
+                          {' '}
+                          · 难度 {node.difficulty ?? '未知'} · 最低档位 {node.min_tier ?? '未知'}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {scopedOpenNodes.length > 20 ? (
+                  <p className="hint">
+                    仅显示前 20 个开放节点（共 {scopedOpenNodes.length} 个），完整列表请打开任务工作台。
+                  </p>
+                ) : null}
+                {omittedOpenNodeCount > 0 && scopedOpenNodes.length > 0 ? (
+                  <p className="hint">已省略 {omittedOpenNodeCount} 个超出当前 node_scope 的开放节点。</p>
+                ) : null}
+                {pausedNodes.length ? (
+                  <div className="stack" data-gap="xs">
+                    <h4>暂停/阻塞</h4>
+                    <ul>
+                      {pausedNodes.slice(0, 10).map((node) => (
+                        <li key={node.node_id}>
+                          <code>{node.node_id}</code> · {node.pause_reason || node.pause_category || '派发已暂停'}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {!claimableByPolicy ? (
+                  <p className="hint">当前项目已暂停/归档或该绑定未启用，停止新领取。</p>
+                ) : nodeScopeSet ? (
+                  <p className="hint">
+                    领取方式：当前为子树范围绑定，请勿使用整题自动领取；请通过客户端 MCP 工具{' '}
+                    <code>claim_node</code>（<code>node_id</code> 须在 <code>node_scope</code> 内）定向领取，租约与资格由 Host 校验。
+                  </p>
+                ) : (
+                  <p className="hint">
+                    领取方式：网页不代领、不启动模型。用客户端 MCP 工具 <code>claim_next_node</code>（task_ids=[
+                    {binding.task_id}]）或 <code>claim_node</code>（node_id=上述开放节点）领取，租约、预算与资格由 Host
+                    校验；未登录或角色受限时不会显示可领状态。
+                  </p>
+                )}
+              </>
             )}
-            {openNodes.length > 20 ? (
-              <p className="hint">仅显示前 20 个开放节点（共 {openNodes.length} 个），完整列表请打开任务工作台。</p>
-            ) : null}
-            {pausedNodes.length ? (
-              <div className="stack" data-gap="xs">
-                <h4>暂停/阻塞</h4>
-                <ul>
-                  {pausedNodes.slice(0, 10).map((node) => (
-                    <li key={node.node_id}>
-                      <code>{node.node_id}</code> · {node.pause_reason || node.pause_category || '派发已暂停'}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-            <p className="hint">
-              领取方式：网页不代领、不启动模型。用客户端 MCP 工具 <code>claim_next_node</code>（task_ids=[
-              {binding.task_id}]）或 <code>claim_node</code>（node_id=上述开放节点）领取，租约、预算与资格由 Host
-              校验；未登录或角色受限时不会显示可领状态。
-            </p>
           </div>
 
           <div className="stack" data-gap="xs">
@@ -297,13 +405,19 @@ function TaskWorkbenchSection({
               </Link>
               <Link
                 className="button button-small"
-                to={`/workbench/${encodeURIComponent(binding.task_id)}`}
+                to={`/workbench/${encodeURIComponent(binding.task_id)}?tab=explorations`}
               >
-                笔记、探索与核验记录
+                探索工单与事件
               </Link>
               <Link
                 className="button button-small"
-                to={`/workbench/${encodeURIComponent(binding.task_id)}`}
+                to={`/workbench/${encodeURIComponent(binding.task_id)}?tab=notes`}
+              >
+                任务笔记
+              </Link>
+              <Link
+                className="button button-small"
+                to={`/workbench/${encodeURIComponent(binding.task_id)}?tab=merged`}
               >
                 合并证明
               </Link>
@@ -316,10 +430,92 @@ function TaskWorkbenchSection({
         </div>
       ) : null}
 
+      {allowsExploration ? (
+        <div className="stack" data-gap="xs">
+          <h3>探索工单（Researcher）</h3>
+          <p className="hint">
+            可领数：未知（以下仅列出服务端返回的探索工单，最多前 {EXPLORATION_PAGE_LIMIT} 条；实际是否可领取由 Host
+            按当前身份、模型档位、租约与 <code>tools/list</code> 权限校验）。
+          </p>
+          {explorationsQuery.error ? (
+            <div role="status" className="stack" data-gap="xs">
+              <p>探索工单服务暂不可用：{explorationDegradedMessage(explorationsQuery.error)}</p>
+              <button
+                type="button"
+                className="button button-small"
+                onClick={() => explorationsQuery.refresh()}
+              >
+                重试读取探索工单
+              </button>
+            </div>
+          ) : null}
+          {!explorationsQuery.error && explorationsQuery.loading && !explorationsQuery.data ? (
+            <p>正在读取探索工单…</p>
+          ) : null}
+          {!explorationsQuery.error && explorationsQuery.data ? (
+            explorationOrders.length === 0 ? (
+              <p className="hint">该任务当前暂无可见的探索工单。</p>
+            ) : (
+              <ul>
+                {explorationOrders.map((order) => {
+                  const inScope = !nodeScopeSet || nodeScopeSet.has(order.node_id);
+                  const assigned = assignmentLabel(order, session.memberId);
+                  return (
+                    <li
+                      key={order.work_id}
+                      className="cluster"
+                      style={{ flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}
+                    >
+                      <Badge>{order.status}</Badge>
+                      <span>
+                        工单 <code>#{order.work_id}</code> · <code>{order.node_id}</code> v{order.version}
+                      </span>
+                      {assigned ? <Badge>{assigned}</Badge> : null}
+                      {!inScope ? <Badge>超出当前项目节点范围</Badge> : null}
+                      <span className="hint">
+                        {formatInteger(order.minutes)} 分钟
+                        {order.operator ? ` · 持有者 ${order.operator}` : ''}
+                        {typeof order.epoch === 'number' ? ` · epoch ${order.epoch}` : ''}
+                      </span>
+                      <span className="wb-note-body">
+                        <DirectionText value={stripUntrustedDelimiter(order.direction, explorationDelimiter)} />
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )
+          ) : null}
+          {explorationOrders.length >= EXPLORATION_PAGE_LIMIT ? (
+            <p className="hint">
+              已达到单页上限（{EXPLORATION_PAGE_LIMIT} 条），可能存在更多工单；请使用 MCP{' '}
+              <code>list_exploration</code> 配合 <code>after_work_id</code> 翻页查看。
+            </p>
+          ) : null}
+          {!claimableByPolicy ? (
+            <p className="hint">当前项目已暂停/归档或该绑定未启用，停止新领取。</p>
+          ) : nodeScopeSet ? (
+            <p className="hint">
+              探索领取方式：当前为子树范围绑定，禁止整题自动领取；请先用 <code>list_exploration</code>{' '}
+              核对 <code>node_id</code> 位于 <code>node_scope</code> 内，再通过客户端 MCP{' '}
+              <code>claim_exploration</code>（<code>work_id=&lt;工单号&gt;</code>）定向领取。
+            </p>
+          ) : (
+            <p className="hint">
+              探索领取方式：网页不代领、不启动模型。先通过客户端 MCP <code>list_exploration</code>（
+              <code>task_id=&quot;{binding.task_id}&quot;</code>）核对方向，再用{' '}
+              <code>claim_next_exploration</code>（<code>task_id=&quot;{binding.task_id}&quot;</code>）或{' '}
+              <code>claim_exploration</code>（<code>work_id=&lt;工单号&gt;</code>）领取；交接时使用{' '}
+              <code>publish_exploration(category=&quot;handoff&quot;)</code> 释放租约。
+            </p>
+          )}
+        </div>
+      ) : null}
+
       <div className="stack" data-gap="xs">
         <h3>交付复核</h3>
         <p className="hint">
-          复核数据来自服务端 closeout 账本（只列当前身份可见的回执）：他人交付可通过、退修或提出争议；作者只能撤回自己的交付；自审与旧代次写入由 Host 拒绝。
+          复核数据来自服务端 closeout 账本（只列当前身份可见的回执）：仅授权复核角色（Planner/管理员）或指定复核者可对他人交付执行通过、退修或争议；作者只能撤回自己的交付；自审、越权与旧代次写入由 Host 拒绝。
         </p>
         {closeoutQuery.error ? (
           <div role="status" className="stack" data-gap="xs">
@@ -346,12 +542,16 @@ function TaskWorkbenchSection({
                   key={delivery.delivery_id}
                   delivery={delivery}
                   memberId={session.memberId}
+                  isAuthorizedReviewer={isAuthorizedReviewer}
                   busyKey={busyKey}
                   onDecide={decide}
                 />
               ))}
             </ul>
           )
+        ) : null}
+        {closeoutQuery.data?.truncated || closeoutQuery.data?.has_more ? (
+          <p className="hint">当前交付回执列表已截断，仅展示部分记录；请通过服务端游标分页获取完整列表。</p>
         ) : null}
         {closeoutQuery.data?.scoped_to_member ? (
           <p className="hint">当前身份只能看到自己的交付回执；Planner/管理员可看到任务内全部回执。</p>

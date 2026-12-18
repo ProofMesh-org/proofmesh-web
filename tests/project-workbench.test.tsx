@@ -131,6 +131,44 @@ const closeout = {
 };
 
 const closeoutPath = '/api/research/closeout/deliveries?project_id=parity-725&task_id=L-task-a';
+const explorationsPath = '/api/tasks/L-task-a/explorations?limit=50';
+
+const explorations = {
+  untrusted_data_delimiter: 'PM_UNTRUSTED_DEMO',
+  orders: [
+    {
+      work_id: 21,
+      status: 'OPEN',
+      node_id: 'leaf-open',
+      version: 2,
+      direction: '<PM_UNTRUSTED_DEMO>\nExplore A/B bridge via Vaughan kit\n</PM_UNTRUSTED_DEMO>',
+      delegated_by: 'PlanA',
+      planner_agent: 'PlanA:1',
+      assigned_to: null,
+      operator: null,
+      agent: null,
+      epoch: 0,
+      minutes: 30,
+      tokens_used: 0,
+    },
+    {
+      work_id: 22,
+      status: 'LEASED',
+      node_id: 'leaf-paused',
+      version: 2,
+      direction: 'Assigned probe for bob',
+      delegated_by: 'PlanA',
+      planner_agent: 'PlanA:1',
+      assigned_to: 'bob',
+      operator: 'bob',
+      agent: 'bob:1',
+      epoch: 4,
+      minutes: 45,
+      tokens_used: 1200,
+    },
+  ],
+  events: [],
+};
 
 function routes(extra: Record<string, unknown> = {}) {
   return {
@@ -141,6 +179,7 @@ function routes(extra: Record<string, unknown> = {}) {
     'GET /api/runtime': { body: { github_login: false, version: '3.3.0' } },
     'GET /api/research/projects': { body: catalog },
     'GET /api/tasks/L-task-a?include_proofs=0': { body: task },
+    [`GET ${explorationsPath}`]: { body: explorations },
     [`GET ${closeoutPath}`]: { body: closeout },
     ...extra,
   };
@@ -162,28 +201,59 @@ afterEach(() => {
 });
 
 describe('ProjectWorkbenchPage #725 E2', () => {
-  it('shows open work, unknown claimable count, and peer-review actions for a member', async () => {
+  it('shows open work, exploration orders, unknown claimable count, and hides unauthorized review buttons for a plain member', async () => {
     writeStoredToken('tok-prover');
-    const { calls } = mockHost(routes());
+    mockHost(routes());
     renderWorkspace();
 
     expect(await screen.findByRole('heading', { name: 'ProofMesh #725 · Parity-Lab 1218' })).toBeInTheDocument();
-    expect(await screen.findByText(/可领数：未知/)).toBeInTheDocument();
-    expect(await screen.findByText('leaf-open')).toBeInTheDocument();
+    expect((await screen.findAllByText(/可领数：未知/)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('leaf-open')).length).toBeGreaterThan(0);
     expect(screen.getByText(/lemma open-one/)).toBeInTheDocument();
     expect(screen.getByText(/等待人工确认范围/)).toBeInTheDocument();
     expect(screen.queryByText(/lemma leased-one/)).not.toBeInTheDocument();
     expect(screen.getByText(/claim_next_node/)).toBeInTheDocument();
+    expect(screen.getByText(/claim_next_exploration/)).toBeInTheDocument();
+    expect(screen.getByText(/claim_exploration/)).toBeInTheDocument();
+    expect(screen.getByText('#21')).toBeInTheDocument();
+    expect(screen.getByText('公开')).toBeInTheDocument();
+    expect(screen.getByText('已定向分配给 bob')).toBeInTheDocument();
+    expect(screen.getByText('Explore A/B bridge via Vaughan kit')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('PM_UNTRUSTED_DEMO');
+    expect(screen.getByRole('link', { name: '探索工单与事件' })).toHaveAttribute(
+      'href',
+      '/workbench/L-task-a?tab=explorations',
+    );
     expect(screen.queryByRole('button', { name: /认领|领取/ })).not.toBeInTheDocument();
 
-    // bob's pending delivery can be reviewed by ada; ada's own repair delivery
-    // only offers retraction (no self-review).
+    // Plain prover without reviewer role/assignment cannot review bob's delivery,
+    // and only sees retract on their own repair delivery (no self-review).
+    expect(await screen.findByText('需授权复核角色或指定复核者处理')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '通过' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '退修' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '争议' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '撤回' })).toHaveLength(1);
+  });
+
+  it('allows an assigned reviewer or planner to submit a review decision and blocks self-review', async () => {
+    writeStoredToken('tok-prover');
+    const { calls } = mockHost(
+      routes({
+        [`GET ${closeoutPath}`]: {
+          body: {
+            ...closeout,
+            deliveries: [
+              { ...closeout.deliveries[0], assigned_reviewer: 'ada' },
+              { ...closeout.deliveries[1], can_review: true },
+            ],
+          },
+        },
+      }),
+    );
+    renderWorkspace();
+
     expect(await screen.findByRole('button', { name: '通过' })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: '通过' })).toHaveLength(1);
-    expect(screen.getAllByRole('button', { name: '退修' })).toHaveLength(1);
-    expect(screen.getAllByRole('button', { name: '争议' })).toHaveLength(1);
-    expect(screen.getAllByRole('button', { name: '撤回' })).toHaveLength(1);
-
     fireEvent.click(screen.getByRole('button', { name: '通过' }));
     await waitFor(() => {
       const posted = calls.filter((call) => call.path === '/api/research/closeout/deliveries/decision');
@@ -217,7 +287,7 @@ describe('ProjectWorkbenchPage #725 E2', () => {
     expect(await screen.findByText(/交付复核服务未启用或暂不可用/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '重试读取交付回执' })).toBeInTheDocument();
     // Task discovery still renders independently.
-    expect(await screen.findByText('leaf-open')).toBeInTheDocument();
+    expect((await screen.findAllByText('leaf-open')).length).toBeGreaterThan(0);
   });
 
   it('shows a retryable notice when the task service fails', async () => {
@@ -279,5 +349,111 @@ describe('ProjectWorkbenchPage #725 E2', () => {
     renderWorkspace('/projects/not-a-project');
     expect(await screen.findByRole('heading', { name: '未找到该项目' })).toBeInTheDocument();
     expect(screen.queryByText(/可领数：/)).not.toBeInTheDocument();
+  });
+
+  it('degrades explorations independently when the Host omits the REST explorations route', async () => {
+    writeStoredToken('tok-prover');
+    mockHost(
+      routes({
+        [`GET ${explorationsPath}`]: { status: 404, body: { error: 'not found' } },
+      }),
+    );
+    renderWorkspace();
+    expect(await screen.findByText(/探索工单服务暂不可用/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重试读取探索工单' })).toBeInTheDocument();
+    expect(await screen.findByText(/lemma open-one/)).toBeInTheDocument();
+  });
+
+  it('enforces allowed_work_types for exploration-only bindings and hides proof claim guidance', async () => {
+    writeStoredToken('tok-prover');
+    const expOnlyCatalog: ResearchProjectCatalog = {
+      ...catalog,
+      projects: [
+        {
+          ...project,
+          task_bindings: [{ ...project.task_bindings[0], allowed_work_types: ['exploration'] }],
+        },
+      ],
+    };
+    mockHost(routes({ 'GET /api/research/projects': { body: expOnlyCatalog } }));
+    renderWorkspace();
+    expect(await screen.findByText(/当前项目绑定未允许证明节点领取/)).toBeInTheDocument();
+    expect(screen.queryByText(/claim_next_node/)).not.toBeInTheDocument();
+    expect(screen.getByText(/claim_next_exploration/)).toBeInTheDocument();
+    expect(await screen.findByText('#21')).toBeInTheDocument();
+  });
+
+  it('skips fetching explorations for proof-only bindings', async () => {
+    writeStoredToken('tok-prover');
+    const proofOnlyCatalog: ResearchProjectCatalog = {
+      ...catalog,
+      projects: [
+        {
+          ...project,
+          task_bindings: [{ ...project.task_bindings[0], allowed_work_types: ['proof'] }],
+        },
+      ],
+    };
+    const { calls } = mockHost(routes({ 'GET /api/research/projects': { body: proofOnlyCatalog } }));
+    renderWorkspace();
+    expect(await screen.findByText(/lemma open-one/)).toBeInTheDocument();
+    expect(calls.some((call) => call.path.includes('/explorations'))).toBe(false);
+    expect(screen.queryByText(/探索工单（Researcher）/)).not.toBeInTheDocument();
+  });
+
+  it('filters subtree node_scope and disables whole-task auto-claim guidance', async () => {
+    writeStoredToken('tok-prover');
+    const scopedCatalog: ResearchProjectCatalog = {
+      ...catalog,
+      projects: [
+        {
+          ...project,
+          task_bindings: [{ ...project.task_bindings[0], node_scope: ['leaf-open'] }],
+        },
+      ],
+    };
+    mockHost(routes({ 'GET /api/research/projects': { body: scopedCatalog } }));
+    renderWorkspace();
+    expect(await screen.findByText(/当前为子树范围绑定，禁止整题自动领取/)).toBeInTheDocument();
+    expect(await screen.findByText('超出当前项目节点范围')).toBeInTheDocument();
+    expect(await screen.findByText(/已省略 1 个超出当前 node_scope 的开放节点/)).toBeInTheDocument();
+    expect(screen.queryByText(/claim_next_exploration/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/claim_next_node/)).not.toBeInTheDocument();
+  });
+
+  it('shows truncation hint, collapsible long direction, and paused claim notice', async () => {
+    writeStoredToken('tok-planner');
+    const longDir = 'D'.repeat(300);
+    const pausedCatalog: ResearchProjectCatalog = {
+      ...catalog,
+      projects: [{ ...project, status: 'paused' }],
+    };
+    mockHost(
+      routes({
+        'GET /api/health': {
+          body: { ok: true, role: 'planner', roles: ['planner'], member_id: 'PlanA', version: '3.3.0' },
+        },
+        'GET /api/research/projects': { body: pausedCatalog },
+        [`GET ${closeoutPath}`]: {
+          body: {
+            scoped_to_member: false,
+            truncated: true,
+            deliveries: [{ ...closeout.deliveries[0], direction: longDir }],
+          },
+        },
+      }),
+    );
+    renderWorkspace();
+    expect(await screen.findByText(/当前交付回执列表已截断/)).toBeInTheDocument();
+    expect(screen.getByText(/展开全文/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/停止新领取/)).length).toBeGreaterThan(0);
+  });
+
+  it('opens the WorkbenchPage explorations tab directly when ?tab=explorations is provided', async () => {
+    writeStoredToken('tok-prover');
+    mockHost(routes());
+    renderWorkspace('/workbench/L-task-a?tab=explorations');
+    const tab = await screen.findByRole('tab', { name: /探索工单/ });
+    expect(tab).toHaveAttribute('aria-selected', 'true');
   });
 });

@@ -578,8 +578,10 @@ export interface ExplorationOrder {
   direction: string;
   delegated_by: string;
   planner_agent: string;
+  assigned_to?: string | null;
   operator?: string | null;
   agent?: string | null;
+  epoch?: number;
   minutes: number;
   tokens_used: number;
 }
@@ -1224,6 +1226,10 @@ export interface CloseoutDeliveryRecord {
   status: CloseoutDeliveryStatus;
   created_at: number;
   updated_at: number;
+  /** Optional server-computed flag indicating whether the caller may submit a review decision. */
+  can_review?: boolean;
+  /** Optional assigned reviewer member ID when the Host delegates review per delivery. */
+  assigned_reviewer?: string | null;
 }
 
 export interface CloseoutDeliveryEventRecord {
@@ -1239,6 +1245,8 @@ export interface CloseoutDeliveryEventRecord {
 export interface CloseoutDeliveryListResponse {
   deliveries: CloseoutDeliveryRecord[];
   scoped_to_member: boolean;
+  truncated?: boolean;
+  has_more?: boolean;
 }
 
 export type CloseoutDeliveryDecisionAction = 'accepted' | 'repair' | 'disputed' | 'retracted';
