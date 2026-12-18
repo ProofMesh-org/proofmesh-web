@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { errorMessage } from '@/api/client';
+import { ApiError, errorMessage } from '@/api/client';
 import { reads } from '@/api/endpoints';
 import type { ResearchProject, ResearchProjectCatalog } from '@/api/types';
 import { Badge } from '@/components/ui';
@@ -187,7 +187,71 @@ export function ProjectsPage() {
       </div>
     );
   }
-  if (!session.bootstrapReady || !identityReady || query.loading || (query.data === null && !query.error)) {
+  if (!session.bootstrapReady) {
+    return (
+      <div className="section">
+        <h1>研究项目 / #725</h1>
+        <p>正在读取项目目录…</p>
+      </div>
+    );
+  }
+  if (!identityReady) {
+    if (session.healthError && !session.healthLoading) {
+      const status = session.healthError instanceof ApiError ? session.healthError.status : null;
+      const isAuthError = status === 401 || status === 403;
+      const heading =
+        status === 401 ? '身份鉴权失效' : status === 403 ? '当前凭据无权访问' : '项目服务暂不可用';
+      const detail =
+        status === 401
+          ? '当前令牌无效或已过期，请清理令牌后重新登录，或重试校验。'
+          : status === 403
+            ? '当前凭据缺少访问权限，请确认账号权限或切换令牌后重试。'
+            : null;
+      return (
+        <div className="section">
+          <h1>研究项目 / #725</h1>
+          <section className="card" role="alert">
+            <h2>{heading}</h2>
+            {detail ? <p>{detail}</p> : null}
+            <p className="hint">{errorMessage(session.healthError)}</p>
+            <div className="cluster">
+              <button
+                type="button"
+                className="button button-small"
+                onClick={() => session.refreshHealth()}
+              >
+                重新读取
+              </button>
+              {isAuthError && session.token ? (
+                <button
+                  type="button"
+                  className="button button-small button-quiet"
+                  onClick={() => session.setToken('')}
+                >
+                  清理令牌
+                </button>
+              ) : isAuthError && session.bootstrap.github_bound ? (
+                <button
+                  type="button"
+                  className="button button-small button-quiet"
+                  onClick={() => void session.signOutGithub()}
+                >
+                  退出登录
+                </button>
+              ) : null}
+            </div>
+          </section>
+        </div>
+      );
+    }
+    return (
+      <div className="section">
+        <h1>研究项目 / #725</h1>
+        <p>正在读取项目目录…</p>
+      </div>
+    );
+  }
+  if (query.loading || (query.data === null && !query.error)) {
     return (
       <div className="section">
         <h1>研究项目 / #725</h1>

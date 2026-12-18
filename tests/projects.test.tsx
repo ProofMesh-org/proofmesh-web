@@ -283,4 +283,59 @@ describe('ProjectsPage #725 entry', () => {
     await waitFor(() => expect(localStorage.getItem(hostKey)).toBe(JSON.stringify(['parity-725'])));
     expect(localStorage.getItem(anonKey)).toBeNull();
   });
+
+  it('shows a retryable error state when /api/health fails with 503 and recovers on retry', async () => {
+    writeStoredToken('tok-prover');
+    let attempts = 0;
+    const { calls } = mockHost(
+      authRoutes({
+        'GET /api/health': () => {
+          attempts += 1;
+          if (attempts === 1) {
+            return { status: 503, body: { error: 'host unavailable' } };
+          }
+          return {
+            body: { ok: true, role: 'prover', roles: ['prover'], member_id: 'ada', version: '3.3.0' },
+          };
+        },
+      }),
+    );
+    renderProjects();
+    expect(await screen.findByRole('heading', { name: '项目服务暂不可用' })).toBeInTheDocument();
+    expect(calls.some((call) => call.path === '/api/research/projects')).toBe(false);
+    expect(screen.queryByRole('button', { name: '清理令牌' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '重新读取' }));
+    expect(await screen.findByText('ProofMesh #725 · Parity-Lab 1218')).toBeInTheDocument();
+    expect(attempts).toBe(2);
+  });
+
+  it('shows auth-failure guidance with clear-token action when /api/health returns 401', async () => {
+    writeStoredToken('tok-expired');
+    mockHost(
+      authRoutes({
+        'GET /api/health': { status: 401, body: { error: 'invalid token' } },
+      }),
+    );
+    renderProjects();
+    expect(await screen.findByRole('heading', { name: '身份鉴权失效' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重新读取' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '清理令牌' }));
+    expect(await screen.findByText('登录后进入证明工作台')).toBeInTheDocument();
+    expect(readStoredToken()).toBe('');
+  });
+
+  it('shows permission guidance with clear-token action when /api/health returns 403', async () => {
+    writeStoredToken('tok-forbidden');
+    mockHost(
+      authRoutes({
+        'GET /api/health': { status: 403, body: { error: 'forbidden' } },
+      }),
+    );
+    renderProjects();
+    expect(await screen.findByRole('heading', { name: '当前凭据无权访问' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '清理令牌' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重新读取' })).toBeInTheDocument();
+  });
 });
