@@ -6,10 +6,10 @@
 ## 提交
 
 - **Engine**：`ProofMesh-org/ProofMesh` PR #827 分支 `feat/826-e1-research-review`，head
-  `fe1cdf2073e6c7595ac0ec03870deb8eee1a0f84`（`fix(research): verify closeout deliveries against
-  authoritative work orders and bindings (#827 review)`）。
-- **Web**：本 PR 分支 `feat/725-e2-project-workbench`，基准 `602b633b21f3041af98690d9803ccbd5214034ef`
-  （叠在 Web #122 `860b9c06` 之上）；本次运行使用该提交 + 本 PR 新增的 live 测试/文档。
+  `dcdc3cc969726aa0bd67df0dc027ded62c7430e5`（`fix(research): atomic fingerprint dedup, instance ownership and purpose
+  validation (#827 review r2)`）。
+- **Web**：本 PR 分支 `feat/725-e2-project-workbench`，基准 `ce264cea4a86ae076f73d03d1f84deca95db03cc`
+  （叠在 Web #122 `860b9c06` 之上，含本 PR 的 live 测试与记录）。
 - **Web #122**：评审时仍为 OPEN；#122 合入后本 PR 应 rebase 到 dev 并确认净 diff 仅剩 E2
   （`ProjectWorkbenchPage`、`tests/project-workbench.test.tsx`、`tests/live-host.e2.test.tsx`、
   `src/App.tsx`、`src/pages/ProjectsPage.tsx`、`src/api/*`、文档）。
@@ -17,7 +17,7 @@
 ## 环境（一次性、可丢弃）
 
 - PostgreSQL **16.16**（Docker `postgres:16`），库 `proofmesh`，一次性 schema `pm_e2_1`。
-- `pm-host` 二进制以 Engine `fe1cdf20` 的源码构建（dev profile）。
+- `pm-host` 二进制以 Engine `dcdc3cc9` 的源码构建（dev profile）。
 - `PROOFMESH_RUST_ROUTES=health,runtime,tasks,notices,mcp,research-closeout`；
   `PROOFMESH_RESEARCH_PROJECTS_FILE` 指向隔离项目目录：`project_id=parity-725`、`status=active`、
   绑定 `task_id=L-e2`、`allowed_work_types=["exploration"]`、`node_scope=[]`、`enabled=true`。
