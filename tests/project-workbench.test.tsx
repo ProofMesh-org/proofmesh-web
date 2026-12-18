@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
 import { writeStoredToken } from '../src/core/session';
@@ -754,5 +754,50 @@ describe('ProjectWorkbenchPage #725 E2', () => {
     expect(screen.getByRole('button', { name: '重新读取' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '清理令牌' }));
     expect(await screen.findByText('登录后进入证明工作台')).toBeInTheDocument();
+  });
+
+  it('disables sibling review actions for the same delivery while a decision is in flight', async () => {
+    writeStoredToken('tok-planner');
+    let resolveDecision!: (res: Response) => void;
+    const decisionPromise = new Promise<Response>((resolve) => {
+      resolveDecision = resolve;
+    });
+    const decisionCalls: unknown[] = [];
+    const { fetchMock } = mockHost(
+      routes({
+        'GET /api/health': {
+          status: 200,
+          body: { ok: true, role: 'planner', roles: ['planner'], member_id: 'PlanA', version: '3.3.0' },
+        },
+      }),
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (init?.method === 'POST' && url.pathname === '/api/research/closeout/deliveries/decision') {
+          decisionCalls.push(init.body ? JSON.parse(String(init.body)) : undefined);
+          return decisionPromise;
+        }
+        return fetchMock(input, init);
+      }),
+    );
+
+    renderWorkspace();
+    const acceptBtn = await screen.findByRole('button', { name: '通过' });
+    const row = within(acceptBtn.closest('li')!);
+    const repairBtn = row.getByRole('button', { name: '退修' });
+    const disputeBtn = row.getByRole('button', { name: '争议' });
+
+    fireEvent.click(acceptBtn);
+    await waitFor(() => expect(acceptBtn).toBeDisabled());
+    expect(repairBtn).toBeDisabled();
+    expect(disputeBtn).toBeDisabled();
+
+    fireEvent.click(repairBtn);
+    expect(decisionCalls).toHaveLength(1);
+
+    resolveDecision(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await waitFor(() => expect(acceptBtn).not.toBeDisabled());
   });
 });

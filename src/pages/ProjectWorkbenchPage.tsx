@@ -200,7 +200,7 @@ function CloseoutDeliveryRow({
             key={action}
             type="button"
             className="button button-small"
-            disabled={busyKey === `${delivery.delivery_id}:${action}`}
+            disabled={busyKey?.startsWith(`${delivery.delivery_id}:`) ?? false}
             onClick={() => onDecide(delivery, action)}
           >
             {DECISION_LABEL[action]}
@@ -364,8 +364,10 @@ function TaskWorkbenchSection({
   };
 
   const decide = async (delivery: CloseoutDeliveryRecord, action: CloseoutDeliveryDecisionAction) => {
-    if (!session.memberId || !claimableByPolicy) return;
-    setBusyKey(`${delivery.delivery_id}:${action}`);
+    const prefix = `${delivery.delivery_id}:`;
+    if (!session.memberId || !claimableByPolicy || busyKey?.startsWith(prefix)) return;
+    const key = `${prefix}${action}`;
+    setBusyKey(key);
     setActionError(null);
     try {
       const body: CloseoutDeliveryDecisionBody = {
@@ -382,7 +384,7 @@ function TaskWorkbenchSection({
     } catch (error) {
       setActionError(errorMessage(error));
     } finally {
-      setBusyKey(null);
+      setBusyKey((current) => (current === key ? null : current));
     }
   };
 
