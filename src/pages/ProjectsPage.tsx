@@ -187,7 +187,7 @@ export function ProjectsPage() {
       </div>
     );
   }
-  if (!session.bootstrapReady || !identityReady || query.loading) {
+  if (!session.bootstrapReady || !identityReady || query.loading || (query.data === null && !query.error)) {
     return (
       <div className="section">
         <h1>研究项目 / #725</h1>

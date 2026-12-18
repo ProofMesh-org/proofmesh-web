@@ -257,7 +257,7 @@ describe('ProjectsPage #725 entry', () => {
     await waitFor(() => {
       expect(document.querySelector(`[data-follow-scope="${bobKey}"]`)).not.toBeNull();
     });
-    const buttonsBob = screen.getAllByRole('button', { name: /关注/ });
+    const buttonsBob = await screen.findAllByRole('button', { name: /关注/ });
     expect(buttonsBob.map((b) => b.textContent)).toEqual(['关注', '关注']);
 
     fireEvent.click(buttonsBob[1]);
