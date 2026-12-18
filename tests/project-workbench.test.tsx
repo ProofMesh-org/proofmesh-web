@@ -426,7 +426,7 @@ describe('ProjectWorkbenchPage #725 E2', () => {
     renderWorkspace();
     expect(await screen.findByText(/当前为子树范围绑定，禁止整题自动领取/)).toBeInTheDocument();
     expect(await screen.findByText('超出当前项目节点范围')).toBeInTheDocument();
-    expect(await screen.findByText(/已省略 1 个超出当前 node_scope 的开放节点/)).toBeInTheDocument();
+    expect(await screen.findByText(/已省略 1 个超出当前 node_scope 子树范围的开放节点/)).toBeInTheDocument();
     expect(screen.queryByText(/claim_next_exploration/)).not.toBeInTheDocument();
     expect(screen.queryByText(/claim_next_node/)).not.toBeInTheDocument();
   });
@@ -613,5 +613,146 @@ describe('ProjectWorkbenchPage #725 E2', () => {
     expect(screen.getAllByText(/交付 #12/)).toHaveLength(1);
     expect(screen.queryByRole('button', { name: '加载更多交付回执' })).not.toBeInTheDocument();
     expect(calls.some((call) => call.path === page2Path)).toBe(true);
+  });
+
+  it('includes descendants of node_scope roots for open proof nodes and exploration orders', async () => {
+    writeStoredToken('tok-prover');
+    const subtreeCatalog: ResearchProjectCatalog = {
+      ...catalog,
+      projects: [
+        {
+          ...project,
+          task_bindings: [{ ...project.task_bindings[0], node_scope: ['branch-a'] }],
+        },
+      ],
+    };
+    const subtreeTask = {
+      ...task,
+      nodes: [
+        { node_id: 'root', parent_node_id: null, status: 'DECOMPOSED', statement: 'root', depends_on: [] },
+        { node_id: 'branch-a', parent_node_id: 'root', status: 'DECOMPOSED', statement: 'branch-a', depends_on: [] },
+        { node_id: 'leaf-a', parent_node_id: 'branch-a', status: 'OPEN', statement: 'lemma inside-subtree', depends_on: [] },
+        { node_id: 'branch-b', parent_node_id: 'root', status: 'DECOMPOSED', statement: 'branch-b', depends_on: [] },
+        { node_id: 'leaf-b', parent_node_id: 'branch-b', status: 'OPEN', statement: 'lemma outside-subtree', depends_on: [] },
+      ],
+    };
+    const subtreeExplorations = {
+      orders: [
+        { ...explorations.orders[0], work_id: 31, node_id: 'leaf-a', direction: 'inside branch-a' },
+        { ...explorations.orders[1], work_id: 32, node_id: 'leaf-b', direction: 'outside branch-a' },
+      ],
+      events: [],
+    };
+    mockHost(
+      routes({
+        'GET /api/research/projects': { body: subtreeCatalog },
+        'GET /api/tasks/L-task-a?include_proofs=0': { body: subtreeTask },
+        [`GET ${explorationsPath}`]: { body: subtreeExplorations },
+      }),
+    );
+    renderWorkspace();
+
+    expect(await screen.findByText(/lemma inside-subtree/)).toBeInTheDocument();
+    expect(screen.queryByText(/lemma outside-subtree/)).not.toBeInTheDocument();
+    expect(screen.getByText(/已省略 1 个超出当前 node_scope 子树范围的开放节点/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/所列节点或其同任务后代子树内/)).length).toBeGreaterThan(0);
+
+    const insideRow = (await screen.findByText('#31')).closest('li')!;
+    const outsideRow = (await screen.findByText('#32')).closest('li')!;
+    expect(insideRow.textContent).not.toContain('超出当前项目节点范围');
+    expect(outsideRow.textContent).toContain('超出当前项目节点范围');
+  });
+
+  it('does not flag exploration orders as out of scope before task nodes finish loading', async () => {
+    writeStoredToken('tok-prover');
+    const subtreeCatalog: ResearchProjectCatalog = {
+      ...catalog,
+      projects: [
+        {
+          ...project,
+          task_bindings: [{ ...project.task_bindings[0], node_scope: ['branch-a'] }],
+        },
+      ],
+    };
+    let resolveTask!: (res: Response) => void;
+    const taskPromise = new Promise<Response>((resolve) => {
+      resolveTask = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === '/api/web/bootstrap') {
+          return new Response(JSON.stringify({ github_enabled: false, tokenless_workbench: false }), { status: 200 });
+        }
+        if (url.pathname === '/api/health') {
+          return new Response(JSON.stringify({ ok: true, role: 'prover', roles: ['prover'], member_id: 'ada', version: '3.3.0' }), { status: 200 });
+        }
+        if (url.pathname === '/api/runtime') {
+          return new Response(JSON.stringify({ github_login: false, version: '3.3.0' }), { status: 200 });
+        }
+        if (url.pathname === '/api/research/projects') {
+          return new Response(JSON.stringify(subtreeCatalog), { status: 200 });
+        }
+        if (url.pathname === '/api/tasks/L-task-a') {
+          return taskPromise;
+        }
+        if (url.pathname === '/api/tasks/L-task-a/explorations') {
+          return new Response(
+            JSON.stringify({
+              orders: [
+                { ...explorations.orders[0], work_id: 31, node_id: 'leaf-a', direction: 'inside branch-a' },
+                { ...explorations.orders[1], work_id: 32, node_id: 'leaf-b', direction: 'outside branch-a' },
+              ],
+              events: [],
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.pathname === '/api/research/closeout/deliveries') {
+          return new Response(JSON.stringify(closeout), { status: 200 });
+        }
+        return new Response(JSON.stringify({ error: 'not found' }), { status: 404 });
+      }),
+    );
+
+    renderWorkspace();
+    expect(await screen.findByText('#31')).toBeInTheDocument();
+    expect(screen.getByText('#32')).toBeInTheDocument();
+    expect(screen.queryByText('超出当前项目节点范围')).not.toBeInTheDocument();
+
+    resolveTask(
+      new Response(
+        JSON.stringify({
+          ...task,
+          nodes: [
+            { node_id: 'root', parent_node_id: null, status: 'DECOMPOSED', statement: 'root', depends_on: [] },
+            { node_id: 'branch-a', parent_node_id: 'root', status: 'DECOMPOSED', statement: 'branch-a', depends_on: [] },
+            { node_id: 'leaf-a', parent_node_id: 'branch-a', status: 'OPEN', statement: 'leaf-a', depends_on: [] },
+            { node_id: 'leaf-b', parent_node_id: 'root', status: 'OPEN', statement: 'leaf-b', depends_on: [] },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    await waitFor(() => {
+      expect(screen.getAllByText('超出当前项目节点范围')).toHaveLength(1);
+    });
+    expect(screen.getByText('#31').closest('li')!.textContent).not.toContain('超出当前项目节点范围');
+    expect(screen.getByText('#32').closest('li')!.textContent).toContain('超出当前项目节点范围');
+  });
+
+  it('shows auth-failure and retryable error states when /api/health fails on the workbench', async () => {
+    writeStoredToken('tok-bad');
+    mockHost(
+      routes({
+        'GET /api/health': { status: 401, body: { error: 'unauthorized' } },
+      }),
+    );
+    renderWorkspace();
+    expect(await screen.findByRole('heading', { name: '身份鉴权失效' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重新读取' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '清理令牌' }));
+    expect(await screen.findByText('登录后进入证明工作台')).toBeInTheDocument();
   });
 });

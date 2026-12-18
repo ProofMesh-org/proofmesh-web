@@ -16,11 +16,12 @@
 - **可做工作（证明节点）**：当绑定 `allowed_work_types` 包含 `proof` 时，对每个绑定任务读取
   `GET /api/tasks/{task_id}?include_proofs=0`，列出 `status = OPEN` 的叶节点（节点 ID、命题、
   难度、最低档位）以及已暂停/阻塞的节点（`pause_reason` / `pause_category`）；若配置了
-  `node_scope`，仅列出范围内的开放节点并禁用整题自动领取提示。若 `allowed_work_types` 未包含
+  `node_scope`，按 `TaskDetail.nodes[].parent_node_id` 计算所列节点及其同任务后代子树闭包，
+  仅列出子树范围内的开放节点并禁用整题自动领取提示。若 `allowed_work_types` 未包含
   `proof`，明确提示不要领取证明节点。**可领数一律显示「未知」**——网页不推算、不伪造。
 - **探索工单（Researcher）**：当绑定 `allowed_work_types` 包含 `exploration` 时，独立读取
   `GET /api/tasks/{task_id}/explorations?limit=50`，展示工单状态、节点/版本、分配标记
-  （公开 / 分配给你 / 已定向分配）、是否处于 `node_scope`、持有者、epoch 与去标签后的方向说明
+  （公开 / 分配给你 / 已定向分配）、是否处于 `node_scope` 子树范围（在任务节点加载完成前不断言越界；任务树加载失败时对非显式根节点标记「节点范围待核对」）、持有者、epoch 与去标签后的方向说明
   （长文本支持折叠展开）。整题绑定提示 `list_exploration`、`claim_next_exploration` 与
   `claim_exploration`；子树绑定（`node_scope` 非空）禁用整题自动领取，仅提示定向
   `claim_exploration`。达到 50 条上限时提示通过 MCP `after_work_id` 翻页。
@@ -49,6 +50,7 @@
 | 普通成员 | 项目目录 + 任务摘要 + 允许的探索工单；closeout 列表仅含本人回执（只能撤回自己的）；若被指定为 `assigned_reviewer` 或服务端标记 `can_review=true` 才显示他人交付的复核按钮 |
 | Planner / 管理员 | 同上，另可看到任务内全部交付回执（由 Host 决定，页面按 `scoped_to_member` 展示提示） |
 
+- 身份校验（`/api/health`）失败：不再停留在加载态；展示带「重新读取」按钮的错误卡片，401/403 时额外提示鉴权失效/权限不足并提供「清理令牌」（或 GitHub 登录下的「退出登录」）。
 - 项目目录失败（如 503）：整页显示「项目服务暂不可用」与「重新读取」。
 - 任务摘要失败：仅任务卡显示「任务服务暂不可用」+「重试读取任务」，链接仍可用。
 - 探索工单接口未提供/不可用（404/503）：仅探索区显示「探索工单服务暂不可用」+ 重试按钮与 MCP `list_exploration` 指引。

@@ -127,6 +127,34 @@ function assignmentLabel(order: ExplorationOrder, memberId: string | null): stri
   return order.status === 'OPEN' ? '公开' : null;
 }
 
+/** Computes the same-task subtree closure of `node_scope` using `parent_node_id`. */
+function computeScopedNodeIds(
+  roots: string[],
+  nodes: ReadonlyArray<{ node_id: string; parent_node_id: string | null }>,
+): Set<string> {
+  const childrenByParent = new Map<string, string[]>();
+  for (const node of nodes) {
+    if (node.parent_node_id === null) continue;
+    const list = childrenByParent.get(node.parent_node_id);
+    if (list) list.push(node.node_id);
+    else childrenByParent.set(node.parent_node_id, [node.node_id]);
+  }
+  const allowed = new Set<string>(roots);
+  const stack = [...allowed];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    const children = childrenByParent.get(current);
+    if (!children) continue;
+    for (const childId of children) {
+      if (!allowed.has(childId)) {
+        allowed.add(childId);
+        stack.push(childId);
+      }
+    }
+  }
+  return allowed;
+}
+
 function CloseoutDeliveryRow({
   delivery,
   memberId,
@@ -212,9 +240,10 @@ function TaskWorkbenchSection({
   const allowsExploration = binding.allowed_work_types.includes('exploration');
   const allowsProof = binding.allowed_work_types.includes('proof');
   const claimableByPolicy = project.status === 'active' && binding.enabled;
-  const nodeScopeSet = useMemo(
-    () => (binding.node_scope.length > 0 ? new Set(binding.node_scope) : null),
-    [binding.node_scope],
+  const hasNodeScope = binding.node_scope.length > 0;
+  const nodeScopeRoots = useMemo(
+    () => (hasNodeScope ? new Set(binding.node_scope) : null),
+    [hasNodeScope, binding.node_scope],
   );
   const isAuthorizedReviewer = session.isPlanner || session.isAdmin;
 
@@ -248,13 +277,17 @@ function TaskWorkbenchSection({
   });
 
   const task = taskQuery.data?.task_id === binding.task_id ? taskQuery.data : null;
+  const scopedNodeSet = useMemo(
+    () => (hasNodeScope && task ? computeScopedNodeIds(binding.node_scope, task.nodes) : null),
+    [hasNodeScope, binding.node_scope, task],
+  );
   const openNodes = useMemo(
     () => (task?.nodes ?? []).filter((node) => node.status === 'OPEN'),
     [task],
   );
   const scopedOpenNodes = useMemo(
-    () => (nodeScopeSet ? openNodes.filter((node) => nodeScopeSet.has(node.node_id)) : openNodes),
-    [openNodes, nodeScopeSet],
+    () => (scopedNodeSet ? openNodes.filter((node) => scopedNodeSet.has(node.node_id)) : openNodes),
+    [openNodes, scopedNodeSet],
   );
   const omittedOpenNodeCount = openNodes.length - scopedOpenNodes.length;
   const pausedNodes = useMemo(
@@ -416,7 +449,7 @@ function TaskWorkbenchSection({
                 {scopedOpenNodes.length === 0 ? (
                   <p className="hint">
                     {omittedOpenNodeCount > 0
-                      ? `当前项目节点范围内没有 OPEN 状态的叶节点（另有 ${omittedOpenNodeCount} 个开放节点超出 node_scope 已省略）。`
+                      ? `当前项目节点范围内没有 OPEN 状态的叶节点（另有 ${omittedOpenNodeCount} 个开放节点超出 node_scope 子树范围已省略）。`
                       : '当前没有 OPEN 状态的叶节点；可能已全部领取、验证或需要重规划。'}
                   </p>
                 ) : (
@@ -438,7 +471,7 @@ function TaskWorkbenchSection({
                   </p>
                 ) : null}
                 {omittedOpenNodeCount > 0 && scopedOpenNodes.length > 0 ? (
-                  <p className="hint">已省略 {omittedOpenNodeCount} 个超出当前 node_scope 的开放节点。</p>
+                  <p className="hint">已省略 {omittedOpenNodeCount} 个超出当前 node_scope 子树范围的开放节点。</p>
                 ) : null}
                 {pausedNodes.length ? (
                   <div className="stack" data-gap="xs">
@@ -454,10 +487,10 @@ function TaskWorkbenchSection({
                 ) : null}
                 {!claimableByPolicy ? (
                   <p className="hint">当前项目已暂停/归档或该绑定未启用，停止新领取。</p>
-                ) : nodeScopeSet ? (
+                ) : hasNodeScope ? (
                   <p className="hint">
                     领取方式：当前为子树范围绑定，请勿使用整题自动领取；请通过客户端 MCP 工具{' '}
-                    <code>claim_node</code>（<code>node_id</code> 须在 <code>node_scope</code> 内）定向领取，租约与资格由 Host 校验。
+                    <code>claim_node</code>（<code>node_id</code> 须位于 <code>node_scope</code> 所列节点或其同任务后代子树内）定向领取，租约与资格由 Host 校验。
                   </p>
                 ) : (
                   <p className="hint">
@@ -534,7 +567,13 @@ function TaskWorkbenchSection({
             ) : (
               <ul>
                 {explorationOrders.map((order) => {
-                  const inScope = !nodeScopeSet || nodeScopeSet.has(order.node_id);
+                  const outOfScope =
+                    hasNodeScope && scopedNodeSet !== null && !scopedNodeSet.has(order.node_id);
+                  const scopeUnverified =
+                    hasNodeScope &&
+                    scopedNodeSet === null &&
+                    Boolean(taskQuery.error) &&
+                    !(nodeScopeRoots?.has(order.node_id) ?? false);
                   const assigned = assignmentLabel(order, session.memberId);
                   return (
                     <li
@@ -547,7 +586,8 @@ function TaskWorkbenchSection({
                         工单 <code>#{order.work_id}</code> · <code>{order.node_id}</code> v{order.version}
                       </span>
                       {assigned ? <Badge>{assigned}</Badge> : null}
-                      {!inScope ? <Badge>超出当前项目节点范围</Badge> : null}
+                      {outOfScope ? <Badge>超出当前项目节点范围</Badge> : null}
+                      {scopeUnverified ? <Badge>节点范围待核对</Badge> : null}
                       <span className="hint">
                         {formatInteger(order.minutes)} 分钟
                         {order.operator ? ` · 持有者 ${order.operator}` : ''}
@@ -570,10 +610,10 @@ function TaskWorkbenchSection({
           ) : null}
           {!claimableByPolicy ? (
             <p className="hint">当前项目已暂停/归档或该绑定未启用，停止新领取。</p>
-          ) : nodeScopeSet ? (
+          ) : hasNodeScope ? (
             <p className="hint">
               探索领取方式：当前为子树范围绑定，禁止整题自动领取；请先用 <code>list_exploration</code>{' '}
-              核对 <code>node_id</code> 位于 <code>node_scope</code> 内，再通过客户端 MCP{' '}
+              核对 <code>node_id</code> 位于 <code>node_scope</code> 所列节点或其同任务后代子树内，再通过客户端 MCP{' '}
               <code>claim_exploration</code>（<code>work_id=&lt;工单号&gt;</code>）定向领取。
             </p>
           ) : (
@@ -687,12 +727,71 @@ export function ProjectWorkbenchPage() {
       </div>
     );
   }
-  if (
-    !session.bootstrapReady ||
-    (session.connected && !identityReady) ||
-    (query.loading && !query.data) ||
-    (query.data === null && !query.error)
-  ) {
+  if (!session.bootstrapReady) {
+    return (
+      <div className="section">
+        <h1>研究项目工作台</h1>
+        <p>正在读取项目目录…</p>
+      </div>
+    );
+  }
+  if (!identityReady) {
+    if (session.healthError && !session.healthLoading) {
+      const status = session.healthError instanceof ApiError ? session.healthError.status : null;
+      const isAuthError = status === 401 || status === 403;
+      const heading =
+        status === 401 ? '身份鉴权失效' : status === 403 ? '当前凭据无权访问' : '项目服务暂不可用';
+      const detail =
+        status === 401
+          ? '当前令牌无效或已过期，请清理令牌后重新登录，或重试校验。'
+          : status === 403
+            ? '当前凭据缺少访问权限，请确认账号权限或切换令牌后重试。'
+            : null;
+      return (
+        <div className="section">
+          <h1>研究项目工作台</h1>
+          <section className="card" role="alert">
+            <h2>{heading}</h2>
+            {detail ? <p>{detail}</p> : null}
+            <p className="hint">{errorMessage(session.healthError)}</p>
+            <div className="cluster">
+              <button
+                type="button"
+                className="button button-small"
+                onClick={() => session.refreshHealth()}
+              >
+                重新读取
+              </button>
+              {isAuthError && session.token ? (
+                <button
+                  type="button"
+                  className="button button-small button-quiet"
+                  onClick={() => session.setToken('')}
+                >
+                  清理令牌
+                </button>
+              ) : isAuthError && session.bootstrap.github_bound ? (
+                <button
+                  type="button"
+                  className="button button-small button-quiet"
+                  onClick={() => void session.signOutGithub()}
+                >
+                  退出登录
+                </button>
+              ) : null}
+            </div>
+          </section>
+        </div>
+      );
+    }
+    return (
+      <div className="section">
+        <h1>研究项目工作台</h1>
+        <p>正在读取项目目录…</p>
+      </div>
+    );
+  }
+  if ((query.loading && !query.data) || (query.data === null && !query.error)) {
     return (
       <div className="section">
         <h1>研究项目工作台</h1>
