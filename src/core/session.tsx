@@ -20,9 +20,9 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { ApiClient } from '@/api/client';
+import { ApiClient, ApiError } from '@/api/client';
 import { TOKEN_LIFETIME_MS, POLL_INTERVAL_MS, apiBase, injectedConfig, tokenStorageKey } from '@/api/config';
-import { commands, reads, type Reader } from '@/api/endpoints';
+import { commands, isAdminPath, isSessionProbePath, reads, type Reader } from '@/api/endpoints';
 import type { BootstrapResponse, HostHealth } from '@/api/types';
 import { useQuery } from './hooks';
 
@@ -178,6 +178,14 @@ export function healthRoles(health: HostHealth | null | undefined): string[] {
   return health.role ? [health.role] : [];
 }
 
+function isHealthAdmin(health: HostHealth | null | undefined): boolean {
+  if (!health) return false;
+  const roles = healthRoles(health);
+  // Host credentials have primary role planner and no named member.
+  const hostAdmin = health.role === 'planner' && health.member_id === null;
+  return roles.includes('admin') || hostAdmin;
+}
+
 /** Whether proposal review controls apply (admins, the Host itself, or planners when allowed). */
 export function canApproveProposals(health: HostHealth | null | undefined): boolean {
   if (!health) return false;
@@ -205,12 +213,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     ...(injectedConfig().bootstrap || {}),
   }));
   const [bootstrapReady, setBootstrapReady] = useState(Boolean(injectedConfig().bootstrap));
+  /** Drops stale admin health after an admin 403 until /api/health re-confirms roles. */
+  const [healthInvalidated, setHealthInvalidated] = useState(false);
 
   const tokenRef = useRef(token);
   tokenRef.current = token;
+  const connectedRef = useRef(false);
+  const admin403GuardRef = useRef(false);
+  const unauthorizedHandlerRef = useRef<(status: number, path: string) => void>(() => {});
 
-  /* 401 on a stored token keeps the token so the visitor sees the error. */
-  const client = useMemo(() => new ApiClient(() => tokenRef.current), []);
+  /* Non-probe 401 responses invalidate expired credentials; admin 403 responses
+     drop stale admin access and revalidate /api/health without wiping a valid
+     member session. Ordinary resource 403s keep the session intact. */
+  const client = useMemo(
+    () =>
+      new ApiClient(
+        () => tokenRef.current,
+        (status, path) => unauthorizedHandlerRef.current(status, path),
+      ),
+    [],
+  );
 
   const bootstrapSequence = useRef(0);
   const previousBootstrap = useRef(bootstrap);
@@ -226,6 +248,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         || previous.github_bound !== resolved.github_bound || clearsToken;
       // Invalidate at commit time, including reads started while joining.
       if (changed || !initial) client.invalidate();
+      if (changed) {
+        setHealthInvalidated(false);
+        admin403GuardRef.current = false;
+      }
       // Binding changes the connected query keys. Keep the refreshed card for the same account.
       if (clearsToken || (!initial && previous.github_username !== resolved.github_username)) {
         setAuthEpoch((epoch) => epoch + 1);
@@ -255,6 +281,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       tokenRef.current = trimmed;
       setTokenState(trimmed);
       writeStoredToken(trimmed);
+      setHealthInvalidated(false);
+      admin403GuardRef.current = false;
       client.invalidate();
       setAuthEpoch((epoch) => epoch + 1);
     },
@@ -271,10 +299,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       return;
     }
     writeStoredToken('');
+    client.invalidate();
     location.assign('/');
   }, [client]);
 
   const connected = Boolean(bootstrap.github_bound || token);
+  connectedRef.current = connected;
 
   const {
     data: health,
@@ -285,23 +315,82 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     key: `health:${connected ? 'auth' : 'anon'}:${authEpoch}`,
     enabled: connected,
     interval: POLL_INTERVAL_MS,
-    fetcher: (signal) => reads.health(client, signal, HEALTH_TIMEOUT_MS),
+    fetcher: async (signal) => {
+      const resolved = await reads.health(client, signal, HEALTH_TIMEOUT_MS);
+      if (!signal.aborted) {
+        setHealthInvalidated(false);
+        if (!isHealthAdmin(resolved)) admin403GuardRef.current = false;
+      }
+      return resolved;
+    },
   });
 
   const refreshHealth = useCallback(() => {
+    admin403GuardRef.current = false;
     client.invalidate();
     reloadHealth();
   }, [client, reloadHealth]);
 
-  const currentHealth = connected ? health : null;
+  const handleUnauthorized = useCallback(
+    (status: number, path: string) => {
+      // /api/health surfaces its own error guidance and explicit clear-token
+      // action; /api/web/bootstrap and /auth/github/session are startup/fallback
+      // probes that may return 401 without invalidating a valid member token.
+      if (isSessionProbePath(path)) return;
+      if (!connectedRef.current && !tokenRef.current) return;
+
+      if (status === 403) {
+        if (!isAdminPath(path)) return;
+        // Admin 403 (e.g. role demotion) drops stale admin state and refreshes
+        // /api/health without wiping the member's valid token or GitHub session.
+        client.invalidate();
+        if (!admin403GuardRef.current) {
+          admin403GuardRef.current = true;
+          setHealthInvalidated(true);
+          reloadHealth();
+        }
+        return;
+      }
+
+      if (status !== 401) return;
+
+      connectedRef.current = false;
+      tokenRef.current = '';
+      admin403GuardRef.current = false;
+      setHealthInvalidated(false);
+      writeStoredToken('');
+      setTokenState('');
+      client.invalidate();
+      if (previousBootstrap.current.github_bound || previousBootstrap.current.github_username) {
+        previousBootstrap.current = {
+          ...previousBootstrap.current,
+          github_bound: false,
+          github_username: null,
+        };
+      }
+      setBootstrap((prev) => {
+        if (!prev.github_bound && !prev.github_username) return prev;
+        const next = { ...prev, github_bound: false, github_username: null };
+        previousBootstrap.current = next;
+        return next;
+      });
+      setAuthEpoch((epoch) => epoch + 1);
+    },
+    [client, reloadHealth],
+  );
+  unauthorizedHandlerRef.current = handleUnauthorized;
+
+  const healthAuthFailed =
+    healthError instanceof ApiError && (healthError.status === 401 || healthError.status === 403);
+  // An auth-failed or invalidated health probe must never keep serving the
+  // previous identity as if the session or admin role were still valid.
+  const currentHealth = connected && !healthAuthFailed && !healthInvalidated ? health : null;
   const currentHealthLoading = connected ? healthLoading : false;
   const currentHealthError = connected ? healthError : null;
   const roles = useMemo(() => healthRoles(currentHealth), [currentHealth]);
 
   const value = useMemo<SessionValue>(() => {
-    // Host credentials have primary role planner and no named member.
-    const hostAdmin = currentHealth?.role === 'planner' && currentHealth.member_id === null;
-    const isAdmin = roles.includes('admin') || hostAdmin;
+    const isAdmin = isHealthAdmin(currentHealth);
     return {
       bootstrap,
       bootstrapReady,

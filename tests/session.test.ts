@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiClient } from '../src/api/client';
 import { TOKEN_LIFETIME_MS, tokenStorageKey } from '../src/api/config';
+import { reads } from '../src/api/endpoints';
 import { readStoredToken, resolveBootstrap, writeStoredToken } from '../src/core/session';
 import { mockHost } from './helpers';
 
@@ -77,6 +78,32 @@ describe('resolveBootstrap', () => {
       github_username: 'octocat',
       github_bound: true,
     });
+  });
+
+  it('omits Authorization on /auth/github/session even when a member token is present', async () => {
+    const authHeaders = new Map<string, string | null>();
+    mockHost({
+      '/api/web/bootstrap': (init) => {
+        authHeaders.set('/api/web/bootstrap', new Headers(init?.headers).get('Authorization'));
+        return { status: 401, body: { error: 'bootstrap disabled' } };
+      },
+      '/api/runtime': (init) => {
+        authHeaders.set('/api/runtime', new Headers(init?.headers).get('Authorization'));
+        return { body: { github_login: true, client_artifacts_hosted: false } };
+      },
+      '/auth/github/session': (init) => {
+        authHeaders.set('/auth/github/session', new Headers(init?.headers).get('Authorization'));
+        return { body: { login: null, bound: false } };
+      },
+    });
+    const authedClient = new ApiClient(() => 'pm-stale-token', undefined, () => '');
+    await resolveBootstrap(authedClient);
+    expect(authHeaders.get('/api/web/bootstrap')).toBe('Bearer pm-stale-token');
+    expect(authHeaders.get('/auth/github/session')).toBeNull();
+
+    authHeaders.clear();
+    await reads.githubSession(authedClient);
+    expect(authHeaders.get('/auth/github/session')).toBeNull();
   });
 });
 

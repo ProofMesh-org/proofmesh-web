@@ -218,11 +218,14 @@ export const paths = {
 } as const;
 
 export interface Reader {
-  get<T>(path: string, options?: { signal?: AbortSignal; noCache?: boolean; timeoutMs?: number }): Promise<T>;
+  get<T>(
+    path: string,
+    options?: { signal?: AbortSignal; noCache?: boolean; timeoutMs?: number; omitAuth?: boolean },
+  ): Promise<T>;
 }
 
 export interface Writer {
-  post<T>(path: string, body?: unknown, options?: { signal?: AbortSignal }): Promise<T>;
+  post<T>(path: string, body?: unknown, options?: { signal?: AbortSignal; omitAuth?: boolean }): Promise<T>;
 }
 
 type Signal = AbortSignal | undefined;
@@ -235,7 +238,7 @@ export const reads = {
     api.get<HostHealth>(paths.health(), { signal, timeoutMs }),
   joinPolicy: (api: Reader, signal?: Signal) =>
     api.get<{ open_registration: boolean }>(paths.githubJoin(), { signal }),
-  githubSession: (api: Reader) => api.get<GithubSession>(paths.githubSession()),
+  githubSession: (api: Reader) => api.get<GithubSession>(paths.githubSession(), { omitAuth: true }),
 
   /* public & observability */
   clusterLive: (api: Reader, publicView: boolean, signal?: Signal, view: LiveView = 'full') =>
@@ -377,6 +380,25 @@ export const commands = {
   updateCataloguePolicy: (api: Writer, taskId: string, body: CataloguePolicyBody) =>
     api.post<TaskPolicyResult>(paths.adminGoldbachCataloguePolicy(taskId), body),
 };
+
+function resourcePath(path: string): string {
+  return path.split(/[?#]/)[0];
+}
+
+/** Paths whose 401/403 must not trigger global session invalidation.
+ *  - `/api/health` surfaces its own error guidance and explicit clear-token action.
+ *  - `/api/web/bootstrap` and `/auth/github/session` are startup/fallback probes
+ *    that may legitimately return 401 on headless Hosts or token-only sessions. */
+export function isSessionProbePath(path: string): boolean {
+  const clean = resourcePath(path);
+  return clean === paths.health() || clean === paths.bootstrap() || clean === paths.githubSession();
+}
+
+/** Paths whose 403 indicates admin privileges are missing or were revoked. */
+export function isAdminPath(path: string): boolean {
+  const clean = resourcePath(path);
+  return clean === '/api/admin' || clean.startsWith('/api/admin/');
+}
 
 /** The first text block of an MCP tool reply, parsed as JSON when possible.
  *  Throws on JSON-RPC errors and on tool results flagged `isError`. */
