@@ -51,6 +51,10 @@ import type {
   PatrolReviewBody,
   PatrolReviewResponse,
   PatrolRunReport,
+  ResearchProjectCatalog,
+  CloseoutDeliveryDecisionBody,
+  CloseoutDeliveryDecisionResponse,
+  CloseoutDeliveryListResponse,
   PostNoteBody,
   PostNoteResult,
   ProposalReviewBody,
@@ -149,6 +153,14 @@ export const paths = {
 
   /* tasks & workbench */
   tasks: () => '/api/tasks',
+  researchProjects: () => '/api/research/projects',
+  researchCloseoutDeliveries: (params: {
+    project_id: string;
+    task_id: string;
+    after_delivery_id?: number;
+    limit?: number;
+  }) => withQuery('/api/research/closeout/deliveries', params),
+  researchCloseoutDecision: () => '/api/research/closeout/deliveries/decision',
   task: (taskId: string) => `/api/tasks/${enc(taskId)}`,
   taskMerged: (taskId: string) => `${paths.task(taskId)}/merged`,
   taskCredits: (taskId: string) => `${paths.task(taskId)}/credits`,
@@ -240,6 +252,14 @@ export const reads = {
 
   /* tasks & workbench */
   tasks: (api: Reader, signal?: Signal) => api.get<TaskListItem[]>(paths.tasks(), { signal }),
+  researchProjects: (api: Reader, signal?: Signal) =>
+    api.get<ResearchProjectCatalog>(paths.researchProjects(), { signal }),
+  researchCloseoutDeliveries: (
+    api: Reader,
+    params: { project_id: string; task_id: string; after_delivery_id?: number; limit?: number },
+    signal?: Signal,
+  ) =>
+    api.get<CloseoutDeliveryListResponse>(paths.researchCloseoutDeliveries(params), { signal }),
   task: (api: Reader, taskId: string, signal?: Signal) =>
     api.get<TaskDetail>(withQuery(paths.task(taskId), { include_proofs: 1 }), { signal }),
   taskSummary: (api: Reader, taskId: string, signal?: Signal) =>
@@ -314,6 +334,8 @@ export const commands = {
     api.post<TaskPolicyResult>(paths.taskPolicy(taskId), body),
 
   /* result patrol (#642 slice 3) */
+  researchCloseoutDecision: (api: Writer, body: CloseoutDeliveryDecisionBody) =>
+    api.post<CloseoutDeliveryDecisionResponse>(paths.researchCloseoutDecision(), body),
   patrolReview: (api: Writer, body: PatrolReviewBody) =>
     api.post<PatrolReviewResponse>(paths.patrolReview(), body),
   patrolRun: (api: Writer) => api.post<PatrolRunReport>(paths.patrolRun(), {}),

@@ -4,6 +4,8 @@
  *   /monitor                cluster monitor (?tab=overview|tasks|models|leaderboard)
  *   /workbench              proof workbench directory
  *   /workbench/:taskId      proof workbench task detail
+ *   /projects               research project entry (#725 1B)
+ *   /projects/:projectId    research project workspace (#725 E2)
  *   /patrol                 result patrol queue (#642 slice 3)
  *   /join, /join/form       onboarding wizard, verifier enrollment & invite redeem
  *   /auth/github/account    account page (GitHub OAuth landing, `#welcome`)
@@ -40,6 +42,12 @@ const MonitorPage = lazy(() =>
 );
 const WorkbenchPage = lazy(() =>
   import('@/pages/WorkbenchPage').then((module) => ({ default: module.WorkbenchPage })),
+);
+const ProjectsPage = lazy(() =>
+  import('@/pages/ProjectsPage').then((module) => ({ default: module.ProjectsPage })),
+);
+const ProjectWorkbenchPage = lazy(() =>
+  import('@/pages/ProjectWorkbenchPage').then((module) => ({ default: module.ProjectWorkbenchPage })),
 );
 const PatrolPage = lazy(() =>
   import('@/pages/PatrolPage').then((module) => ({ default: module.PatrolPage })),
@@ -166,8 +174,10 @@ export default function App() {
         <Route element={<SessionLayout />}>
           <Route index element={<Home />} />
           <Route path="monitor" element={<MonitorPage />} />
-          <Route path="workbench" element={<WorkbenchPage />} />
-          <Route path="workbench/:taskId" element={<WorkbenchPage />} />
+        <Route path="workbench" element={<WorkbenchPage />} />
+        <Route path="workbench/:taskId" element={<WorkbenchPage />} />
+        <Route path="projects" element={<ProjectsPage />} />
+        <Route path="projects/:projectId" element={<ProjectWorkbenchPage />} />
           <Route path="patrol" element={<PatrolPage />} />
           <Route path="tasks" element={<Navigate to="/workbench" replace />} />
           <Route path="tasks/:taskId" element={<TaskAliasRedirect />} />

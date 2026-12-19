@@ -40,6 +40,12 @@ export interface SessionValue {
   client: ApiClient;
   /** Caller identity from GET /api/health (only fetched while connected). */
   health: HostHealth | null;
+  /** True while the initial or refreshed GET /api/health request is in flight. */
+  healthLoading: boolean;
+  /** Latest GET /api/health error while connected, if any. */
+  healthError: Error | null;
+  /** Re-runs GET /api/health after invalidating the client's response cache. */
+  refreshHealth: () => void;
   /** Roles of the caller (empty while anonymous or before /api/health answers). */
   roles: string[];
   memberId: string | null;
@@ -249,14 +255,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const connected = Boolean(bootstrap.github_bound || token);
 
-  const { data: health } = useQuery<HostHealth>({
+  const {
+    data: health,
+    loading: healthLoading,
+    error: healthError,
+    refresh: reloadHealth,
+  } = useQuery<HostHealth>({
     key: `health:${connected ? 'auth' : 'anon'}:${authEpoch}`,
     enabled: connected,
     interval: POLL_INTERVAL_MS,
     fetcher: () => reads.health(client),
   });
 
+  const refreshHealth = useCallback(() => {
+    client.invalidate();
+    reloadHealth();
+  }, [client, reloadHealth]);
+
   const currentHealth = connected ? health : null;
+  const currentHealthLoading = connected ? healthLoading : false;
+  const currentHealthError = connected ? healthError : null;
   const roles = useMemo(() => healthRoles(currentHealth), [currentHealth]);
 
   const value = useMemo<SessionValue>(() => {
@@ -272,6 +290,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       authEpoch,
       client,
       health: currentHealth,
+      healthLoading: currentHealthLoading,
+      healthError: currentHealthError,
+      refreshHealth,
       roles,
       memberId: currentHealth?.member_id ?? null,
       isAdmin,
@@ -283,7 +304,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       githubLogoutFailed,
       refreshBootstrap,
     };
-  }, [bootstrap, bootstrapReady, token, connected, authEpoch, client, currentHealth, roles, setToken, signOutGithub, githubLogoutFailed, refreshBootstrap]);
+  }, [
+    bootstrap,
+    bootstrapReady,
+    token,
+    connected,
+    authEpoch,
+    client,
+    currentHealth,
+    currentHealthLoading,
+    currentHealthError,
+    refreshHealth,
+    roles,
+    setToken,
+    signOutGithub,
+    githubLogoutFailed,
+    refreshBootstrap,
+  ]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

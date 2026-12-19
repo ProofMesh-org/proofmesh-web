@@ -578,8 +578,10 @@ export interface ExplorationOrder {
   direction: string;
   delegated_by: string;
   planner_agent: string;
+  assigned_to?: string | null;
   operator?: string | null;
   agent?: string | null;
+  epoch?: number;
   minutes: number;
   tokens_used: number;
 }
@@ -1150,4 +1152,118 @@ export interface PatrolRunReport {
   new_candidates: PatrolCandidate[];
   reappeared: number;
   status_upgrades: Array<{ task_id: string; node_id: string; from: string; to: string }>;
+}
+
+/** #725 1B: server-controlled research project catalogue (read-only). */
+export interface ResearchProjectDirection {
+  id: string;
+  label: string;
+  description: string;
+}
+
+export interface ResearchProjectTaskBinding {
+  task_id: string;
+  node_scope: string[];
+  authorization_source: string;
+  allowed_work_types: string[];
+  max_concurrent: number;
+  enabled: boolean;
+}
+
+export interface ResearchProject {
+  project_id: string;
+  display_name: string;
+  status: 'active' | 'paused' | 'archived';
+  version: string;
+  summary: string;
+  directions: ResearchProjectDirection[];
+  maintainers: string[];
+  cost_hint: string;
+  acceptance: string[];
+  recent_results: string[];
+  binding_status: 'pending' | 'configured';
+  binding_note: string;
+  task_bindings: ResearchProjectTaskBinding[];
+  claimable_count: null;
+  work_count_status: 'not_evaluated';
+  scope_note: string;
+}
+
+export interface ResearchProjectCatalog {
+  schema_version: number;
+  read_only: boolean;
+  catalog_version: string[];
+  projects: ResearchProject[];
+}
+
+/* #725 B-batch E1/E2: server-side closeout delivery ledger.
+ *
+ * Mirrors the Host `research_closeout` domain types (engine PR #834). Review
+ * actions and their status transitions are enforced by the Host; the web only
+ * offers the actions the ledger's state machine permits.
+ */
+export type CloseoutDeliveryStatus =
+  | 'delivered_pending_review'
+  | 'accepted'
+  | 'repair'
+  | 'disputed'
+  | 'retracted'
+  | string;
+
+export interface CloseoutDeliveryRecord {
+  delivery_id: number;
+  project_id: string;
+  task_id: string;
+  target_version: number;
+  direction: string;
+  direction_sha256?: string;
+  input_fingerprint: string;
+  attempt_purpose: string;
+  work_id: number;
+  member_id: string;
+  instance_id: string;
+  epoch: number;
+  event_ids: number[];
+  status: CloseoutDeliveryStatus;
+  review_version?: number;
+  created_at: number;
+  updated_at: number;
+  /** Optional server-computed flag indicating whether the caller may submit a review decision. */
+  can_review?: boolean;
+  /** Optional assigned reviewer member ID when the Host delegates review per delivery. */
+  assigned_reviewer?: string | null;
+}
+
+export interface CloseoutDeliveryEventRecord {
+  event_id: number;
+  delivery_id: number;
+  actor_member: string;
+  actor_role: string;
+  action: string;
+  note: string;
+  created_at: number;
+}
+
+export interface CloseoutDeliveryListResponse {
+  deliveries: CloseoutDeliveryRecord[];
+  scoped_to_member: boolean;
+  truncated?: boolean;
+  has_more?: boolean;
+  next_after_delivery_id?: number | null;
+}
+
+export type CloseoutDeliveryDecisionAction = 'accepted' | 'repair' | 'disputed' | 'retracted';
+
+export interface CloseoutDeliveryDecisionBody {
+  delivery_id: number;
+  epoch: number;
+  action: CloseoutDeliveryDecisionAction;
+  note?: string;
+  expected_review_version?: number;
+  expected_status?: string;
+}
+
+export interface CloseoutDeliveryDecisionResponse {
+  delivery: CloseoutDeliveryRecord;
+  events: CloseoutDeliveryEventRecord[];
 }

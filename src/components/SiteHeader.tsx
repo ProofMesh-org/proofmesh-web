@@ -14,6 +14,7 @@ import { GithubAvatar } from './GithubAvatar';
 const ROUTE_PREFETCH: Record<string, () => Promise<unknown>> = {
   '/monitor': () => import('@/pages/MonitorPage'),
   '/workbench': () => import('@/pages/WorkbenchPage'),
+  '/projects': () => import('@/pages/ProjectsPage'),
   '/patrol': () => import('@/pages/PatrolPage'),
   '/join': () => import('@/pages/JoinPage'),
   '/admin': () => import('@/pages/AdminPage'),
@@ -45,6 +46,9 @@ export function SiteHeader() {
         </NavLink>
         <NavLink to="/workbench" onPointerEnter={() => prefetchRoute('/workbench')} onFocus={() => prefetchRoute('/workbench')}>
           工作台
+        </NavLink>
+        <NavLink to="/projects" onPointerEnter={() => prefetchRoute('/projects')} onFocus={() => prefetchRoute('/projects')}>
+          研究项目
         </NavLink>
         <NavLink to="/patrol" onPointerEnter={() => prefetchRoute('/patrol')} onFocus={() => prefetchRoute('/patrol')}>
           巡检

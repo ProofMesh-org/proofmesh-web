@@ -5,7 +5,7 @@
  */
 
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
 import { commands, mcpToolResult, reads } from '@/api/endpoints';
 import type { ProposalRow, TaskDetail, TaskListItem } from '@/api/types';
@@ -36,6 +36,21 @@ type WorkbenchTabId =
   | 'verifications'
   | 'draft'
   | 'toolkit';
+
+const WORKBENCH_TABS = new Set<WorkbenchTabId>([
+  'tree',
+  'merged',
+  'notes',
+  'proposals',
+  'explorations',
+  'verifications',
+  'draft',
+  'toolkit',
+]);
+
+function parseWorkbenchTab(raw: string | null): WorkbenchTabId {
+  return raw && WORKBENCH_TABS.has(raw as WorkbenchTabId) ? (raw as WorkbenchTabId) : 'tree';
+}
 
 /* Each workbench surface is a separate chunk. The task directory remains
  * eager, while panels that are never opened cost no parse/eval on first load. */
@@ -84,16 +99,18 @@ function prefetchWorkbenchTab(tab: WorkbenchTabId): void {
 
 export function WorkbenchPage() {
   const { taskId } = useParams<{ taskId?: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const session = useSession();
 
+  const requestedTab = parseWorkbenchTab(searchParams.get('tab'));
   const verifierOnly = session.connected && isVerifierOnlyRoles(session.roles);
   const canLoadWorkbench = session.bootstrapReady && session.canOpenWorkbench && !verifierOnly;
   const canCreateTask = session.isPlanner || session.isAdmin;
   const canVerifyDraft = session.connected && !verifierOnly;
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<WorkbenchTabId>('tree');
+  const [activeTab, setActiveTab] = useState<WorkbenchTabId>(requestedTab);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [draftNodeId, setDraftNodeId] = useState<string | null>(null);
 
@@ -103,10 +120,10 @@ export function WorkbenchPage() {
 
   /* Reset per-task UI state when navigating between tasks. */
   useEffect(() => {
-    setActiveTab('tree');
+    setActiveTab(requestedTab);
     setSelectedNodeId(null);
     setDraftNodeId(null);
-  }, [taskId]);
+  }, [taskId, requestedTab]);
 
   const tasksQuery = useQuery<TaskListItem[]>({
     key: canLoadWorkbench ? `wb-tasks:${session.authEpoch}` : null,
