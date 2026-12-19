@@ -371,6 +371,17 @@ export const commands = {
     api.post<TaskPolicyResult>(paths.adminGoldbachCataloguePolicy(taskId), body),
 };
 
+/** Paths whose 403 means the current admin/identity session is no longer valid. */
+export function isSessionInvalidationPath(path: string): boolean {
+  const resourcePath = path.split('?')[0];
+  return resourcePath === '/api/health' || resourcePath.startsWith('/api/admin/');
+}
+
+/** The identity health probe surfaces its own error guidance and retry action. */
+export function isHealthPath(path: string): boolean {
+  return path.split('?')[0] === '/api/health';
+}
+
 /** The first text block of an MCP tool reply, parsed as JSON when possible.
  *  Throws on JSON-RPC errors and on tool results flagged `isError`. */
 export function mcpToolResult<T = unknown>(response: McpCallResponse): T | string | null {

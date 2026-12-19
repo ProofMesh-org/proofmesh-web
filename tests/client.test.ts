@@ -88,6 +88,56 @@ describe('ApiClient', () => {
     const api = new ApiClient(() => '', undefined, () => '');
     await expect(api.get('/api/health')).rejects.toThrow('请求超时，请检查网络或 Host 状态');
   });
+
+  it('ignores a 401 from a request started before the session was invalidated', async () => {
+    let resolveFetch!: (value: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      resolveFetch = resolve;
+    });
+    vi.stubGlobal('fetch', vi.fn(() => pending));
+    const onUnauthorized = vi.fn();
+    const api = new ApiClient(() => 'token-a', onUnauthorized, () => '');
+    const request = api.get('/api/health');
+    api.invalidate();
+    resolveFetch(respond(401, { error: 'old session expired' }));
+    await expect(request).rejects.toBeInstanceOf(ApiError);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('does not write a stale 200 response into the current cache', async () => {
+    let resolveFetch!: (value: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      resolveFetch = resolve;
+    });
+    const fetchMock = vi
+      .fn()
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(respond(200, { fresh: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new ApiClient(() => 'token-a', undefined, () => '');
+    const stale = api.get('/api/tasks');
+    api.invalidate();
+    resolveFetch(respond(200, { stale: true }, { ETag: 'W/"stale"' }));
+    await expect(stale).resolves.toEqual({ stale: true });
+    await expect(api.get('/api/tasks')).resolves.toEqual({ fresh: true });
+    const [, secondInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect((secondInit.headers as Record<string, string>)['If-None-Match']).toBeUndefined();
+  });
+
+  it('ignores a stale 401 response from a POST started before invalidation', async () => {
+    let resolveFetch!: (value: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      resolveFetch = resolve;
+    });
+    vi.stubGlobal('fetch', vi.fn(() => pending));
+    const onUnauthorized = vi.fn();
+    const api = new ApiClient(() => 'token-a', onUnauthorized, () => '');
+    const request = api.post('/api/admin/reload', {});
+    api.invalidate();
+    resolveFetch(respond(401, { error: 'old session expired' }));
+    await expect(request).rejects.toBeInstanceOf(ApiError);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
 });
 
 describe('error helpers', () => {

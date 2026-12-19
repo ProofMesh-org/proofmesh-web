@@ -54,21 +54,25 @@ type CacheEntry = { etag: string; value: unknown };
 
 export class ApiClient {
   private cache = new Map<string, CacheEntry>();
+  /** Session generation: responses from an older credential session are stale. */
+  private generation = 0;
 
   constructor(
     private readonly readToken: () => string,
-    private readonly onUnauthorized?: () => void,
+    private readonly onUnauthorized?: (status: number, path: string) => void,
     private readonly base: () => string = apiBase,
   ) {}
 
-  /** Drop every cached read; called when the credential changes. */
+  /** Drop every cached read and retire in-flight responses on credential change. */
   invalidate(): void {
+    this.generation += 1;
     this.cache.clear();
   }
 
   async get<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const { signal, timeoutMs = GET_TIMEOUT_MS, noCache } = options;
     const headers: Record<string, string> = {};
+    const requestGeneration = this.generation;
     const token = this.readToken();
     if (token) headers.Authorization = `Bearer ${token}`;
     const cached = noCache ? undefined : this.cache.get(path);
@@ -90,14 +94,15 @@ export class ApiClient {
         redirect: 'error',
         signal: controller.signal,
       });
+      const current = requestGeneration === this.generation;
       if (response.status === 304 && cached) return cached.value as T;
       const body = await readJson(response);
-      if (response.status === 401 || response.status === 403) {
+      if (current && (response.status === 401 || response.status === 403)) {
         this.cache.delete(path);
-        this.onUnauthorized?.();
+        this.onUnauthorized?.(response.status, path);
       }
       if (!response.ok) throw toError(response.status, path, body);
-      if (response.status === 200) {
+      if (current && response.status === 200) {
         const etag = response.headers.get('ETag');
         if (etag) this.cache.set(path, { etag, value: body });
         else this.cache.delete(path);
@@ -117,6 +122,7 @@ export class ApiClient {
 
   async post<T>(path: string, data: unknown = {}, options: RequestOptions = {}): Promise<T> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const requestGeneration = this.generation;
     const token = this.readToken();
     if (token) headers.Authorization = `Bearer ${token}`;
     const response = await fetch(this.base() + path, {
@@ -127,9 +133,10 @@ export class ApiClient {
       signal: options.signal,
     });
     const body = await readJson(response);
-    if (response.status === 401 || response.status === 403) {
+    const current = requestGeneration === this.generation;
+    if (current && (response.status === 401 || response.status === 403)) {
       this.cache.delete(path);
-      this.onUnauthorized?.();
+      this.onUnauthorized?.(response.status, path);
     }
     if (!response.ok) throw toError(response.status, path, body);
     return body as T;

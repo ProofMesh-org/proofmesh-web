@@ -20,9 +20,9 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { ApiClient } from '@/api/client';
+import { ApiClient, ApiError } from '@/api/client';
 import { TOKEN_LIFETIME_MS, POLL_INTERVAL_MS, apiBase, injectedConfig, tokenStorageKey } from '@/api/config';
-import { commands, reads } from '@/api/endpoints';
+import { commands, isHealthPath, isSessionInvalidationPath, reads } from '@/api/endpoints';
 import type { BootstrapResponse, HostHealth } from '@/api/types';
 import { useQuery } from './hooks';
 
@@ -192,19 +192,32 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const tokenRef = useRef(token);
   tokenRef.current = token;
+  const connectedRef = useRef(false);
+  const unauthorizedHandlerRef = useRef<(status: number, path: string) => void>(() => {});
 
-  /* 401 on a stored token keeps the token so the visitor sees the error. */
-  const client = useMemo(() => new ApiClient(() => tokenRef.current), []);
+  /* A 401 invalidates the session, and a 403 from the identity/admin surfaces
+     means the current admin promise is gone; ordinary resource 403s (for
+     example a prover opening planner-only source) keep the session and render
+     the view's permission banner. */
+  const client = useMemo(
+    () =>
+      new ApiClient(() => tokenRef.current, (status, path) =>
+        unauthorizedHandlerRef.current(status, path),
+      ),
+    [],
+  );
 
   const applyBootstrap = useCallback((resolved: BootstrapResponse) => {
     setBootstrap(resolved);
     /* A GitHub session supersedes any stored member token. */
     if (resolved.github_username) {
+      const hadToken = Boolean(tokenRef.current);
       writeStoredToken('');
       tokenRef.current = '';
       setTokenState('');
+      if (hadToken) client.invalidate();
     }
-  }, []);
+  }, [client]);
 
   useEffect(() => {
     let cancelled = false;
@@ -250,10 +263,35 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       return;
     }
     writeStoredToken('');
+    client.invalidate();
     location.assign('/');
   }, [client]);
 
   const connected = Boolean(bootstrap.github_bound || token);
+  connectedRef.current = connected;
+
+  const handleUnauthorized = useCallback(
+    (status: number, path: string) => {
+      // /api/health failures are surfaced by the pages as an identity error
+      // state with an explicit clear-token action; keep the credential so the
+      // visitor can read the guidance and retry.
+      if (isHealthPath(path)) return;
+      const sessionLevel = status === 401 || isSessionInvalidationPath(path);
+      if (!sessionLevel || (!connectedRef.current && !tokenRef.current)) return;
+      tokenRef.current = '';
+      writeStoredToken('');
+      setTokenState('');
+      client.invalidate();
+      setAuthEpoch((epoch) => epoch + 1);
+      setBootstrap((prev) =>
+        prev.github_bound || prev.github_username
+          ? { ...prev, github_bound: false, github_username: null }
+          : prev,
+      );
+    },
+    [client],
+  );
+  unauthorizedHandlerRef.current = handleUnauthorized;
 
   const {
     data: health,
@@ -272,7 +310,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     reloadHealth();
   }, [client, reloadHealth]);
 
-  const currentHealth = connected ? health : null;
+  const healthAuthFailed =
+    healthError instanceof ApiError && (healthError.status === 401 || healthError.status === 403);
+  // An auth-failed health probe must never keep serving the previous identity
+  // as if the session were still valid.
+  const currentHealth = connected && !healthAuthFailed ? health : null;
   const currentHealthLoading = connected ? healthLoading : false;
   const currentHealthError = connected ? healthError : null;
   const roles = useMemo(() => healthRoles(currentHealth), [currentHealth]);

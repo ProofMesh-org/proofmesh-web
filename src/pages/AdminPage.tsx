@@ -56,7 +56,7 @@ function parseTab(raw: string | null): AdminTabId {
 
 export function AdminPage() {
   const session = useSession();
-  const { bootstrap, bootstrapReady, connected, health, isAdmin, memberId, roles, authEpoch, client, setToken } = session;
+  const { bootstrap, bootstrapReady, connected, health, healthError, isAdmin, memberId, roles, authEpoch, client, setToken } = session;
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = parseTab(searchParams.get('tab'));
 
@@ -69,13 +69,13 @@ export function AdminPage() {
   }, []);
 
   useEffect(() => {
-    if (!connected || health !== null) {
+    if (!connected || health !== null || healthError) {
       setHealthTimedOut(false);
       return;
     }
     const timer = window.setTimeout(() => setHealthTimedOut(true), 1200);
     return () => window.clearTimeout(timer);
-  }, [connected, health, authEpoch]);
+  }, [connected, health, healthError, authEpoch]);
 
   const setActiveTab = (tab: AdminTabId) => {
     setSearchParams((prev) => {
@@ -92,7 +92,8 @@ export function AdminPage() {
     fetcher: (signal) => reads.adminOverview(client, signal),
   });
 
-  const checkingAccess = !bootstrapReady || (connected && health === null && !healthTimedOut);
+  const checkingAccess =
+    !bootstrapReady || (connected && health === null && !healthTimedOut && !healthError);
 
   if (checkingAccess) {
     return (
