@@ -63,10 +63,15 @@ export function useQuery<T>({
     if (!active) return;
     let controller: AbortController | null = null;
 
-    const load = async () => {
+    const load = async (supersede = true) => {
+      // A timer-driven poll must not abort the request it is replacing just
+      // before that request's own timeout can surface an error. Explicit
+      // refreshes and visibility changes still supersede an in-flight read.
+      if (!supersede && controller) return;
       controller?.abort();
-      controller = new AbortController();
-      const { signal } = controller;
+      const current = new AbortController();
+      controller = current;
+      const { signal } = current;
       setState((prev) => ({ ...prev, loading: true }));
       try {
         const data = await fetcherRef.current(signal);
@@ -81,6 +86,8 @@ export function useQuery<T>({
           loading: false,
           error: error instanceof Error ? error : new Error(String(error)),
         }));
+      } finally {
+        if (controller === current) controller = null;
       }
     };
 
@@ -89,7 +96,7 @@ export function useQuery<T>({
     if (interval && interval > 0) {
       timer = window.setInterval(() => {
         if (document.hidden) return;
-        void load();
+        void load(false);
       }, interval);
     }
     const onVisible = () => {
@@ -99,6 +106,7 @@ export function useQuery<T>({
 
     return () => {
       controller?.abort();
+      controller = null;
       if (timer) window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };

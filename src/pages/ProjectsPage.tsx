@@ -8,11 +8,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
-import { reads } from '@/api/endpoints';
 import type { ResearchProject, ResearchProjectCatalog } from '@/api/types';
 import { Badge } from '@/components/ui';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
+import {
+  describeResearchProjectError,
+  fetchResearchProjectCatalog,
+} from '@/features/research/catalog';
 import { WorkbenchAuthGate } from '@/features/workbench/AuthGate';
 import { isVerifierOnlyRoles } from '@/features/workbench/utils';
 
@@ -157,6 +160,10 @@ function ProjectCard({
 
 export function ProjectsPage() {
   const session = useSession();
+  useEffect(() => {
+    document.title = '研究项目 · ProofMesh';
+  }, []);
+
   const verifierOnly = session.connected && isVerifierOnlyRoles(session.roles);
   const identityReady = session.connected && session.health !== null;
   const memberId = identityReady ? session.memberId : null;
@@ -181,7 +188,7 @@ export function ProjectsPage() {
   const query = useQuery<ResearchProjectCatalog>({
     key: identityReady && !verifierOnly ? `research-projects:${memberId ?? 'host'}:${session.authEpoch}` : null,
     enabled: identityReady && !verifierOnly,
-    fetcher: (signal) => reads.researchProjects(session.client, signal),
+    fetcher: (signal) => fetchResearchProjectCatalog(session.client, signal),
   });
 
   if (!session.connected || verifierOnly) {
@@ -197,6 +204,7 @@ export function ProjectsPage() {
       <div className="section">
         <h1>研究项目 / #725</h1>
         <p>正在读取项目目录…</p>
+        <p className="hint">请求超时会自动重试，稍后将给出可重试提示。</p>
       </div>
     );
   }
@@ -253,6 +261,7 @@ export function ProjectsPage() {
       <div className="section">
         <h1>研究项目 / #725</h1>
         <p>正在读取项目目录…</p>
+        <p className="hint">请求超时会自动重试，稍后将给出可重试提示。</p>
       </div>
     );
   }
@@ -261,16 +270,19 @@ export function ProjectsPage() {
       <div className="section">
         <h1>研究项目 / #725</h1>
         <p>正在读取项目目录…</p>
+        <p className="hint">请求超时会自动重试，稍后将给出可重试提示。</p>
       </div>
     );
   }
   if (query.error) {
+    const copy = describeResearchProjectError(query.error);
     return (
       <div className="section">
         <h1>研究项目 / #725</h1>
         <section className="card" role="alert">
-          <h2>项目服务暂不可用</h2>
-          <p className="hint">{errorMessage(query.error)}</p>
+          <h2>{copy.heading}</h2>
+          <p>{copy.detail}</p>
+          <p className="hint">服务返回：{errorMessage(query.error)}</p>
           <button type="button" className="button button-small" onClick={() => query.refresh()}>
             重新读取
           </button>

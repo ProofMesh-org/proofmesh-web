@@ -30,6 +30,7 @@ import {
 import { useSiteNotices } from '@/core/notices';
 import { SessionProvider, useSession } from '@/core/session';
 import { SiteHeader } from '@/components/SiteHeader';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ConfirmProvider, SiteNoticeBar, ToastProvider } from '@/components/ui';
 import { WelcomeBanner } from '@/features/welcome/WelcomeBanner';
 import { HomePage } from '@/pages/HomePage';
@@ -63,11 +64,34 @@ const AdminPage = lazy(() =>
 );
 
 function PageFallback() {
+  useEffect(() => {
+    document.title = '正在加载页面… · ProofMesh';
+  }, []);
+
   return (
     <div className="page-loading" role="status" aria-busy="true">
       <div className="card skeleton-card" />
       <span className="sr-only">正在加载页面…</span>
     </div>
+  );
+}
+
+/** A route-level boundary turns a failed lazy chunk during a rolling deploy
+ *  into a recoverable card instead of leaving the previous route on screen. */
+function RouteOutlet() {
+  const location = useLocation();
+  return (
+    <ErrorBoundary
+      key={location.pathname}
+      label="页面"
+      heading="页面加载失败"
+      hint="可能是发布窗口内旧代码分块已失效或网络中断。请刷新页面重新加载；若仍失败，请稍后重试。"
+      errorTitle="页面加载失败 · ProofMesh"
+    >
+      <Suspense fallback={<PageFallback />}>
+        <Outlet />
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 
@@ -86,9 +110,7 @@ function Layout() {
       <WelcomeBanner />
       <SiteNoticeBar notices={notices} />
       <main id="content" tabIndex={-1}>
-        <Suspense fallback={<PageFallback />}>
-          <Outlet />
-        </Suspense>
+        <RouteOutlet />
       </main>
       <SiteFooter />
     </div>
@@ -168,7 +190,7 @@ function SessionLayout() {
 
 export default function App() {
   return (
-    <BrowserRouter>
+    <BrowserRouter useTransitions={false}>
       <Routes>
         <Route path="welcome" element={<Suspense fallback={<PageFallback />}><WelcomePage /></Suspense>} />
         <Route element={<SessionLayout />}>

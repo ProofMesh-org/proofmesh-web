@@ -192,6 +192,20 @@ describe('routes', () => {
     await screen.findByText('2,251');
   });
 
+  it('updates the document title when SPA navigation reaches a lazy route', async () => {
+    host();
+    renderAt('/monitor');
+    expect(await screen.findByRole('heading', { level: 1, name: '集群监控' })).toBeInTheDocument();
+    await waitFor(() => expect(document.title).toBe('集群监控 · ProofMesh'));
+
+    const nav = screen.getByRole('navigation', { name: '主导航' });
+    fireEvent.click(within(nav).getByRole('link', { name: '研究项目' }));
+
+    expect(await screen.findByRole('heading', { name: '研究项目 / #725' })).toBeInTheDocument();
+    await waitFor(() => expect(document.title).toBe('研究项目 · ProofMesh'));
+    expect(location.pathname).toBe('/projects');
+  });
+
   it('shows the 管理 link in main navigation only when session.isAdmin is true', async () => {
     mockHost({
       'GET /api/web/bootstrap': {

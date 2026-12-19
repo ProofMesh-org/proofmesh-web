@@ -11,6 +11,12 @@ export interface ErrorBoundaryProps {
   children: ReactNode;
   /** Human-readable panel name used in the fallback copy and diagnostics. */
   label?: string;
+  /** Optional full heading instead of `<label>渲染失败`. */
+  heading?: string;
+  /** Optional replacement for the recovery hint. */
+  hint?: string;
+  /** Optional document title while the error fallback is visible. */
+  errorTitle?: string;
 }
 
 interface ErrorBoundaryState {
@@ -26,24 +32,28 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
     /* Keep diagnostics in the console without taking down the route. */
+    if (this.props.errorTitle) document.title = this.props.errorTitle;
     console.error(`[panel] ${this.props.label ?? 'panel'} render failed`, error, info.componentStack);
   }
 
   private reset = (): void => {
+    if (this.props.errorTitle) document.title = '正在加载页面… · ProofMesh';
     this.setState({ error: null });
   };
 
   render(): ReactNode {
     const { error } = this.state;
     if (!error) return this.props.children;
+    const heading = this.props.heading ?? `${this.props.label ?? '该面板'}渲染失败`;
+    const hint =
+      this.props.hint ??
+      '其他分区仍可正常使用；可重试渲染或切换分区。若代码分块加载失败，重试仍会命中同一次失败，请刷新页面重新载入。';
     return (
       <section className="card empty-state" role="alert" aria-live="assertive">
         <p>
-          {this.props.label ?? '该面板'}渲染失败：{error.message || '未知错误'}
+          {heading}：{error.message || '未知错误'}
         </p>
-        <p className="hint">
-          其他分区仍可正常使用；可重试渲染或切换分区。若代码分块加载失败，重试仍会命中同一次失败，请刷新页面重新载入。
-        </p>
+        <p className="hint">{hint}</p>
         <div className="cluster">
           <button type="button" className="button button-small" onClick={this.reset}>
             重试渲染

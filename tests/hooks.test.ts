@@ -92,4 +92,29 @@ describe('useQuery', () => {
     });
     expect(result.current).toBe(lastRender);
   });
+
+  it('does not let an interval poll abort a request before its timeout error surfaces', async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = deferred<string>();
+      const fetcher = vi.fn<(signal: AbortSignal) => Promise<string>>()
+        .mockReturnValue(pending.promise);
+      const { result } = renderHook(() => useQuery({ key: 'health', fetcher, interval: 100 }));
+
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(fetcher.mock.calls[0][0].aborted).toBe(false);
+
+      await act(async () => {
+        pending.reject(new Error('request timeout'));
+      });
+      expect(result.current).toMatchObject({ loading: false });
+      expect(result.current.error?.message).toBe('request timeout');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

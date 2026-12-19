@@ -140,6 +140,59 @@ describe('ProjectsPage #725 entry', () => {
     expect(screen.getByRole('button', { name: '重新读取' })).toBeInTheDocument();
   });
 
+  it('automatically retries a transient 503 and renders the catalog once the Host recovers', async () => {
+    writeStoredToken('tok-prover');
+    let attempts = 0;
+    mockHost(
+      authRoutes({
+        'GET /api/research/projects': () => {
+          attempts += 1;
+          if (attempts === 1) {
+            return { status: 503, body: { error: 'rolling deploy in progress' } };
+          }
+          return { body: catalog };
+        },
+      }),
+    );
+    renderProjects();
+
+    expect(
+      await screen.findByText('ProofMesh #725 · Parity-Lab 1218', {}, { timeout: 2000 }),
+    ).toBeInTheDocument();
+    expect(attempts).toBe(2);
+    expect(screen.queryByRole('heading', { name: '项目服务暂不可用' })).not.toBeInTheDocument();
+    expect(document.title).toBe('研究项目 · ProofMesh');
+  });
+
+  it('shows rolling-deploy guidance after finite retries and recovers on manual retry', async () => {
+    writeStoredToken('tok-prover');
+    let available = false;
+    let attempts = 0;
+    mockHost(
+      authRoutes({
+        'GET /api/research/projects': () => {
+          attempts += 1;
+          return available
+            ? { body: catalog }
+            : { status: 503, body: { error: 'project service unavailable' } };
+        },
+      }),
+    );
+    renderProjects();
+
+    expect(
+      await screen.findByRole('heading', { name: '项目服务暂不可用' }, { timeout: 2000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Host 可能正在滚动部署/)).toBeInTheDocument();
+    expect(screen.getByText(/服务返回：project service unavailable/)).toBeInTheDocument();
+    expect(attempts).toBe(3);
+
+    available = true;
+    fireEvent.click(screen.getByRole('button', { name: '重新读取' }));
+    expect(await screen.findByText('ProofMesh #725 · Parity-Lab 1218')).toBeInTheDocument();
+    expect(attempts).toBe(4);
+  });
+
   it('shows visible bound work without offering an unauthorized claim action', async () => {
     writeStoredToken('tok-prover');
     mockHost(authRoutes());

@@ -11,7 +11,7 @@
  * own with a retryable notice.
  */
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, reads } from '@/api/endpoints';
@@ -31,6 +31,10 @@ import { Badge } from '@/components/ui';
 import { formatClock, formatInteger } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
+import {
+  describeResearchProjectError,
+  fetchResearchProjectCatalog,
+} from '@/features/research/catalog';
 import { WorkbenchAuthGate } from '@/features/workbench/AuthGate';
 import { isVerifierOnlyRoles, stripUntrustedDelimiter } from '@/features/workbench/utils';
 
@@ -718,8 +722,14 @@ export function ProjectWorkbenchPage() {
       ? `research-projects:${session.memberId ?? ''}:${session.authEpoch}`
       : null,
     enabled: session.connected && !verifierOnly && identityReady,
-    fetcher: (signal) => reads.researchProjects(session.client, signal),
+    fetcher: (signal) => fetchResearchProjectCatalog(session.client, signal),
   });
+  const project = (query.data?.projects ?? []).find((item) => item.project_id === projectId) ?? null;
+  useEffect(() => {
+    document.title = project
+      ? `${project.display_name} · 研究项目 · ProofMesh`
+      : '研究项目工作台 · ProofMesh';
+  }, [project]);
 
   if (!session.connected || verifierOnly) {
     return (
@@ -734,6 +744,7 @@ export function ProjectWorkbenchPage() {
       <div className="section">
         <h1>研究项目工作台</h1>
         <p>正在读取项目目录…</p>
+        <p className="hint">请求超时会自动重试，稍后将给出可重试提示。</p>
       </div>
     );
   }
@@ -790,6 +801,7 @@ export function ProjectWorkbenchPage() {
       <div className="section">
         <h1>研究项目工作台</h1>
         <p>正在读取项目目录…</p>
+        <p className="hint">请求超时会自动重试，稍后将给出可重试提示。</p>
       </div>
     );
   }
@@ -798,16 +810,19 @@ export function ProjectWorkbenchPage() {
       <div className="section">
         <h1>研究项目工作台</h1>
         <p>正在读取项目目录…</p>
+        <p className="hint">请求超时会自动重试，稍后将给出可重试提示。</p>
       </div>
     );
   }
   if (query.error) {
+    const copy = describeResearchProjectError(query.error);
     return (
       <div className="section">
         <h1>研究项目工作台</h1>
         <section className="card" role="alert">
-          <h2>项目服务暂不可用</h2>
-          <p className="hint">{errorMessage(query.error)}</p>
+          <h2>{copy.heading}</h2>
+          <p>{copy.detail}</p>
+          <p className="hint">服务返回：{errorMessage(query.error)}</p>
           <button type="button" className="button button-small" onClick={() => query.refresh()}>
             重新读取
           </button>
@@ -815,7 +830,6 @@ export function ProjectWorkbenchPage() {
       </div>
     );
   }
-  const project = (query.data?.projects ?? []).find((item) => item.project_id === projectId);
   if (!project) {
     return (
       <div className="section">

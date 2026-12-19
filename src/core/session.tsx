@@ -63,6 +63,9 @@ export interface SessionValue {
 }
 
 const VERIFIER_ROLES = ['verifier', 'trusted_verifier', 'draft_verifier'];
+/* Keep the health deadline below the 15s poll cadence so a failing poll can
+ * surface its error instead of being superseded before the timeout fires. */
+const HEALTH_TIMEOUT_MS = 8_000;
 
 const SessionContext = createContext<SessionValue | null>(null);
 
@@ -264,7 +267,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     key: `health:${connected ? 'auth' : 'anon'}:${authEpoch}`,
     enabled: connected,
     interval: POLL_INTERVAL_MS,
-    fetcher: () => reads.health(client),
+    fetcher: (signal) => reads.health(client, signal, HEALTH_TIMEOUT_MS),
   });
 
   const refreshHealth = useCallback(() => {
