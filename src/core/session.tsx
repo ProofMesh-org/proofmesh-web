@@ -223,7 +223,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         || previous.github_bound !== resolved.github_bound || clearsToken;
       // Invalidate at commit time, including reads started while joining.
       if (changed || !initial) client.invalidate();
-      if (clearsToken || (!initial && changed)) setAuthEpoch((epoch) => epoch + 1);
+      // Binding changes the connected query keys. Keep the refreshed card for the same account.
+      if (clearsToken || (!initial && previous.github_username !== resolved.github_username)) {
+        setAuthEpoch((epoch) => epoch + 1);
+      }
       if (clearsToken) {
         writeStoredToken('');
         tokenRef.current = '';
