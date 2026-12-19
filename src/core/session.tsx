@@ -219,7 +219,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const tokenRef = useRef(token);
   tokenRef.current = token;
   const connectedRef = useRef(false);
-  const admin403GuardRef = useRef(false);
+  const admin403InFlightRef = useRef(false);
+  const admin403CooldownUntilRef = useRef(0);
+  const healthEpochRef = useRef(0);
+  const sessionInvalidationSeqRef = useRef(0);
   const unauthorizedHandlerRef = useRef<(status: number, path: string) => void>(() => {});
 
   /* Non-probe 401 responses invalidate expired credentials; admin 403 responses
@@ -238,22 +241,30 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const previousBootstrap = useRef(bootstrap);
   const loadBootstrap = useCallback(async (initial: boolean) => {
     const sequence = ++bootstrapSequence.current;
+    const invalidationSeq = sessionInvalidationSeqRef.current;
     try {
       const resolved = await resolveBootstrap(client, initial);
       if (sequence !== bootstrapSequence.current) return;
+      const invalidatedDuringLoad = invalidationSeq !== sessionInvalidationSeqRef.current;
+      if (invalidatedDuringLoad && !initial) return;
+      const effective = invalidatedDuringLoad
+        ? { ...resolved, github_bound: false, github_username: null }
+        : resolved;
       const previous = previousBootstrap.current;
-      previousBootstrap.current = resolved;
-      const clearsToken = Boolean(resolved.github_username && tokenRef.current);
-      const changed = previous.github_username !== resolved.github_username
-        || previous.github_bound !== resolved.github_bound || clearsToken;
+      previousBootstrap.current = effective;
+      const clearsToken = Boolean(effective.github_username && tokenRef.current);
+      const changed = previous.github_username !== effective.github_username
+        || previous.github_bound !== effective.github_bound || clearsToken;
       // Invalidate at commit time, including reads started while joining.
       if (changed || !initial) client.invalidate();
       if (changed) {
+        healthEpochRef.current += 1;
+        admin403InFlightRef.current = false;
+        admin403CooldownUntilRef.current = 0;
         setHealthInvalidated(false);
-        admin403GuardRef.current = false;
       }
       // Binding changes the connected query keys. Keep the refreshed card for the same account.
-      if (clearsToken || (!initial && previous.github_username !== resolved.github_username)) {
+      if (clearsToken || (!initial && previous.github_username !== effective.github_username)) {
         setAuthEpoch((epoch) => epoch + 1);
       }
       if (clearsToken) {
@@ -261,7 +272,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         tokenRef.current = '';
         setTokenState('');
       }
-      setBootstrap(resolved);
+      setBootstrap(effective);
     } finally {
       if (sequence === bootstrapSequence.current) setBootstrapReady(true);
     }
@@ -281,8 +292,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       tokenRef.current = trimmed;
       setTokenState(trimmed);
       writeStoredToken(trimmed);
+      healthEpochRef.current += 1;
+      admin403InFlightRef.current = false;
+      admin403CooldownUntilRef.current = 0;
       setHealthInvalidated(false);
-      admin403GuardRef.current = false;
       client.invalidate();
       setAuthEpoch((epoch) => epoch + 1);
     },
@@ -298,7 +311,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setGithubLogoutFailed(true);
       return;
     }
+    sessionInvalidationSeqRef.current += 1;
+    healthEpochRef.current += 1;
+    connectedRef.current = false;
+    tokenRef.current = '';
+    admin403InFlightRef.current = false;
+    admin403CooldownUntilRef.current = 0;
+    setHealthInvalidated(false);
     writeStoredToken('');
+    setTokenState('');
+    if (previousBootstrap.current.github_bound || previousBootstrap.current.github_username) {
+      previousBootstrap.current = {
+        ...previousBootstrap.current,
+        github_bound: false,
+        github_username: null,
+      };
+    }
+    setBootstrap((prev) =>
+      prev.github_bound || prev.github_username
+        ? { ...prev, github_bound: false, github_username: null }
+        : prev,
+    );
     client.invalidate();
     location.assign('/');
   }, [client]);
@@ -316,17 +349,33 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     enabled: connected,
     interval: POLL_INTERVAL_MS,
     fetcher: async (signal) => {
-      const resolved = await reads.health(client, signal, HEALTH_TIMEOUT_MS);
-      if (!signal.aborted) {
-        setHealthInvalidated(false);
-        if (!isHealthAdmin(resolved)) admin403GuardRef.current = false;
+      const epoch = healthEpochRef.current;
+      const wasAdmin403Reload = admin403InFlightRef.current;
+      try {
+        const resolved = await reads.health(client, signal, HEALTH_TIMEOUT_MS);
+        if (!signal.aborted && epoch === healthEpochRef.current) {
+          admin403InFlightRef.current = false;
+          setHealthInvalidated(false);
+          if (!isHealthAdmin(resolved)) {
+            admin403CooldownUntilRef.current = 0;
+          } else if (wasAdmin403Reload) {
+            admin403CooldownUntilRef.current = Date.now() + POLL_INTERVAL_MS;
+          }
+        }
+        return resolved;
+      } catch (error) {
+        if (!signal.aborted && epoch === healthEpochRef.current) {
+          admin403InFlightRef.current = false;
+        }
+        throw error;
       }
-      return resolved;
     },
   });
 
   const refreshHealth = useCallback(() => {
-    admin403GuardRef.current = false;
+    healthEpochRef.current += 1;
+    admin403InFlightRef.current = false;
+    admin403CooldownUntilRef.current = 0;
     client.invalidate();
     reloadHealth();
   }, [client, reloadHealth]);
@@ -343,20 +392,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (!isAdminPath(path)) return;
         // Admin 403 (e.g. role demotion) drops stale admin state and refreshes
         // /api/health without wiping the member's valid token or GitHub session.
+        if (admin403InFlightRef.current || Date.now() < admin403CooldownUntilRef.current) return;
+        admin403InFlightRef.current = true;
+        healthEpochRef.current += 1;
         client.invalidate();
-        if (!admin403GuardRef.current) {
-          admin403GuardRef.current = true;
-          setHealthInvalidated(true);
-          reloadHealth();
-        }
+        setHealthInvalidated(true);
+        reloadHealth();
         return;
       }
 
       if (status !== 401) return;
 
+      sessionInvalidationSeqRef.current += 1;
+      healthEpochRef.current += 1;
       connectedRef.current = false;
       tokenRef.current = '';
-      admin403GuardRef.current = false;
+      admin403InFlightRef.current = false;
+      admin403CooldownUntilRef.current = 0;
       setHealthInvalidated(false);
       writeStoredToken('');
       setTokenState('');
@@ -368,12 +420,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           github_username: null,
         };
       }
-      setBootstrap((prev) => {
-        if (!prev.github_bound && !prev.github_username) return prev;
-        const next = { ...prev, github_bound: false, github_username: null };
-        previousBootstrap.current = next;
-        return next;
-      });
+      setBootstrap((prev) =>
+        prev.github_bound || prev.github_username
+          ? { ...prev, github_bound: false, github_username: null }
+          : prev,
+      );
       setAuthEpoch((epoch) => epoch + 1);
     },
     [client, reloadHealth],
