@@ -184,19 +184,19 @@ export function ProjectsPage() {
     fetcher: (signal) => reads.researchProjects(session.client, signal),
   });
 
-  if (!session.connected || verifierOnly) {
-    return (
-      <div className="section">
-        <h1>研究项目 / #725</h1>
-        <WorkbenchAuthGate verifierOnly={verifierOnly} />
-      </div>
-    );
-  }
   if (!session.bootstrapReady) {
     return (
       <div className="section">
         <h1>研究项目 / #725</h1>
         <p>正在读取项目目录…</p>
+      </div>
+    );
+  }
+  if (!session.connected || verifierOnly) {
+    return (
+      <div className="section">
+        <h1>研究项目 / #725</h1>
+        <WorkbenchAuthGate verifierOnly={verifierOnly} />
       </div>
     );
   }

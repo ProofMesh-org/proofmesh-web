@@ -4,7 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { paths } from '@/api/endpoints';
 import { SITE } from '@/config/site';
-import { useSession } from '@/core/session';
+import { githubBindingState, useSession } from '@/core/session';
 import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 import { WelcomeLink } from '@/features/welcome/WelcomeBanner';
 import { useTheme } from '@/core/theme';
@@ -111,13 +111,28 @@ function AuthControl() {
   const { bootstrap, bootstrapReady, token } = useSession();
   if (!bootstrapReady) return <span className="auth-placeholder" aria-hidden="true" />;
   if (token) return <TokenAuth />;
-  return bootstrap.github_enabled ? <GithubAuth /> : <TokenAuth />;
+  const githubState = githubBindingState(bootstrap);
+  if (githubState !== 'anonymous' || bootstrap.github_enabled) return <GithubAuth />;
+  return <TokenAuth />;
 }
 
 function GithubAuth() {
   const { bootstrap, signOutGithub } = useSession();
   const login = bootstrap.github_username;
+  const state = githubBindingState(bootstrap);
   if (!login) {
+    if (state === 'bound') {
+      return (
+        <div className="account-chip">
+          <Link to="/account" className="account-name" title="个人中心">
+            <span className="account-name-text">已绑定成员</span>
+          </Link>
+          <button type="button" className="text-button" onClick={() => void signOutGithub()}>
+            退出
+          </button>
+        </div>
+      );
+    }
     return (
       <a className="button button-primary button-small" href={paths.githubStart()}>
         <GithubMark />
@@ -125,11 +140,19 @@ function GithubAuth() {
       </a>
     );
   }
+  const unbound = state === 'unbound';
   return (
-    <div className="account-chip">
-      <Link to="/account" className="account-name" title="个人中心">
+    <div className={unbound ? 'account-chip account-chip-unbound' : 'account-chip'}>
+      <Link
+        to="/account"
+        className="account-name"
+        title={unbound ? '个人中心：完成加入团队' : '个人中心'}
+      >
         <GithubAvatar login={login} size={18} className="header-avatar" />
-        <span>{login}</span>
+        <span className="account-name-text">
+          {login}
+          {unbound ? <span className="account-unbound-status"> · 待绑定身份</span> : null}
+        </span>
       </Link>
       <button type="button" className="text-button" onClick={() => void signOutGithub()}>
         退出

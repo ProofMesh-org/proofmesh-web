@@ -15,7 +15,7 @@ import type { DispatchQueue, ModelCatalog, PoolWorker, QueueItem, VerifierPool }
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { formatInteger, formatMillis } from '@/core/format';
 import { useQuery } from '@/core/hooks';
-import { useSession } from '@/core/session';
+import { githubBindingState, useSession } from '@/core/session';
 import { hardwareSummary, solvabilityTagTone, tierTone } from './types';
 
 const TIER_ORDER = ['S', 'A', 'B', 'C', 'U'];
@@ -241,6 +241,7 @@ function DispatchQueueSection() {
   const [draftModel, setDraftModel] = useState('');
   const [appliedModel, setAppliedModel] = useState('');
   const [readyOnly, setReadyOnly] = useState(false);
+  const githubUnbound = githubBindingState(bootstrap) === 'unbound';
 
   const canQuery = connected || Boolean(bootstrap.tokenless_workbench);
 
@@ -345,16 +346,26 @@ function DispatchQueueSection() {
 
       {!canQuery || unauthorized ? (
         <div className="auth-callout" role="status">
-          <p>登录后可按指定模型查看实时调度队列与档位阻塞情况。</p>
+          <p>
+            {githubUnbound
+              ? `GitHub 已登录为 ${bootstrap.github_username}，但尚未绑定 ProofMesh 成员身份；请先完成加入团队。`
+              : '登录后可按指定模型查看实时调度队列与档位阻塞情况。'}
+          </p>
           <div className="actions">
-            {bootstrap.github_enabled ? (
+            {githubUnbound ? (
+              <Link className="button button-primary button-small" to="/account">
+                完成加入团队
+              </Link>
+            ) : bootstrap.github_enabled ? (
               <a className="button button-primary button-small" href={paths.githubStart()}>
                 使用 GitHub 登录
               </a>
             ) : null}
-            <Link className="button button-small" to="/join#invite">
-              使用邀请码接入
-            </Link>
+            {!githubUnbound ? (
+              <Link className="button button-small" to="/join#invite">
+                使用邀请码接入
+              </Link>
+            ) : null}
           </div>
         </div>
       ) : (

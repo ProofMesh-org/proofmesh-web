@@ -13,7 +13,7 @@ import type { TaskListItem } from '@/api/types';
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { formatInteger } from '@/core/format';
 import { useQuery } from '@/core/hooks';
-import { useSession } from '@/core/session';
+import { githubBindingState, useSession } from '@/core/session';
 import {
   normalizeApiTask,
   normalizeLiveTask,
@@ -42,6 +42,7 @@ export function TasksTab({
   const { client, connected, authEpoch, bootstrap } = useSession();
   const navigate = useNavigate();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const githubUnbound = githubBindingState(bootstrap) === 'unbound';
 
   const snapshotTasks = useMemo(() => {
     if (!Array.isArray(snapshot?.tasks_summary)) return null;
@@ -183,16 +184,26 @@ export function TasksTab({
 
         {fallbackUnauthorized ? (
           <div className="auth-callout" role="status">
-            <p>当前快照未包含任务明细，且此 Host 要求登录后查看任务目录。</p>
+            <p>
+              {githubUnbound
+                ? `GitHub 已登录为 ${bootstrap.github_username}，但尚未绑定 ProofMesh 成员身份；请先完成加入团队。`
+                : '当前快照未包含任务明细，且此 Host 要求登录后查看任务目录。'}
+            </p>
             <div className="actions">
-              {bootstrap.github_enabled ? (
+              {githubUnbound ? (
+                <Link className="button button-primary button-small" to="/account">
+                  完成加入团队
+                </Link>
+              ) : bootstrap.github_enabled ? (
                 <a className="button button-primary button-small" href={paths.githubStart()}>
                   使用 GitHub 登录
                 </a>
               ) : null}
-              <Link className="button button-small" to="/join#invite">
-                前往接入页
-              </Link>
+              {!githubUnbound ? (
+                <Link className="button button-small" to="/join#invite">
+                  前往接入页
+                </Link>
+              ) : null}
             </div>
           </div>
         ) : fallbackError ? (

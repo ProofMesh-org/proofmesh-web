@@ -128,6 +128,16 @@ export const BOOTSTRAP_DEFAULTS: BootstrapResponse = {
   installer_origin: null,
 };
 
+export type GithubBindingState = 'anonymous' | 'unbound' | 'bound';
+
+/** Distinguish a GitHub OAuth login from a usable ProofMesh member identity. */
+export function githubBindingState(
+  bootstrap: Pick<BootstrapResponse, 'github_username' | 'github_bound'>,
+): GithubBindingState {
+  if (bootstrap.github_bound) return 'bound';
+  return bootstrap.github_username ? 'unbound' : 'anonymous';
+}
+
 export async function resolveBootstrap(client: ApiClient): Promise<BootstrapResponse> {
   const injected = injectedConfig().bootstrap;
   if (injected) return { ...BOOTSTRAP_DEFAULTS, ...injected };
@@ -224,6 +234,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [client, applyBootstrap]);
 
   const refreshBootstrap = useCallback(async () => {
+    client.invalidate();
     applyBootstrap(await resolveBootstrap(client));
   }, [client, applyBootstrap]);
 

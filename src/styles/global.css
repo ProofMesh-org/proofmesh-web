@@ -529,6 +529,10 @@ main:focus {
   font-size: 13.5px;
 }
 
+.account-chip-unbound {
+  border-color: var(--pit);
+}
+
 .account-name {
   display: inline-flex;
   align-items: center;
@@ -539,6 +543,17 @@ main:focus {
   text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.account-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-unbound-status {
+  color: var(--pit);
+  font-weight: 600;
 }
 
 .token-auth {
