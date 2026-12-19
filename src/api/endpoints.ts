@@ -153,6 +153,8 @@ export const paths = {
 
   /* tasks & workbench */
   tasks: () => '/api/tasks',
+  memberProjects: (after?: string) => withQuery('/api/v4/projects', { after }),
+  memberProject: (id: string) => '/api/v4/projects/' + enc(id),
   researchProjects: () => '/api/research/projects',
   researchCloseoutDeliveries: (params: {
     project_id: string;

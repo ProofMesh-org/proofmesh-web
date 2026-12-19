@@ -7,6 +7,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { injectedConfig } from '@/api/config';
+import { MemberProjects } from '@/features/research/MemberProjects';
 import { ApiError, errorMessage } from '@/api/client';
 import type { ResearchProject, ResearchProjectCatalog } from '@/api/types';
 import { Badge } from '@/components/ui';
@@ -159,6 +161,12 @@ function ProjectCard({
 }
 
 export function ProjectsPage() {
+  return injectedConfig().project_api === 'legacy'
+    ? <LegacyProjectsPage />
+    : <MemberProjects />;
+}
+
+function LegacyProjectsPage() {
   const session = useSession();
   useEffect(() => {
     document.title = '研究项目 · ProofMesh';
@@ -209,7 +217,7 @@ export function ProjectsPage() {
     );
   }
   if (!identityReady) {
-    if (session.healthError && !session.healthLoading) {
+    if (session.healthError) {
       const status = session.healthError instanceof ApiError ? session.healthError.status : null;
       const isAuthError = status === 401 || status === 403;
       const heading =
@@ -231,6 +239,7 @@ export function ProjectsPage() {
               <button
                 type="button"
                 className="button button-small"
+                disabled={session.healthLoading}
                 onClick={() => session.refreshHealth()}
               >
                 重新读取

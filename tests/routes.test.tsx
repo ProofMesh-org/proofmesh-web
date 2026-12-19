@@ -201,7 +201,7 @@ describe('routes', () => {
     const nav = screen.getByRole('navigation', { name: '主导航' });
     fireEvent.click(within(nav).getByRole('link', { name: '研究项目' }));
 
-    expect(await screen.findByRole('heading', { name: '研究项目 / #725' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '研究项目' })).toBeInTheDocument();
     await waitFor(() => expect(document.title).toBe('研究项目 · ProofMesh'));
     expect(location.pathname).toBe('/projects');
   });

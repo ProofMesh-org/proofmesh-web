@@ -17,6 +17,8 @@ export interface ErrorBoundaryProps {
   hint?: string;
   /** Optional document title while the error fallback is visible. */
   errorTitle?: string;
+  /** Clear a failed route when navigating without remounting healthy children. */
+  resetKey?: string;
 }
 
 interface ErrorBoundaryState {
@@ -25,6 +27,11 @@ interface ErrorBoundaryState {
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   state: ErrorBoundaryState = { error: null };
+  private originalTitle?: string;
+
+  componentDidUpdate(previous: ErrorBoundaryProps): void {
+    if (this.state.error && previous.resetKey !== this.props.resetKey) this.reset();
+  }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return { error };
@@ -32,12 +39,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
     /* Keep diagnostics in the console without taking down the route. */
-    if (this.props.errorTitle) document.title = this.props.errorTitle;
+    if (this.props.errorTitle) {
+      this.originalTitle ??= document.title;
+      document.title = this.props.errorTitle;
+    }
     console.error(`[panel] ${this.props.label ?? 'panel'} render failed`, error, info.componentStack);
   }
 
   private reset = (): void => {
-    if (this.props.errorTitle) document.title = '正在加载页面… · ProofMesh';
+    if (this.originalTitle !== undefined) {
+      document.title = this.originalTitle;
+      this.originalTitle = undefined;
+    }
     this.setState({ error: null });
   };
 

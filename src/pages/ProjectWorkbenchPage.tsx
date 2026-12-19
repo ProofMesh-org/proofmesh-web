@@ -13,6 +13,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { injectedConfig } from '@/api/config';
+import { MemberProjects } from '@/features/research/MemberProjects';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, reads } from '@/api/endpoints';
 import type {
@@ -713,6 +715,12 @@ function TaskWorkbenchSection({
 }
 
 export function ProjectWorkbenchPage() {
+  return injectedConfig().project_api === 'legacy'
+    ? <LegacyProjectWorkbenchPage />
+    : <MemberProjects />;
+}
+
+function LegacyProjectWorkbenchPage() {
   const { projectId } = useParams<{ projectId?: string }>();
   const session = useSession();
   const verifierOnly = session.connected && isVerifierOnlyRoles(session.roles);
@@ -749,7 +757,7 @@ export function ProjectWorkbenchPage() {
     );
   }
   if (!identityReady) {
-    if (session.healthError && !session.healthLoading) {
+    if (session.healthError) {
       const status = session.healthError instanceof ApiError ? session.healthError.status : null;
       const isAuthError = status === 401 || status === 403;
       const heading =
@@ -771,6 +779,7 @@ export function ProjectWorkbenchPage() {
               <button
                 type="button"
                 className="button button-small"
+                disabled={session.healthLoading}
                 onClick={() => session.refreshHealth()}
               >
                 重新读取

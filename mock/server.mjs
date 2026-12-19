@@ -1592,6 +1592,21 @@ function getToolkitSearch(ctx) {
 
 /* --------------------------------- tasks -------------------------------- */
 
+const sampleProject = { project_id: 'sample', owner_id: 'Plan', title: 'Synthetic' };
+
+function getMemberProjects(ctx) {
+  requireMember(ctx);
+  const { after } = strictQuery(ctx.url, ['after', 'limit']);
+  const items = !after || after < sampleProject.project_id ? [sampleProject] : [];
+  return send(ctx, 200, { items, next_after: null });
+}
+
+function getMemberProject(ctx) {
+  requireMember(ctx);
+  if (ctx.url.pathname !== '/api/v4/projects/sample') fail(404, 'unknown project');
+  return send(ctx, 200, { ...sampleProject, benches: [] });
+}
+
 function getTasks(ctx) {
   const me = requireTasksRead(ctx);
   const query = strictQuery(ctx.url, ['ready_only', 'managed_only']);
@@ -3037,6 +3052,8 @@ const ROUTES = [
   ['POST', /^\/api\/patrol\/candidates\/review$/, postPatrolReview, { rawBody: true }],
   ['POST', /^\/api\/patrol\/run$/, postPatrolRun, { rawBody: true }],
 
+  ['GET', /^\/api\/v4\/projects$/, getMemberProjects],
+  ['GET', /^\/api\/v4\/projects\/[^/]+$/, getMemberProject],
   ['GET', /^\/api\/tasks$/, getTasks],
   ['POST', /^\/api\/tasks$/, (ctx) => createTask(ctx, { catalogue: false })],
   ['GET', /^\/api\/tasks\/([^/]+)$/, getTaskOverview],

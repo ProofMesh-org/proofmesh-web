@@ -82,7 +82,7 @@ function RouteOutlet() {
   const location = useLocation();
   return (
     <ErrorBoundary
-      key={location.pathname}
+      resetKey={location.pathname}
       label="页面"
       heading="页面加载失败"
       hint="可能是发布窗口内旧代码分块已失效或网络中断。请刷新页面重新加载；若仍失败，请稍后重试。"

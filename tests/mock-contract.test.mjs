@@ -219,6 +219,16 @@ describe('bootstrap & public reads', () => {
 });
 
 describe('workbench reads', () => {
+  it('returns member project summaries and a separate bench detail', async () => {
+    const path = '/api/v4/projects';
+    assert.equal((await get(path, null)).status, 401);
+    const { body } = await get(path);
+    const sample = { project_id: 'sample', owner_id: 'Plan', title: 'Synthetic' };
+    assert.deepEqual(body, { items: [sample], next_after: null });
+    assert.deepEqual((await get(path + '/sample')).body, { ...sample, benches: [] });
+    assert.equal((await get(path + '/missing')).status, 404);
+  });
+
   it('lists tasks and a task detail with nodes and proposals', async () => {
     const list = await get('/api/tasks');
     assert.equal(list.status, 200);
