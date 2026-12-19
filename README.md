@@ -19,6 +19,10 @@ React 19 + TypeScript + Vite，纯静态产物；所有数据来自 ProofMesh Ho
 
 启用 GitHub 登录时，接入页在当前标签页暂存邀请码和邀请范围。登录后在个人中心确认成员 ID 与角色，绑定成功后清除暂存。未启用 GitHub 登录时，接入页直接兑换个人令牌。
 
+### GitHub 登录与成员绑定
+
+GitHub OAuth 登录成功与 ProofMesh 成员身份可用是两层状态。`github_username` 有值但 `github_bound=false` 时，顶栏显示「用户名 · 待绑定身份」，研究项目与证明工作台显示「完成绑定后进入证明工作台」，主按钮直达个人中心完成加入团队，不再重复提示 GitHub 登录。绑定成功后刷新会话即可继续访问，无需清缓存或重新登录。测试者操作说明见 [`docs/TESTER_ACCOUNT_BINDING.md`](docs/TESTER_ACCOUNT_BINDING.md)。
+
 ## 快速开始
 
 ```bash

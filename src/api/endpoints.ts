@@ -267,7 +267,8 @@ export const reads = {
     signal?: Signal,
   ) =>
     api.get<CloseoutDeliveryListResponse>(paths.researchCloseoutDeliveries(params), { signal }),
-  task: (api: Reader, taskId: string, signal?: Signal) => api.get<TaskDetail>(paths.task(taskId), { signal }),
+  task: (api: Reader, taskId: string, signal?: Signal) =>
+    api.get<TaskDetail>(withQuery(paths.task(taskId), { include_proofs: 1 }), { signal }),
   taskSummary: (api: Reader, taskId: string, signal?: Signal) =>
     api.get<TaskDetail>(withQuery(paths.task(taskId), { include_proofs: 0 }), { signal }),
   taskMerged: (api: Reader, taskId: string, signal?: Signal) =>

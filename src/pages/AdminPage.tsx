@@ -14,7 +14,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Badge, SubTabs, TabFallback, subTabPanelProps, type SubTab } from '@/components/ui';
 import { formatClock } from '@/core/format';
 import { useQuery } from '@/core/hooks';
-import { useSession } from '@/core/session';
+import { githubBindingState, useSession } from '@/core/session';
 import '@/styles/admin.css';
 
 export type AdminTabId = 'overview' | 'access' | 'config' | 'verifiers' | 'github' | 'goldbach';
@@ -113,15 +113,23 @@ export function AdminPage() {
         <div className="page-head admin-head">
           <h1>管理员控制台</h1>
         </div>
-        <AdminAccessGate
-          connected={connected}
-          hasHealth={health !== null}
-          memberId={memberId}
-          roles={roles}
-          githubEnabled={bootstrap.github_enabled}
-          adminCredentialConfigured={bootstrap.admin_credential_configured}
-          onSetToken={setToken}
-        />
+        {!connected && githubBindingState(bootstrap) === 'unbound' ? (
+          <section className="card admin-gate" role="status">
+            <h2>待绑定成员身份</h2>
+            <p>已登录 GitHub。请到个人中心完成绑定，管理功能还需管理员权限。</p>
+            <Link className="button button-small" to="/account">前往个人中心</Link>
+          </section>
+        ) : (
+          <AdminAccessGate
+            connected={connected}
+            hasHealth={health !== null}
+            memberId={memberId}
+            roles={roles}
+            githubEnabled={bootstrap.github_enabled}
+            adminCredentialConfigured={bootstrap.admin_credential_configured}
+            onSetToken={setToken}
+          />
+        )}
       </div>
     );
   }

@@ -11,7 +11,7 @@ import type { RedeemResponse } from '@/api/types';
 import { CopyButton } from '@/components/CopyButton';
 import { Badge, useToast } from '@/components/ui';
 import { useJoinPolicy } from './useJoinPolicy';
-import { useSession } from '@/core/session';
+import { githubBindingState, useSession } from '@/core/session';
 import {
   MEMBER_ID_ERROR,
   MEMBER_ID_HINT,
@@ -147,6 +147,7 @@ export function InviteRedeemSection() {
   }
 
   if (bootstrap.github_enabled) {
+    const githubUnbound = githubBindingState(bootstrap) === 'unbound';
     return (
       <section
         id="invite"
@@ -163,12 +164,22 @@ export function InviteRedeemSection() {
           <p>可在个人中心凭邀请码追加身份。</p>
         ) : bootstrap.github_bound ? (
           <p>当前 GitHub 账号已绑定成员。如需调整角色，请联系管理员。</p>
+        ) : githubUnbound ? (
+          <p>
+            GitHub 已登录为 {bootstrap.github_username}，请在个人中心填写成员 ID 并选择角色，完成加入团队。
+          </p>
         ) : (
           <p>请在个人中心登录 GitHub，填写成员 ID 并选择角色。可同时勾选 Prover 和 Verifier。</p>
         )}
         {storageFailed ? <p role="alert">浏览器无法暂存邀请码，请在个人中心手动填写原邀请码。</p> : null}
         <Link className="button button-primary button-small" to="/account">
-          {bootstrap.github_bound ? (policy.supported ? '在个人中心追加身份' : '查看个人中心') : '前往个人中心加入团队'}
+          {bootstrap.github_bound
+            ? policy.supported
+              ? '在个人中心追加身份'
+              : '查看个人中心'
+            : githubUnbound
+              ? '前往个人中心完成加入'
+              : '前往个人中心加入团队'}
         </Link>
       </section>
     );

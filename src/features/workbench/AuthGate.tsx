@@ -4,7 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { paths } from '@/api/endpoints';
 import { GithubMark } from '@/components/icons';
-import { useSession } from '@/core/session';
+import { githubBindingState, useSession } from '@/core/session';
 
 export function WorkbenchAuthGate({ verifierOnly = false }: { verifierOnly?: boolean }) {
   const { bootstrap, setToken, memberId } = useSession();
@@ -26,6 +26,24 @@ export function WorkbenchAuthGate({ verifierOnly = false }: { verifierOnly?: boo
           <button type="button" className="button button-small button-quiet" onClick={() => setToken('')}>
             清除当前令牌
           </button>
+        </div>
+      </section>
+    );
+  }
+
+  if (githubBindingState(bootstrap) === 'unbound') {
+    return (
+      <section className="card wb-gate" aria-label="工作台身份绑定引导">
+        <div className="stack" data-gap="sm">
+          <h2>完成绑定后进入证明工作台</h2>
+          <p className="hint">
+            GitHub 已登录为 <strong>{bootstrap.github_username}</strong>，但尚未绑定 ProofMesh 成员身份。请在个人中心填写成员 ID 并选择角色，完成加入团队。
+          </p>
+        </div>
+        <div className="cluster">
+          <Link className="button button-primary button-small" to="/account">
+            完成加入团队
+          </Link>
         </div>
       </section>
     );

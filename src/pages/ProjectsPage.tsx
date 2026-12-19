@@ -199,20 +199,20 @@ function LegacyProjectsPage() {
     fetcher: (signal) => fetchResearchProjectCatalog(session.client, signal),
   });
 
-  if (!session.connected || verifierOnly) {
-    return (
-      <div className="section">
-        <h1>研究项目 / #725</h1>
-        <WorkbenchAuthGate verifierOnly={verifierOnly} />
-      </div>
-    );
-  }
   if (!session.bootstrapReady) {
     return (
       <div className="section">
         <h1>研究项目 / #725</h1>
         <p>正在读取项目目录…</p>
         <p className="hint">请求超时会自动重试，稍后将给出可重试提示。</p>
+      </div>
+    );
+  }
+  if (!session.connected || verifierOnly) {
+    return (
+      <div className="section">
+        <h1>研究项目 / #725</h1>
+        <WorkbenchAuthGate verifierOnly={verifierOnly} />
       </div>
     );
   }
