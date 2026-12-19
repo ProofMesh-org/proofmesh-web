@@ -191,11 +191,13 @@ function renderWorkspace(path = '/projects/parity-725') {
 }
 
 beforeEach(() => {
+  window.__PROOFMESH_CONFIG__ = { project_api: 'legacy' };
   localStorage.clear();
   sessionStorage.clear();
 });
 
 afterEach(() => {
+  delete window.__PROOFMESH_CONFIG__;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

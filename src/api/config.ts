@@ -9,6 +9,8 @@
 import type { BootstrapResponse } from './types';
 
 export interface InjectedConfig {
+  /** Explicit compatibility mode for installations still serving the #725 catalogue. */
+  project_api?: 'v4' | 'legacy';
   /** Absolute Host base, e.g. "https://host.example/team". Defaults to same origin. */
   api_base?: string;
   /** Pre-resolved bootstrap payload (skips network probing). */
