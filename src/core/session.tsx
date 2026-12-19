@@ -22,7 +22,7 @@ import {
 } from 'react';
 import { ApiClient } from '@/api/client';
 import { TOKEN_LIFETIME_MS, POLL_INTERVAL_MS, apiBase, injectedConfig, tokenStorageKey } from '@/api/config';
-import { commands, reads } from '@/api/endpoints';
+import { commands, reads, type Reader } from '@/api/endpoints';
 import type { BootstrapResponse, HostHealth } from '@/api/types';
 import { useQuery } from './hooks';
 
@@ -138,18 +138,21 @@ export function githubBindingState(
   return bootstrap.github_username ? 'unbound' : 'anonymous';
 }
 
-export async function resolveBootstrap(client: ApiClient): Promise<BootstrapResponse> {
+export async function resolveBootstrap(client: ApiClient, useInjected = true): Promise<BootstrapResponse> {
   const injected = injectedConfig().bootstrap;
-  if (injected) return { ...BOOTSTRAP_DEFAULTS, ...injected };
+  if (useInjected && injected) return { ...BOOTSTRAP_DEFAULTS, ...injected };
+  const fresh: Reader = {
+    get: (path, options) => client.get(path, { ...options, noCache: true }),
+  };
   try {
-    return { ...BOOTSTRAP_DEFAULTS, ...(await reads.bootstrap(client)) };
+    return { ...BOOTSTRAP_DEFAULTS, ...(await reads.bootstrap(fresh)) };
   } catch {
     /* The Host does not serve /api/web/bootstrap to this caller: probe instead. */
   }
-  const runtime = await reads.runtime(client).catch(() => null);
+  const runtime = await reads.runtime(fresh).catch(() => null);
   /* Skip /auth/github/session when /api/runtime explicitly reports GitHub login disabled. */
   const session =
-    runtime?.github_login === false ? null : await reads.githubSession(client).catch(() => null);
+    runtime?.github_login === false ? null : await reads.githubSession(fresh).catch(() => null);
   const installerOrigin = runtime?.client_artifacts_hosted
     ? apiBase() || (typeof location !== 'undefined' ? location.origin : null)
     : null;
@@ -206,37 +209,41 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   /* 401 on a stored token keeps the token so the visitor sees the error. */
   const client = useMemo(() => new ApiClient(() => tokenRef.current), []);
 
-  const applyBootstrap = useCallback((resolved: BootstrapResponse) => {
-    setBootstrap(resolved);
-    /* A GitHub session supersedes any stored member token. */
-    if (resolved.github_username) {
-      writeStoredToken('');
-      tokenRef.current = '';
-      setTokenState('');
+  const bootstrapSequence = useRef(0);
+  const previousBootstrap = useRef(bootstrap);
+  const loadBootstrap = useCallback(async (initial: boolean) => {
+    const sequence = ++bootstrapSequence.current;
+    try {
+      const resolved = await resolveBootstrap(client, initial);
+      if (sequence !== bootstrapSequence.current) return;
+      const previous = previousBootstrap.current;
+      previousBootstrap.current = resolved;
+      const clearsToken = Boolean(resolved.github_username && tokenRef.current);
+      const changed = previous.github_username !== resolved.github_username
+        || previous.github_bound !== resolved.github_bound || clearsToken;
+      // Invalidate at commit time, including reads started while joining.
+      if (changed || !initial) client.invalidate();
+      // Binding changes the connected query keys. Keep the refreshed card for the same account.
+      if (clearsToken || (!initial && previous.github_username !== resolved.github_username)) {
+        setAuthEpoch((epoch) => epoch + 1);
+      }
+      if (clearsToken) {
+        writeStoredToken('');
+        tokenRef.current = '';
+        setTokenState('');
+      }
+      setBootstrap(resolved);
+    } finally {
+      if (sequence === bootstrapSequence.current) setBootstrapReady(true);
     }
-  }, []);
+  }, [client]);
 
   useEffect(() => {
-    let cancelled = false;
-    resolveBootstrap(client)
-      .then((resolved) => {
-        if (!cancelled) applyBootstrap(resolved);
-      })
-      .catch(() => {
-        /* resolveBootstrap only rejects on programming errors; keep defaults. */
-      })
-      .finally(() => {
-        if (!cancelled) setBootstrapReady(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [client, applyBootstrap]);
+    void loadBootstrap(true).catch(() => { /* Keep defaults on startup failure. */ });
+    return () => { bootstrapSequence.current += 1; };
+  }, [loadBootstrap]);
 
-  const refreshBootstrap = useCallback(async () => {
-    client.invalidate();
-    applyBootstrap(await resolveBootstrap(client));
-  }, [client, applyBootstrap]);
+  const refreshBootstrap = useCallback(() => loadBootstrap(false), [loadBootstrap]);
 
   const setToken = useCallback(
     (value: string) => {

@@ -149,10 +149,8 @@ function GithubAuth() {
         title={unbound ? '个人中心：完成加入团队' : '个人中心'}
       >
         <GithubAvatar login={login} size={18} className="header-avatar" />
-        <span className="account-name-text">
-          {login}
-          {unbound ? <span className="account-unbound-status"> · 待绑定身份</span> : null}
-        </span>
+        <span className="account-name-text">{login}</span>
+        {unbound ? <span className="account-unbound-status"> · 待绑定身份</span> : null}
       </Link>
       <button type="button" className="text-button" onClick={() => void signOutGithub()}>
         退出

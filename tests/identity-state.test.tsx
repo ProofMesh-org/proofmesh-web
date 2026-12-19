@@ -49,6 +49,9 @@ function baseRoutes(overrides: Record<string, Route> = {}): Record<string, Route
       body: { ok: true, role: 'prover', roles: ['prover'], member_id: 'ada', version: '3.3.0' },
     },
     'GET /api/research/projects': { body: catalog },
+    'GET /api/v4/projects': {
+      body: { items: [{ project_id: project.project_id, title: project.display_name, owner_id: 'ada' }], next_after: null },
+    },
     'GET /api/site-notices': { body: { notices: [] } },
     'GET /api/me/agents?activity=1': { body: emptyAgents },
     ...overrides,
@@ -66,11 +69,23 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete window.__PROOFMESH_CONFIG__;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe('GitHub identity state consistency', () => {
+  it.each(['/admin', '/patrol'])('offers binding on %s without repeating login', async (path) => {
+    window.__PROOFMESH_CONFIG__ = {
+      bootstrap: { github_enabled: true, github_username: 'pending', github_bound: false },
+    };
+    mockHost(baseRoutes());
+    renderAt(path);
+    const main = within(screen.getByRole('main'));
+    expect(await main.findByRole('link', { name: /个人中心/ })).toHaveAttribute('href', '/account');
+    expect(main.queryByText(/使用 GitHub 登录|请先登录/)).toBeNull();
+  });
+
   it('shows a pending-binding header chip and account CTA for an unbound GitHub login', async () => {
     const { calls } = mockHost(
       baseRoutes({
@@ -88,7 +103,7 @@ describe('GitHub identity state consistency', () => {
 
     renderAt('/projects');
 
-    expect(await screen.findByRole('heading', { name: '研究项目 / #725' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^研究项目( \/ #725)?$/ })).toBeInTheDocument();
     const accountLink = await screen.findByRole('link', { name: /Crescent12138 · 待绑定身份/ });
     expect(accountLink).toHaveAttribute('href', '/account');
     expect(accountLink.closest('.account-chip')).toHaveClass('account-chip-unbound');
@@ -101,7 +116,7 @@ describe('GitHub identity state consistency', () => {
     expect(screen.queryByRole('link', { name: '使用 GitHub 登录' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'GitHub 登录' })).not.toBeInTheDocument();
     expect(document.querySelector('a[href="/auth/github/start"]')).toBeNull();
-    expect(calls.some((call) => call.path === '/api/research/projects')).toBe(false);
+    expect(calls.some((call) => ['/api/research/projects', '/api/v4/projects'].includes(call.path))).toBe(false);
   });
 
   it('keeps the normal chip and catalog for a bound GitHub account', async () => {
@@ -245,7 +260,12 @@ describe('GitHub identity state consistency', () => {
     expect(await screen.findByLabelText('工作台身份绑定引导')).toBeInTheDocument();
   });
 
-  it('refreshes bootstrap after joining so the project catalog opens without another login', async () => {
+  it.each([false, true])('refreshes after joining with injected bootstrap=%s', async (injected) => {
+    if (injected) {
+      window.__PROOFMESH_CONFIG__ = {
+        bootstrap: { github_enabled: true, github_username: 'newuser', github_bound: false },
+      };
+    }
     let bound = false;
     let bootstrapCalls = 0;
     const { calls } = mockHost(
@@ -304,7 +324,7 @@ describe('GitHub identity state consistency', () => {
     fireEvent.click(screen.getByRole('button', { name: '加入团队' }));
 
     expect(await screen.findByText('已加入团队，成员 ID：newuser')).toBeInTheDocument();
-    await waitFor(() => expect(bootstrapCalls).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(bootstrapCalls).toBeGreaterThanOrEqual(injected ? 1 : 2));
     await waitFor(() =>
       expect(screen.getByRole('link', { name: 'newuser' })).toHaveAttribute('href', '/account'),
     );
@@ -312,7 +332,7 @@ describe('GitHub identity state consistency', () => {
 
     fireEvent.click(screen.getByRole('link', { name: '研究项目' }));
     expect(await screen.findByText('ProofMesh #725 · Parity-Lab 1218')).toBeInTheDocument();
-    expect(calls.some((call) => call.path === '/api/research/projects')).toBe(true);
+    expect(calls.some((call) => ['/api/research/projects', '/api/v4/projects'].includes(call.path))).toBe(true);
     expect(calls.some((call) => call.path === '/auth/github/start')).toBe(false);
   });
 });

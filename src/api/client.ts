@@ -63,7 +63,7 @@ export class ApiClient {
 
   /** Drop every cached read; called when the credential changes. */
   invalidate(): void {
-    this.cache.clear();
+    this.cache = new Map();
   }
 
   async get<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -71,7 +71,9 @@ export class ApiClient {
     const headers: Record<string, string> = {};
     const token = this.readToken();
     if (token) headers.Authorization = `Bearer ${token}`;
-    const cached = noCache ? undefined : this.cache.get(path);
+    // In-flight reads retain the old map when the UI changes identity.
+    const cache = this.cache;
+    const cached = noCache ? undefined : cache.get(path);
     if (cached) headers['If-None-Match'] = cached.etag;
 
     const controller = new AbortController();
@@ -93,14 +95,14 @@ export class ApiClient {
       if (response.status === 304 && cached) return cached.value as T;
       const body = await readJson(response);
       if (response.status === 401 || response.status === 403) {
-        this.cache.delete(path);
+        cache.delete(path);
         this.onUnauthorized?.();
       }
       if (!response.ok) throw toError(response.status, path, body);
-      if (response.status === 200) {
+      if (!noCache && response.status === 200) {
         const etag = response.headers.get('ETag');
-        if (etag) this.cache.set(path, { etag, value: body });
-        else this.cache.delete(path);
+        if (etag) cache.set(path, { etag, value: body });
+        else cache.delete(path);
       }
       return body as T;
     } catch (error) {
