@@ -1,6 +1,15 @@
 ## v4 成员项目
 
-默认从 `GET /api/v4/projects` 读取成员项目，用 `next_after` 作为下一页的 `after`。详情由 `GET /api/v4/projects/{id}` 提供。页面只展示服务端返回的标题、所有者和研究台绑定，不推断可领取数量或发起旧交付操作。路由停用、无权限、超时或响应格式不符时展示错误及重试入口。
+默认从 `GET /api/v4/projects` 读取成员项目，用 `next_after` 作为下一页的 `after`。详情由 `GET /api/v4/projects/{id}` 提供。成员打开项目后，页面分别读取两组摘要。每组每页最多四条，可独立翻页、重试或刷新回首页。
+
+| 列表 | 相对项目详情的 GET 路径 | 如何使用 |
+| --- | --- | --- |
+| 可认领工作 | `/work?claimable=true&limit=4` | 查看工作版本、租约轮次与来源，复制工作 ID。实际认领时须由 Host 再次确认当前状态 |
+| 待复核交付 | `/deliveries?pending=true&limit=4` | 查看作者、证据等级与验证状态，复制交付 ID。出现在列表中不授予复核权限 |
+
+页面使用各自的游标，不推算总数。切换成员或项目时清除两组列表。请求失败或响应不符合当前项目及筛选条件时，保留另一组列表和当前组的重试入口。只读列表不加载交付全文，不会占用租约、触发复核或改变证据等级。
+
+在 PM `f13864d9` 的独立 Host 和临时 PG16 上，用合成项目核对了两组各 5 条记录的首尾页。对应的 [Host 读取契约](https://github.com/ProofMesh-org/ProofMesh/blob/f13864d9d80b9fbdab8df9fac69ab17137ae102e/docs/PROJECT_WORKBENCHES.md) 与 [Web #133](https://github.com/ProofMesh-org/proofmesh-web/issues/133) 记录范围。
 
 仍部署 #725 旧目录的站点可显式设置 `window.__PROOFMESH_CONFIG__.project_api = 'legacy'`。以下旧目录、关注与 closeout 说明只适用于该模式。v4 请求失败不会切换至旧接口。
 

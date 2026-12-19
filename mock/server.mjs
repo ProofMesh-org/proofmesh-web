@@ -1593,6 +1593,7 @@ function getToolkitSearch(ctx) {
 /* --------------------------------- tasks -------------------------------- */
 
 const sampleProject = { project_id: 'sample', owner_id: 'Plan', title: 'Synthetic' };
+const sampleBench = { bench_id: 'parity-725', manifest_version: '0.1.0', enabled: true };
 
 function getMemberProjects(ctx) {
   requireMember(ctx);
@@ -1604,7 +1605,33 @@ function getMemberProjects(ctx) {
 function getMemberProject(ctx) {
   requireMember(ctx);
   if (ctx.url.pathname !== '/api/v4/projects/sample') fail(404, 'unknown project');
-  return send(ctx, 200, { ...sampleProject, benches: [] });
+  return send(ctx, 200, { ...sampleProject, benches: [sampleBench] });
+}
+
+function getMemberCollection(ctx) {
+  requireMember(ctx);
+  const work = ctx.url.pathname.endsWith('/work');
+  const name = work ? 'work' : 'deliveries';
+  if (ctx.url.pathname !== '/api/v4/projects/sample/' + name) fail(404, 'unknown project');
+  const flag = work ? 'claimable' : 'pending';
+  const args = strictQuery(ctx.url, [flag, 'after', 'limit']);
+  if (args[flag] !== undefined) parseBoolParam(args[flag], flag);
+  if (args.limit !== undefined && !/^([1-9]|[1-4][0-9]|50)$/.test(args.limit)) fail(400, 'invalid limit');
+  const common = {
+    project_id: sampleProject.project_id, bench_id: sampleBench.bench_id,
+    manifest_version: sampleBench.manifest_version, verification_status: 'unverified',
+  };
+  const row = work ? {
+    ...common, work_id: 'probe-01', title: '复查样本间距', kind: 'hypothesis_probe',
+    status: 'OPEN', claimable: true, enabled: true, work_version: 1, lease_epoch: 0,
+    source_delivery_id: null, source_version: null, delivery_id: null,
+  } : {
+    ...common, work_id: 'probe-02', delivery_id: 'delivery-01', kind: 'probe_report',
+    author_id: 'Ada', evidence_level: 'numerical', is_current: true, review_status: 'pending',
+    version: 1, content_sha256: 'a'.repeat(64),
+  };
+  const id = work ? row.work_id : row.delivery_id;
+  return send(ctx, 200, { items: !args.after || id > args.after ? [row] : [], next_after: null });
 }
 
 function getTasks(ctx) {
@@ -3054,6 +3081,7 @@ const ROUTES = [
 
   ['GET', /^\/api\/v4\/projects$/, getMemberProjects],
   ['GET', /^\/api\/v4\/projects\/[^/]+$/, getMemberProject],
+  ['GET', /^\/api\/v4\/projects\/[^/]+\/(work|deliveries)$/, getMemberCollection],
   ['GET', /^\/api\/tasks$/, getTasks],
   ['POST', /^\/api\/tasks$/, (ctx) => createTask(ctx, { catalogue: false })],
   ['GET', /^\/api\/tasks\/([^/]+)$/, getTaskOverview],

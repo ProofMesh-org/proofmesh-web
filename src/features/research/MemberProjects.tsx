@@ -3,25 +3,17 @@ import { Link, useParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { paths, type Reader } from '@/api/endpoints';
 import { useQuery } from '@/core/hooks';
-import { retryTransientRead } from '@/core/retry';
 import { useSession } from '@/core/session';
 import { WorkbenchAuthGate } from '@/features/workbench/AuthGate';
 import { isVerifierOnlyRoles } from '@/features/workbench/utils';
-import {
-  describeResearchProjectError,
-  RESEARCH_PROJECTS_MAX_ATTEMPTS,
-  RESEARCH_PROJECTS_RETRY_DELAYS_MS,
-  RESEARCH_PROJECTS_TIMEOUT_MS,
-} from './catalog';
+import { describeResearchProjectError } from './catalog';
+import { readMemberJson, record } from './memberReads';
+import { MemberQueues } from './MemberQueues';
 
 type Project = { project_id: string; title: string; owner_id: string };
 type Bench = { bench_id: string; enabled: boolean; manifest_version: string };
 type ProjectPage = { items: Project[]; next_after: string | null };
 type ProjectDetail = Project & { benches: Bench[] };
-
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
 
 function isProject(value: unknown): value is Project {
   return (
@@ -49,16 +41,7 @@ async function readProject(
   after?: string,
 ): Promise<ProjectPage | ProjectDetail> {
   const path = projectId ? paths.memberProject(projectId) : paths.memberProjects(after);
-  const data = await retryTransientRead(
-    (request) =>
-      client.get<unknown>(path, {
-        signal: request,
-        timeoutMs: RESEARCH_PROJECTS_TIMEOUT_MS,
-        noCache: true,
-      }),
-    signal,
-    { attempts: RESEARCH_PROJECTS_MAX_ATTEMPTS, delaysMs: RESEARCH_PROJECTS_RETRY_DELAYS_MS },
-  );
+  const data = await readMemberJson(client, signal, path);
   if (projectId) {
     if (
       isProject(data) &&
@@ -127,27 +110,34 @@ function Directory({ projectId }: { projectId?: string }) {
   if (query.error) {
     return <Failure error={query.error} retry={query.refresh} busy={query.loading} />;
   }
-  if (!data || query.loading) return <p role="status">正在读取项目目录…</p>;
+  // Visibility changes also refresh project metadata. Keep the two pagers
+  // mounted while that request is in flight for the same project and member.
+  if (!data || (query.loading && !('benches' in data))) {
+    return <p role="status">正在读取项目目录…</p>;
+  }
   if ('benches' in data) {
     return (
-      <article className="card">
-        <h2>{data.title}</h2>
-        <p>
-          项目 ID <code>{data.project_id}</code> · 所有者 {data.owner_id}
-        </p>
-        <h3>已绑定研究台</h3>
-        {data.benches.length === 0 ? (
-          <p>尚未绑定研究台。</p>
-        ) : (
-          <ul>
-            {data.benches.map((bench) => (
-              <li key={bench.bench_id}>
-                {bench.bench_id} · {bench.manifest_version} · {bench.enabled ? '已启用' : '已停用'}
-              </li>
-            ))}
-          </ul>
-        )}
-      </article>
+      <div className="stack">
+        <article className="card member-summary">
+          <h2>{data.title}</h2>
+          <p>
+            项目 ID <code>{data.project_id}</code> · 所有者 {data.owner_id}
+          </p>
+          <h3>已绑定研究台</h3>
+          {data.benches.length === 0 ? (
+            <p>尚未绑定研究台。</p>
+          ) : (
+            <ul>
+              {data.benches.map((bench) => (
+                <li key={bench.bench_id}>
+                  {bench.bench_id} · {bench.manifest_version} · {bench.enabled ? '已启用' : '已停用'}
+                </li>
+              ))}
+            </ul>
+          )}
+        </article>
+        <MemberQueues projectId={data.project_id} />
+      </div>
     );
   }
   const next = data.next_after;

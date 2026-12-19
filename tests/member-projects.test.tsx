@@ -63,6 +63,8 @@ describe('contract checks', () => {
       '/api/v4/projects/sample': {
         body: { ...first, benches: [{ bench_id: 'demo', manifest_version: '1', enabled: true }] },
       },
+      '/api/v4/projects/sample/work?claimable=true&limit=4': { body: { items: [], next_after: null } },
+      '/api/v4/projects/sample/deliveries?pending=true&limit=4': { body: { items: [], next_after: null } },
     });
     window.history.pushState({}, '', '/projects');
     render(<App />);
@@ -72,6 +74,8 @@ describe('contract checks', () => {
     fireEvent.click(screen.getByText('上一页'));
     fireEvent.click(await screen.findByText('Synthetic'));
     expect(await screen.findByText(/demo · 1 · 已启用/)).toBeInTheDocument();
+    expect(await screen.findByText('暂无可认领工作')).toBeVisible();
+    expect(screen.getByText('暂无待复核交付')).toBeVisible();
     expect(calls.some(({ path }) => path.startsWith('/api/research/'))).toBe(false);
   }, 12000);
 

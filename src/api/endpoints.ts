@@ -155,6 +155,10 @@ export const paths = {
   tasks: () => '/api/tasks',
   memberProjects: (after?: string) => withQuery('/api/v4/projects', { after }),
   memberProject: (id: string) => '/api/v4/projects/' + enc(id),
+  claimableWork: (id: string, after?: string) =>
+    withQuery('/api/v4/projects/' + enc(id) + '/work', { claimable: true, limit: 4, after }),
+  pendingDeliveries: (id: string, after?: string) =>
+    withQuery('/api/v4/projects/' + enc(id) + '/deliveries', { pending: true, limit: 4, after }),
   researchProjects: () => '/api/research/projects',
   researchCloseoutDeliveries: (params: {
     project_id: string;

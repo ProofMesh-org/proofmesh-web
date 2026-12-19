@@ -225,9 +225,27 @@ describe('workbench reads', () => {
     const { body } = await get(path);
     const sample = { project_id: 'sample', owner_id: 'Plan', title: 'Synthetic' };
     assert.deepEqual(body, { items: [sample], next_after: null });
-    assert.deepEqual((await get(path + '/sample')).body, { ...sample, benches: [] });
+      const bench = { bench_id: 'parity-725', manifest_version: '0.1.0', enabled: true };
+      assert.deepEqual((await get(path + '/sample')).body, { ...sample, benches: [bench] });
     assert.equal((await get(path + '/missing')).status, 404);
   });
+
+    it('serves separate work and review summaries without loading a delivery body', async () => {
+      const base = '/api/v4/projects/sample';
+      const work = base + '/work?claimable=true&limit=4';
+      const inbox = base + '/deliveries?pending=true&limit=4';
+      assert.equal((await get(work, null)).status, 401);
+      assert.equal((await get('/api/v4/projects/absent/deliveries')).status, 404);
+      assert.equal((await get(work + '&pending=true')).status, 400);
+      assert.equal((await get(inbox + '&limit=8')).status, 400);
+      const w = (await get(work)).body.items[0];
+      const d = (await get(inbox)).body.items[0];
+      assert.equal(w.claimable, true);
+      assert.equal(d.review_status, 'pending');
+      assert.equal(d.verification_status, 'unverified');
+      assert.equal('content' in d, false);
+      assert.deepEqual((await get(inbox + '&after=' + d.delivery_id)).body.items, []);
+    });
 
   it('lists tasks and a task detail with nodes and proposals', async () => {
     const list = await get('/api/tasks');
