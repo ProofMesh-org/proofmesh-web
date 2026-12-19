@@ -6,9 +6,13 @@ import { SessionProvider } from '../src/core/session';
 import { ProjectsPage } from '../src/pages/ProjectsPage';
 import { mockHost } from './helpers';
 
-const snapshot = (name: string, bound: boolean) => ({ github_enabled: true, github_username: name, github_bound: bound, installer_origin: null });
+const snapshot = (name: string, bound: boolean) => ({
+  github_enabled: true,
+  github_username: name,
+  github_bound: bound,
+  installer_origin: null,
+});
 const health = (member_id: string) => ({ ok: true, role: 'prover', roles: ['prover'], member_id });
-
 
 beforeEach(() => {
   localStorage.clear();
@@ -24,6 +28,29 @@ afterEach(() => {
 });
 
 describe('contract checks', () => {
+  it('renders the single-page Host response without inferring legacy permissions', async () => {
+    window.__PROOFMESH_CONFIG__ = { bootstrap: snapshot('tester', true) };
+    const { calls } = mockHost({
+      '/api/health': { body: health('tester') },
+      '/api/v4/projects': {
+        body: { items: [{ owner_id: 'Plan', project_id: 'sample', title: 'Synthetic' }], next_after: null },
+      },
+    });
+    render(
+      <MemoryRouter>
+        <SessionProvider>
+          <ProjectsPage />
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('link', { name: 'Synthetic' })).toHaveAttribute(
+      'href',
+      '/projects/sample',
+    );
+    expect(screen.queryByText('下一页')).toBeNull();
+    expect(calls.some(({ path }) => path.startsWith('/api/research/'))).toBe(false);
+  });
+
   it('reads member projects, pages and inspects one without calling closeout', async () => {
     window.__PROOFMESH_CONFIG__ = { bootstrap: snapshot('tester', true) };
     const first = { project_id: 'sample', owner_id: 'Plan', title: 'Synthetic' };
@@ -33,9 +60,9 @@ describe('contract checks', () => {
       '/api/site-notices': { body: { notices: [] } },
       '/api/v4/projects': { body: { items: [first], next_after: 'sample' } },
       '/api/v4/projects?after=sample': { body: { items: [second], next_after: null } },
-      '/api/v4/projects/sample': { body: { ...first, benches: [
-        { bench_id: 'demo', manifest_version: '1', enabled: true },
-      ] } },
+      '/api/v4/projects/sample': {
+        body: { ...first, benches: [{ bench_id: 'demo', manifest_version: '1', enabled: true }] },
+      },
     });
     window.history.pushState({}, '', '/projects');
     render(<App />);
@@ -54,60 +81,95 @@ describe('contract checks', () => {
       '/api/health': { body: health('tester') },
       '/api/v4/projects': { body: { projects: [] } },
     });
-    render(<MemoryRouter><SessionProvider><ProjectsPage /></SessionProvider></MemoryRouter>);
+    render(
+      <MemoryRouter>
+        <SessionProvider>
+          <ProjectsPage />
+        </SessionProvider>
+      </MemoryRouter>,
+    );
     expect(await screen.findByRole('alert')).toHaveTextContent('项目响应格式');
     expect(screen.queryByText('当前没有可见的研究项目')).toBeNull();
   });
 
-  it('keeps retry visible while a health poll is pending',async()=>{
-    window.__PROOFMESH_CONFIG__={bootstrap:snapshot('tester',true)};
+  it('keeps retry visible while a health poll is pending', async () => {
+    window.__PROOFMESH_CONFIG__ = { bootstrap: snapshot('tester', true) };
     vi.useFakeTimers();
-    const requests:string[]=[];
-    vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo | URL, init?:RequestInit)=>{
-      requests.push(String(input));
-      return new Promise<Response>((_,reject)=>init?.signal?.addEventListener('abort',()=>reject(new DOMException('aborted','AbortError'))));
-    }));
-    await act(async()=>{render(<MemoryRouter><SessionProvider><ProjectsPage /></SessionProvider></MemoryRouter>)});
-    const visible=()=>!!screen.queryByRole('button',{name:'重新读取'});
-    const states:boolean[]=[];
-    for (const ms of [8000,7000,8000]) {
-      await act(async()=>{await vi.advanceTimersByTimeAsync(ms)});
+    const requests: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        requests.push(String(input));
+        return new Promise<Response>((_, reject) =>
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))),
+        );
+      }),
+    );
+    await act(async () => {
+      render(
+        <MemoryRouter>
+          <SessionProvider>
+            <ProjectsPage />
+          </SessionProvider>
+        </MemoryRouter>,
+      );
+    });
+    const visible = () => !!screen.queryByRole('button', { name: '重新读取' });
+    const states: boolean[] = [];
+    for (const ms of [8000, 7000, 8000]) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
       states.push(visible());
     }
     expect(requests).toEqual(['/api/health', '/api/health']);
-    expect(states).toEqual([true,true,true]);
+    expect(states).toEqual([true, true, true]);
   });
-  it('preserves task list on detail to detail navigation',async()=>{
-    window.__PROOFMESH_CONFIG__={bootstrap:snapshot('tester',true)};
-    const urls:string[]=[];
-    vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL)=>{
-      const path=String(input);urls.push(path);
-      if(path.endsWith('/api/health'))return Response.json(health('tester'));
-      if(path.endsWith('/api/site-notices'))return Response.json({notices:[]});
-      if(path.endsWith('/api/tasks'))return Response.json([]);
-      return Response.json({error:'missing_test_task'},{status:404});
-    }));
-    const count=()=>urls.filter(p=>p.endsWith('/api/tasks')).length;
+  it('preserves task list on detail to detail navigation', async () => {
+    window.__PROOFMESH_CONFIG__ = { bootstrap: snapshot('tester', true) };
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        urls.push(path);
+        if (path.endsWith('/api/health')) return Response.json(health('tester'));
+        if (path.endsWith('/api/site-notices')) return Response.json({ notices: [] });
+        if (path.endsWith('/api/tasks')) return Response.json([]);
+        return Response.json({ error: 'missing_test_task' }, { status: 404 });
+      }),
+    );
+    const count = () => urls.filter((p) => p.endsWith('/api/tasks')).length;
     window.history.pushState({}, '', '/workbench/one');
-    render(<App/>);
-    await waitFor(()=>expect(count()).toBeGreaterThan(0),{timeout:10000});
-    await act(async()=>{});
-    const before=count();
-    await act(async()=>{window.history.pushState({},'', '/workbench/two');window.dispatchEvent(new PopStateEvent('popstate'));});
-    await waitFor(()=>expect(document.title).toContain('two'));
-    await act(async()=>{});
+    render(<App />);
+    await waitFor(() => expect(count()).toBeGreaterThan(0), { timeout: 10000 });
+    await act(async () => {});
+    const before = count();
+    await act(async () => {
+      window.history.pushState({}, '', '/workbench/two');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitFor(() => expect(document.title).toContain('two'));
+    await act(async () => {});
     expect(count()).toBe(before);
-  },15000);
-  it('recovers the original title after a render retry',async()=>{
-    const {ErrorBoundary}=await import('../src/components/ErrorBoundary');
-    vi.spyOn(console,'error').mockImplementation(()=>{});
-    let fail=true;
-    function SomePanel(){if(fail)throw new Error('synthetic');return <div>rendered</div>}
-    document.title='Original page';
-    render(<ErrorBoundary errorTitle="Failed"><SomePanel/></ErrorBoundary>);
+  }, 15000);
+  it('recovers the original title after a render retry', async () => {
+    const { ErrorBoundary } = await import('../src/components/ErrorBoundary');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let fail = true;
+    function SomePanel() {
+      if (fail) throw new Error('synthetic');
+      return <div>rendered</div>;
+    }
+    document.title = 'Original page';
+    render(
+      <ErrorBoundary errorTitle="Failed">
+        <SomePanel />
+      </ErrorBoundary>,
+    );
     expect(document.title).toBe('Failed');
-    fail=false;
-    fireEvent.click(screen.getByRole('button',{name:'重试渲染'}));
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: '重试渲染' }));
     expect(screen.getByText('rendered')).toBeInTheDocument();
     expect(document.title).toBe('Original page');
   });
