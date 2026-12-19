@@ -28,6 +28,34 @@ const DEFAULT_TIER_LABELS: Record<string, string> = {
   U: '未定级',
 };
 
+function QueueDependencyStatus({ row }: { row: QueueItem }) {
+  const hasReady = row.deps_ready !== undefined;
+  const primaryLabel = hasReady ? (row.deps_ready ? '依赖就绪' : '等待前置') : null;
+  const rawTags = row.solvability_tags?.length ? row.solvability_tags : (row.solvability?.tags ?? []);
+  const tags = [...new Set(rawTags)].filter((tag) => Boolean(tag) && tag !== primaryLabel);
+
+  return (
+    <div className="queue-deps">
+      {primaryLabel ? <Badge tone={row.deps_ready ? 'flesh' : 'pit'}>{primaryLabel}</Badge> : null}
+      {tags.length ? (
+        <details className="queue-deps-details" onClick={(event) => event.stopPropagation()}>
+          <summary title={tags.join(' · ')} aria-label={`查看全部 ${tags.length} 项依赖状态`}>
+            <span className="queue-deps-count">{tags.length} 项状态</span>
+          </summary>
+          <div className="queue-deps-popover">
+            {tags.map((tag) => (
+              <Badge key={tag} tone={solvabilityTagTone(tag)}>
+                {tag}
+              </Badge>
+            ))}
+          </div>
+        </details>
+      ) : null}
+      {!primaryLabel && tags.length === 0 ? <span className="muted">—</span> : null}
+    </div>
+  );
+}
+
 export function ModelsTab({ snapshot }: { snapshot: LiveSnapshot | null }) {
   return (
     <div className="tab-section">
@@ -297,20 +325,7 @@ function DispatchQueueSection() {
       {
         key: 'deps',
         header: '依赖状态',
-        render: (row) => (
-          <div className="badge-group">
-            {row.deps_ready !== undefined ? (
-              <Badge tone={row.deps_ready ? 'flesh' : 'pit'}>
-                {row.deps_ready ? '依赖就绪' : '等待前置'}
-              </Badge>
-            ) : null}
-            {(row.solvability_tags ?? row.solvability?.tags ?? []).map((tag) => (
-              <Badge key={tag} tone={solvabilityTagTone(tag)}>
-                {tag}
-              </Badge>
-            ))}
-          </div>
-        ),
+        render: (row) => <QueueDependencyStatus row={row} />,
       },
       {
         key: 'leased',

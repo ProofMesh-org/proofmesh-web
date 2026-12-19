@@ -445,7 +445,12 @@ describe('monitor models & dispatch tab', () => {
                   active_leased_in_task: 1,
                   difficulty: 'normal',
                   min_tier: 'B',
-                  solvability_tags: ['依赖就绪'],
+                  solvability_tags: [
+                    '依赖就绪',
+                    'missing_signature_indexes',
+                    'catalogue_paused',
+                    'very_long_solvability_tag_name',
+                  ],
                 },
               ],
             },
@@ -516,6 +521,14 @@ describe('monitor models & dispatch tab', () => {
 
     const { container } = renderMonitorIsolated('/monitor?tab=models');
     expect(await screen.findByText('L-q-01')).toBeInTheDocument();
+    expect(screen.getByText('依赖就绪')).toBeVisible();
+    expect(screen.getByText('3 项状态')).toBeVisible();
+    expect(screen.queryByText('missing_signature_indexes')).not.toBeVisible();
+    fireEvent.click(screen.getByText('3 项状态'));
+    expect(screen.getByText('missing_signature_indexes')).toBeVisible();
+    expect(screen.getByText('very_long_solvability_tag_name')).toBeVisible();
+    fireEvent.click(screen.getByText('missing_signature_indexes'));
+    expect(screen.queryByTestId('workbench-target')).not.toBeInTheDocument();
     expect(await screen.findByText('DESKTOP-SECRET-4569e074')).toBeInTheDocument();
     expect(screen.getByText('worker-secret-02')).toBeInTheDocument();
     expect(screen.getByText('16 核 · 32 GiB 内存')).toBeInTheDocument();
@@ -538,6 +551,94 @@ describe('monitor models & dispatch tab', () => {
         true,
       ),
     );
+  });
+
+  it('deduplicates redundant dependency tags and prevents popover clicks from navigating the queue row', async () => {
+    mockHost(
+      authenticatedHost(
+        { body: sampleSnapshot() },
+        {
+          '/api/models/tiers': { body: { tiers: {}, labels: {} } },
+          '/api/dispatch/queue?model_id=unknown': {
+            body: {
+              caller_tier: 'U',
+              blocked_by_min_tier: 0,
+              paused_count: 0,
+              queue: [
+                {
+                  task_id: 'L-q-multi',
+                  node_id: 'child-multi',
+                  priority: 50,
+                  deps_ready: true,
+                  active_leased_in_task: 0,
+                  solvability_tags: [
+                    '依赖就绪',
+                    'missing_signature_indexes',
+                    'missing_signature_indexes',
+                    'very_long_solvability_tag_name',
+                  ],
+                },
+                {
+                  task_id: 'L-q-ready-only',
+                  node_id: 'child-ready',
+                  priority: 40,
+                  deps_ready: true,
+                  active_leased_in_task: 0,
+                  solvability_tags: ['依赖就绪'],
+                },
+                {
+                  task_id: 'L-q-empty',
+                  node_id: 'child-empty',
+                  priority: 30,
+                  active_leased_in_task: 0,
+                },
+              ],
+            },
+          },
+          '/api/verifiers': {
+            body: { verifier_mode: 'remote', jobs: {}, workers: [] },
+          },
+        },
+      ),
+    );
+
+    renderMonitorIsolated('/monitor?tab=models');
+    expect(await screen.findByText('L-q-multi')).toBeInTheDocument();
+
+    const queueRegion = screen.getByRole('region', { name: '调度队列列表' });
+    const rows = within(queueRegion).getAllByRole('row').slice(1);
+    const [multiRow, readyOnlyRow, emptyRow] = rows;
+
+    // Row with extra tags deduplicates the primary badge label and duplicate tags.
+    expect(within(multiRow).getByText('依赖就绪')).toBeVisible();
+    const summaryPill = within(multiRow).getByText('2 项状态');
+    expect(summaryPill).toBeVisible();
+    expect(within(multiRow).queryByText('missing_signature_indexes')).not.toBeVisible();
+
+    fireEvent.click(summaryPill);
+    expect(screen.queryByTestId('workbench-target')).not.toBeInTheDocument();
+
+    const popover = multiRow.querySelector('.queue-deps-popover');
+    expect(popover).not.toBeNull();
+    expect(within(popover as HTMLElement).queryByText('依赖就绪')).not.toBeInTheDocument();
+    expect(within(popover as HTMLElement).getByText('missing_signature_indexes')).toBeVisible();
+    expect(within(popover as HTMLElement).getByText('very_long_solvability_tag_name')).toBeVisible();
+
+    // Clicking inside the expanded popover (container or badge) must not bubble to <tr>.
+    fireEvent.click(popover as HTMLElement);
+    fireEvent.click(within(popover as HTMLElement).getByText('missing_signature_indexes'));
+    expect(screen.queryByTestId('workbench-target')).not.toBeInTheDocument();
+
+    // Row whose only solvability tag duplicates the already-shown deps_ready badge skips the toggle.
+    expect(within(readyOnlyRow).getByText('依赖就绪')).toBeVisible();
+    expect(readyOnlyRow.querySelector('.queue-deps-details')).toBeNull();
+
+    // Row with neither deps_ready nor tags shows the muted em-dash placeholder.
+    expect(within(emptyRow).getAllByRole('cell')[4]).toHaveTextContent('—');
+
+    // Clicking the queue row outside <details> still navigates to the task workbench.
+    fireEvent.click(within(multiRow).getByText('L-q-multi'));
+    expect(await screen.findByTestId('workbench-target')).toHaveTextContent('workbench:L-q-multi');
   });
 
   it('orders verifier rows online-first by completed jobs before paging and restores the default order after clearing a sort', async () => {
