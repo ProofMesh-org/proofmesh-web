@@ -26,6 +26,7 @@ import {
   formatHardwareSummary,
   formatTimestamp,
   HEALTH_EVENT_LABELS,
+  isCapabilityUnavailableError,
   workerSelfcheckSummary,
 } from './utils';
 
@@ -434,7 +435,9 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
         <div style={{ marginTop: 22 }}>
           {verifiersQuery.error && workers.length === 0 ? (
             <p className="field-error" role="alert">
-              读取验证节点失败：{errorMessage(verifiersQuery.error)}
+              {isCapabilityUnavailableError(verifiersQuery.error)
+                ? '当前 Host 未启用验证池能力组（verifiers，GET /api/verifiers 返回 404），请检查 PROOFMESH_CAPABILITIES 配置。'
+                : `读取验证节点失败：${errorMessage(verifiersQuery.error)}`}
             </p>
           ) : (
             <DataTable
@@ -481,7 +484,9 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
         </div>
         {eventsQuery.error ? (
           <p className="field-error" role="alert">
-            读取健康事件失败：{errorMessage(eventsQuery.error)}
+            {isCapabilityUnavailableError(eventsQuery.error)
+              ? '当前 Host 未启用验证池能力组（verifiers，健康事件接口返回 404），请检查 PROOFMESH_CAPABILITIES 配置。'
+              : `读取健康事件失败：${errorMessage(eventsQuery.error)}`}
           </p>
         ) : (
           <DataTable

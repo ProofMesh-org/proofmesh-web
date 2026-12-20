@@ -314,7 +314,16 @@ describe('Tab 1: Overview & operations', () => {
     let maintEnabled = false;
     const { calls } = mockHost(
       adminBaseRoutes({
-        '/api/admin/overview': () => ({ body: sampleOverview({ maintenance: { enabled: maintEnabled, updated_at: NOW } }) }),
+        '/api/admin/overview': () => ({
+          body: sampleOverview({
+            config: {
+              ...sampleOverview().config,
+              reload_supported: true,
+              reload_status: 'applied',
+            },
+            maintenance: { enabled: maintEnabled, updated_at: NOW },
+          }),
+        }),
         'POST /api/admin/maintenance': (init) => {
           const parsed = JSON.parse(String(init?.body)) as { enabled: boolean };
           maintEnabled = parsed.enabled;
@@ -369,6 +378,73 @@ describe('Tab 1: Overview & operations', () => {
     fireEvent.click(accessTab);
     expect(accessTab).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByRole('heading', { name: '生成新邀请码' })).toBeInTheDocument();
+  });
+
+  it('hides hot reload button for pure Rust pm-host (reload_supported false or omitted)', async () => {
+    mockHost(
+      adminBaseRoutes({
+        '/api/admin/overview': () => ({
+          body: sampleOverview({
+            config: {
+              ...sampleOverview().config,
+              reload_supported: false,
+              reload_status: 'unsupported',
+            },
+          }),
+        }),
+      }),
+    );
+
+    renderAdmin('/admin?tab=overview');
+    expect(await screen.findByText('v3.0.0-test')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '热重载配置' })).not.toBeInTheDocument();
+    expect(screen.getByText(/当前纯 Rust pm-host 不支持运行期热重载/)).toBeInTheDocument();
+    expect(screen.getByText('需重启生效')).toBeInTheDocument();
+  });
+
+  it('disables hot reload gracefully when POST /api/admin/reload answers 501 or 404', async () => {
+    mockHost(
+      adminBaseRoutes({
+        '/api/admin/overview': () => ({
+          body: sampleOverview({
+            config: {
+              ...sampleOverview().config,
+              reload_supported: true,
+              reload_status: 'applied',
+            },
+          }),
+        }),
+        'POST /api/admin/reload': { status: 501, body: { error: 'reload_not_supported' } },
+      }),
+    );
+
+    renderAdmin('/admin?tab=overview');
+    expect(await screen.findByText('v3.0.0-test')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '热重载配置' }));
+    const reloadDialog = await screen.findByRole('dialog');
+    fireEvent.click(within(reloadDialog).getByRole('button', { name: '确认重载' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: '热重载配置' })).not.toBeInTheDocument();
+    });
+    const notices = await screen.findAllByText(/当前 Host 不支持配置热重载/);
+    expect(notices.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('renders clear capability-group hint when GET /api/admin/overview or /api/verifiers answers 404', async () => {
+    mockHost(
+      adminBaseRoutes({
+        '/api/admin/overview': { status: 404, body: { error: 'route_not_taken_over' } },
+        '/api/verifiers': { status: 404, body: { error: 'route_not_taken_over' } },
+        '/api/admin/verifiers/health-events': { status: 404, body: { error: 'route_not_taken_over' } },
+      }),
+    );
+
+    renderAdmin('/admin?tab=overview');
+    expect(await screen.findByText(/当前 Host 未启用管理概览能力组/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: '验证节点' }));
+    expect(await screen.findByText(/当前 Host 未启用验证池能力组（verifiers，GET \/api\/verifiers 返回 404）/)).toBeInTheDocument();
   });
 });
 

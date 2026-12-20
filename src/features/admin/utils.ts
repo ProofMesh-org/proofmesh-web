@@ -1,5 +1,6 @@
 /* Shared formatting and domain helpers for the Admin console. */
 
+import { ApiError } from '@/api/client';
 import type { WorkerHardware, WorkerSelfcheck } from '@/api/types';
 import { formatMillis } from '@/core/format';
 
@@ -9,7 +10,13 @@ export const RELOAD_LABELS: Record<string, string> = {
   applied: '已载入',
   pending: '等待当前请求结束',
   rejected: '载入失败，继续使用原配置',
+  unsupported: '需重启生效',
 };
+
+/** Returns true when a Host endpoint answers 404 (disabled capability group or unsupported route). */
+export function isCapabilityUnavailableError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 404;
+}
 
 export const GATEWAY_STATES: Record<string, string> = {
   claiming: '正在认领',

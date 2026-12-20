@@ -639,7 +639,11 @@ function VerifierHealthSection({ snapshot }: { snapshot: LiveSnapshot | null }) 
         </div>
       ) : poolQuery.error ? (
         <div className="empty-state" role="alert">
-          <p>暂时无法读取验证节点池：{errorMessage(poolQuery.error)}</p>
+          <p>
+            {poolQuery.error instanceof ApiError && poolQuery.error.status === 404
+              ? '当前 Host 未启用验证池能力组（verifiers，GET /api/verifiers 返回 404），请检查 PROOFMESH_CAPABILITIES 配置。'
+              : `暂时无法读取验证节点池：${errorMessage(poolQuery.error)}`}
+          </p>
           <button type="button" className="button button-small" onClick={poolQuery.refresh}>
             重试
           </button>

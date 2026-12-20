@@ -1,9 +1,9 @@
 /* Response and request shapes for the Host API consumed by the web front end.
  *
- * Field semantics follow the Host implementation (ProofMesh `rust/crates/pm-router`
- * + `pm-service`, with the remaining routes proxied to the Python Host) and
- * REPORT.md §5. Every Host payload may carry more fields than declared here;
- * fields that older Hosts or anonymous callers may omit are optional.
+ * Field semantics follow the ProofMesh Rust Host (`rust/crates/pm-router`
+ * + `pm-service`) and REPORT.md §5. Every Host payload may carry more fields
+ * than declared here; fields that older Hosts or anonymous callers may omit
+ * are optional.
  *
  * Privacy: shapes that carry raw `worker_id`, member names or free-text Host
  * messages are documented as such. Public views (landing page, monitor) must
@@ -877,7 +877,8 @@ export interface GoldbachFocusState {
 
 export interface AdminConfig {
   metacognition?: boolean;
-  reload_status?: 'applied' | 'pending' | 'rejected' | string;
+  reload_supported?: boolean;
+  reload_status?: 'applied' | 'pending' | 'rejected' | 'unsupported' | string;
   persistent?: boolean;
   goldbach_focus: GoldbachFocusState;
   controls: SettingControl[];

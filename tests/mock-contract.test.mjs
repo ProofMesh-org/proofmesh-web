@@ -361,6 +361,8 @@ describe('admin surface', () => {
     assert.equal(denied.status, 403);
     const { body } = await get('/api/admin/overview');
     for (const key of ['config', 'live', 'gateway', 'broadcasts', 'github']) assert.ok(key in body);
+    assert.equal(body.config.reload_supported, false);
+    assert.equal(body.config.reload_status, 'unsupported');
     assert.ok(Array.isArray(body.config.controls));
     assert.ok(
       !body.config.controls.some((control) => control.key === 'advanced_worker_overrides'),
@@ -619,8 +621,10 @@ describe('itemized multi-role contract acceptance (#1)', () => {
     // Optimistic concurrency 409 on stale expected setting
     assert.equal((await post('/api/admin/settings', { key: 'max_concurrency', expected: 999, value: 8 }, 'dev-admin')).status, 409);
 
-    // Reload + GitHub admin actions
-    assert.equal((await post('/api/admin/reload', {}, 'dev-admin')).status, 200);
+    // Pure Rust pm-host does not support hot config reload (web#139) + GitHub admin actions
+    const reloadReply = await post('/api/admin/reload', {}, 'dev-admin');
+    assert.equal(reloadReply.status, 501);
+    assert.equal(reloadReply.body.error, 'reload_not_supported');
     assert.equal((await post('/api/admin/github', { action: 'approve', github_id: 583231, request_id: 'req_7' }, 'dev-admin')).status, 200);
     assert.equal((await post('/api/admin/github', { action: 'start_migration' }, 'dev-admin')).status, 200);
     const overviewAfter = (await get('/api/admin/overview', 'dev-admin')).body;
@@ -784,7 +788,7 @@ describe('v2 · auth & role matrix', () => {
       ['GET', '/api/admin/verifiers/health-events', null, adminOnly],
       ['GET', '/api/admin/goldbach/catalogue', null, adminOnly],
       ['POST', '/api/admin/maintenance', { enabled: false }, adminOnly],
-      ['POST', '/api/admin/reload', {}, adminOnly],
+      ['POST', '/api/admin/reload', {}, { anon: 401, verifier: 403, prover: 403, planner: 403, admin: 501 }],
       ['POST', '/api/tasks', { module_name: 'Conjectures.Matrix.Demo', frozen_statement: 'theorem m : True := trivial' }, { anon: 401, verifier: 403, prover: 403, planner: 201, admin: 201 }],
       ['POST', '/api/tasks/L-task-002/policy', { priority: 50 }, plannerOnly],
       ['POST', '/api/tasks/L-task-002/nodes/child-1/guidance', { guidance: 'matrix' }, plannerOnly],

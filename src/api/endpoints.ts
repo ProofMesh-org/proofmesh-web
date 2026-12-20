@@ -2,9 +2,8 @@
  *
  * Every network call and every Host link goes through this module — it is the
  * frontend/backend seam and the only place that knows a URL (enforced by
- * tests/contract.test.ts). Routes mirror the Host router (ProofMesh
- * `rust/crates/pm-router`, remaining routes proxied to the Python Host);
- * payload shapes live in ./types and ./live.
+ * tests/contract.test.ts). Routes mirror the ProofMesh Rust Host router
+ * (`rust/crates/pm-router`); payload shapes live in ./types and ./live.
  */
 
 import { apiBase } from './config';

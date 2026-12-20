@@ -999,7 +999,8 @@ function adminOverview(me) {
     maintenance: { ...STATE.maintenance },
     config: {
       metacognition: true,
-      reload_status: 'applied',
+      reload_supported: false,
+      reload_status: 'unsupported',
       persistent: true,
       advanced_worker_authorization: true,
       controls: Object.values(STATE.settings),
@@ -2458,8 +2459,10 @@ function postMaintenance(ctx) {
 
 function postReload(ctx) {
   requireAdmin(ctx);
-  STATE.reloads += 1;
-  return send(ctx, 200, { ok: true, reload_status: 'applied', reloads: STATE.reloads });
+  return send(ctx, 501, {
+    error: 'reload_not_supported',
+    message: 'pm-host does not support hot configuration reload; restart the service to apply environment changes',
+  });
 }
 
 function getInvites(ctx) {
