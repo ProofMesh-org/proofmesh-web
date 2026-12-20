@@ -33,6 +33,13 @@ describe('deployment base path', () => {
     expect(normalizeBasePath('./team/')).toBe('/team');
     expect(normalizeBasePath('//evil.com/team/')).toBe('');
     expect(normalizeBasePath('../team/')).toBe('');
+    expect(normalizeBasePath('./../team/')).toBe('');
+    expect(normalizeBasePath('/../team/')).toBe('');
+    expect(normalizeBasePath('/team/../admin/')).toBe('');
+    expect(normalizeBasePath('/\\evil.com')).toBe('');
+    expect(normalizeBasePath('\\\\evil.com')).toBe('');
+    expect(normalizeBasePath('file:///etc/passwd')).toBe('');
+    expect(normalizeBasePath('/team?x=1#y')).toBe('');
     expect(normalizeBasePath('https://cdn.example/team/')).toBe('/team');
     expect(normalizeBasePath('')).toBe('');
   });
@@ -44,10 +51,13 @@ describe('deployment base path', () => {
     expect(withBase('/join', '/')).toBe('/join');
     expect(withBase('/', '/')).toBe('/');
     expect(withBase('/team/join', '/team/')).toBe('/team/join');
+    expect(withBase('/team2/join', '/team/')).toBe('/team/team2/join');
     expect(withBase('/team?x=1', '/team/')).toBe('/team?x=1');
     expect(withBase('/team#invite', '/team/')).toBe('/team#invite');
     expect(withBase('//evil.com/x', '/')).toBe('/evil.com/x');
     expect(withBase('//evil.com/x', '/team/')).toBe('/team/evil.com/x');
+    expect(withBase('/\\evil.com/x', '/')).toBe('/evil.com/x');
+    expect(withBase('\\evil.com/x', '/')).toBe('/evil.com/x');
   });
 
   it('routes and static links honor a non-root BASE_URL', async () => {
@@ -115,7 +125,11 @@ describe('deployment base path', () => {
       .toBe(`${origin}/team/join#invite?code=pmi_x`);
     expect(inviteFullUrl(invite({ url: 'https://host.example/join?x=1' })))
       .toBe('https://host.example/join?x=1');
+    expect(inviteFullUrl(invite({ url: `${origin}/join#invite?code=pmi_x` })))
+      .toBe(`${origin}/team/join#invite?code=pmi_x`);
     expect(inviteFullUrl(invite({ url: '//evil.example/join' }))).toBe(fallback);
+    expect(inviteFullUrl(invite({ url: '/\\evil.example/join' }))).toBe(fallback);
+    expect(inviteFullUrl(invite({ url: 'https://host.example/join\r\nInjected' }))).toBe(fallback);
     expect(inviteFullUrl(invite({ url: 'javascript:alert(1)' }))).toBe(fallback);
     expect(inviteFullUrl(invite({ url: 'https://user:pw@host.example/join' }))).toBe(fallback);
     expect(inviteFullUrl(invite({ url: undefined }))).toBe(fallback);

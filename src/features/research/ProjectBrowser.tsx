@@ -84,8 +84,14 @@ function stamp(value: unknown): string {
   return '—';
 }
 
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null;
+}
+
 function fieldText(value: unknown): string {
-  return typeof value === 'string' && value.trim() ? value : '—';
+  if (typeof value === 'string' && value.trim()) return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return '—';
 }
 
 function ListError({
@@ -343,8 +349,9 @@ export function WorkDetailView({ projectId, workId }: { projectId: string; workI
   if (error) {
     return <DetailFailure error={error} loading={loading} retry={refresh} what="工单" />;
   }
-  if (loading || !data) return <p role="status">正在读取工单详情…</p>;
+  if (!data) return <p role="status">正在读取工单详情…</p>;
   const source = data.source;
+  const sourceDeliveryId = source ? nonEmptyString(source.delivery_id) : null;
   return (
     <article className="card project-detail" aria-label="工单详情">
       <div className="cluster project-browser-row-head">
@@ -382,9 +389,13 @@ export function WorkDetailView({ projectId, workId }: { projectId: string; workI
         <section className="stack project-detail-section" data-gap="xs" aria-label="来源交付">
           <h3>来源交付</h3>
           <p>
-            <Link to={deliveryPath(projectId, fieldText(source.delivery_id))}>
-              {fieldText(source.delivery_id)}
-            </Link>{' '}
+            {sourceDeliveryId ? (
+              <Link to={deliveryPath(projectId, sourceDeliveryId)}>
+                {sourceDeliveryId}
+              </Link>
+            ) : (
+              '—'
+            )}{' '}
             · 版本 {fieldText(source.version)} · {evidenceLabel(fieldText(source.evidence_level))} ·{' '}
             {reviewStatusLabel(fieldText(source.review_status))}
           </p>
@@ -411,23 +422,26 @@ export function WorkDetailView({ projectId, workId }: { projectId: string; workI
           <p className="hint">暂无事件记录。</p>
         ) : (
           <ol className="project-event-list">
-            {data.events.map((event, index) => (
-              <li key={String(event.event_id ?? index)}>
-                <strong>{fieldText(event.event_kind)}</strong>
-                {' '}· 执行者 {fieldText(event.actor_id)}
-                {' '}· 版本 {fieldText(event.work_version)}
-                {' '}· 轮次 {fieldText(event.lease_epoch)}
-                {event.delivery_id ? (
-                  <>
-                    {' '}· 交付{' '}
-                    <Link to={deliveryPath(projectId, fieldText(event.delivery_id))}>
-                      {fieldText(event.delivery_id)}
-                    </Link>
-                  </>
-                ) : null}
-                {' '}· {stamp(event.created_at)}
-              </li>
-            ))}
+            {data.events.map((event, index) => {
+              const eventDeliveryId = nonEmptyString(event.delivery_id);
+              return (
+                <li key={String(event.event_id ?? index)}>
+                  <strong>{fieldText(event.event_kind)}</strong>
+                  {' '}· 执行者 {fieldText(event.actor_id)}
+                  {' '}· 版本 {fieldText(event.work_version)}
+                  {' '}· 轮次 {fieldText(event.lease_epoch)}
+                  {eventDeliveryId ? (
+                    <>
+                      {' '}· 交付{' '}
+                      <Link to={deliveryPath(projectId, eventDeliveryId)}>
+                        {eventDeliveryId}
+                      </Link>
+                    </>
+                  ) : null}
+                  {' '}· {stamp(event.created_at)}
+                </li>
+              );
+            })}
           </ol>
         )}
       </section>
@@ -444,7 +458,7 @@ export function DeliveryDetailView({ projectId, deliveryId }: { projectId: strin
   if (error) {
     return <DetailFailure error={error} loading={loading} retry={refresh} what="交付" />;
   }
-  if (loading || !data) return <p role="status">正在读取交付详情…</p>;
+  if (!data) return <p role="status">正在读取交付详情…</p>;
   return (
     <article className="card project-detail" aria-label="交付详情">
       <div className="cluster project-browser-row-head">

@@ -1,6 +1,6 @@
 /* Create a v4 research project with an explicit visibility choice. */
 
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { ProjectVisibility } from '@/api/types';
@@ -26,10 +26,12 @@ export function CreateProjectModal({
   const [visibility, setVisibility] = useState<ProjectVisibility>('private');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
   const formId = useId();
 
   useEffect(() => {
     if (!open) return;
+    submittingRef.current = false;
     setProjectId('');
     setTitle('');
     setVisibility('private');
@@ -39,7 +41,7 @@ export function CreateProjectModal({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy) return;
+    if (submittingRef.current || busy) return;
     const id = projectId.trim();
     const name = title.trim();
     if (!PROJECT_ID_RE.test(id)) {
@@ -54,6 +56,7 @@ export function CreateProjectModal({
       setError('项目名称不能超过 256 字节。');
       return;
     }
+    submittingRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -76,6 +79,7 @@ export function CreateProjectModal({
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   };

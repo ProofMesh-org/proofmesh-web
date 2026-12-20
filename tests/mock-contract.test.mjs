@@ -1678,7 +1678,16 @@ describe('public project browsing and visibility (#969 / #878)', () => {
       assert.equal(unknown.status, 401, path);
       const delegated = await request(path, { token: 'pmx_forbidden' });
       assert.equal(delegated.status, 403, path);
+      assert.equal(delegated.body.error, 'research credential restricted to MCP', path);
     }
+    const postDelegated = await request('/api/v4/projects', {
+      method: 'POST', token: 'pmx_forbidden', body: { project_id: 'pmx-test', title: 'No' },
+    });
+    assert.equal(postDelegated.status, 403);
+    assert.equal(postDelegated.body.error, 'research credential restricted to MCP');
+    const probe2 = await get('/api/v4/projects/sample/work/probe-02', null);
+    assert.deepEqual(probe2.body.events.map((e) => e.event_id), [1, 2, 3]);
+    assert.ok(typeof probe2.body.events[0].created_at === 'string');
   });
 
   it('enforces planner-only project creation and public/private visibility', async () => {

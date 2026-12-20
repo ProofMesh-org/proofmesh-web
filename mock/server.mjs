@@ -1652,7 +1652,7 @@ function createProjectState() {
       verification_status: 'unverified', lease_epoch: 0, status: 'OPEN',
       holder_id: null, expires_at: null, delivery_id: null, source: null,
       events: [
-        { event_id: 1, event_kind: 'work.created', actor_id: 'Plan', work_version: 1, lease_epoch: 0, delivery_id: null, created_at: STARTED - 3600 },
+        { event_id: 1, event_kind: 'work.created', actor_id: 'Plan', work_version: 1, lease_epoch: 0, delivery_id: null, created_at: new Date((STARTED - 3600) * 1000).toISOString() },
       ],
     },
     'probe-02': {
@@ -1663,9 +1663,9 @@ function createProjectState() {
       verification_status: 'unverified', lease_epoch: 1, status: 'SUBMITTED',
       holder_id: null, expires_at: null, delivery_id: 'delivery-01', source: null,
       events: [
-        { event_id: 3, event_kind: 'delivery.submitted', actor_id: 'bob', work_version: 1, lease_epoch: 1, delivery_id: 'delivery-01', created_at: STARTED - 600 },
-        { event_id: 2, event_kind: 'work.claimed', actor_id: 'bob', work_version: 1, lease_epoch: 1, delivery_id: null, created_at: STARTED - 1200 },
-        { event_id: 1, event_kind: 'work.created', actor_id: 'Plan', work_version: 1, lease_epoch: 0, delivery_id: null, created_at: STARTED - 3600 },
+        { event_id: 1, event_kind: 'work.created', actor_id: 'Plan', work_version: 1, lease_epoch: 0, delivery_id: null, created_at: new Date((STARTED - 3600) * 1000).toISOString() },
+        { event_id: 2, event_kind: 'work.claimed', actor_id: 'bob', work_version: 1, lease_epoch: 1, delivery_id: null, created_at: new Date((STARTED - 1200) * 1000).toISOString() },
+        { event_id: 3, event_kind: 'delivery.submitted', actor_id: 'bob', work_version: 1, lease_epoch: 1, delivery_id: 'delivery-01', created_at: new Date((STARTED - 600) * 1000).toISOString() },
       ],
     },
   };
@@ -1744,13 +1744,17 @@ function publicProject(project) {
   };
 }
 
+function checkProjectMaintenance() {
+  if (STATE.maintenance.enabled) fail(503, 'host_maintenance');
+}
+
 /* v4 read guard: anonymous and unbound cookie sessions are readers; an invalid
- * bearer token is still 401, verifier-only / Host credentials are 403. */
+ * bearer token is still 401, verifier-only / Host / pmx_* credentials are 403. */
 function projectReadActor(ctx) {
   const authorization = ctx.request.headers.authorization || '';
   if (authorization && !ctx.me) {
     const bearer = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
-    if (bearer.startsWith('pmx_')) fail(403, 'named_member_required');
+    if (bearer.startsWith('pmx_')) fail(403, 'research credential restricted to MCP');
     fail(401, 'invalid or revoked bearer token');
   }
   if (!ctx.me) return null;
@@ -1797,6 +1801,7 @@ function getMemberProjects(ctx) {
   const actor = projectReadActor(ctx);
   const query = strictQuery(ctx.url, ['after', 'limit']);
   const limit = parseProjectLimit(query);
+  checkProjectMaintenance();
   const rows = PROJECT_STATE.projects
     .filter((project) => canReadProject(project, actor))
     .map(publicProject);
@@ -1806,6 +1811,7 @@ function getMemberProjects(ctx) {
 function getMemberProject(ctx) {
   const actor = projectReadActor(ctx);
   strictQuery(ctx.url, []);
+  checkProjectMaintenance();
   const project = visibleProject(ctx, projectRouteParts(ctx)[0], actor);
   return send(ctx, 200, {
     ...publicProject(project),
@@ -1822,11 +1828,12 @@ function getMemberCollection(ctx) {
   if (parts.length !== 2 || !['work', 'deliveries'].includes(parts[1])) fail(404, 'project_route_not_found');
   const [projectId, name] = parts;
   const work = name === 'work';
-  const project = visibleProject(ctx, projectId, actor);
   const flag = work ? 'claimable' : 'pending';
   const query = strictQuery(ctx.url, [flag, 'after', 'limit']);
   const limit = parseProjectLimit(query);
   const only = query[flag] !== undefined ? parseBoolParam(query[flag], flag) : false;
+  checkProjectMaintenance();
+  const project = visibleProject(ctx, projectId, actor);
   if (work) {
     const rows = only ? project.work.filter((item) => item.claimable) : project.work;
     return send(ctx, 200, pageOf(rows, 'work_id', query.after, limit), PROJECT_READ_HEADERS);
@@ -1843,6 +1850,7 @@ function getMemberWorkDetail(ctx) {
   const parts = projectRouteParts(ctx);
   if (parts.length !== 3 || parts[1] !== 'work') fail(404, 'project_route_not_found');
   strictQuery(ctx.url, []);
+  checkProjectMaintenance();
   const project = visibleProject(ctx, parts[0], actor);
   const detail = project.workDetails[parts[2]];
   if (!detail) fail(404, 'project_resource_not_found');
@@ -1854,6 +1862,7 @@ function getMemberDeliveryDetail(ctx) {
   const parts = projectRouteParts(ctx);
   if (parts.length !== 3 || parts[1] !== 'deliveries') fail(404, 'project_route_not_found');
   strictQuery(ctx.url, []);
+  checkProjectMaintenance();
   const project = visibleProject(ctx, parts[0], actor);
   const detail = project.deliveryDetails[parts[2]];
   if (!detail) fail(404, 'project_resource_not_found');
@@ -1863,24 +1872,31 @@ function getMemberDeliveryDetail(ctx) {
 function postMemberProject(ctx) {
   const authorization = ctx.request.headers.authorization || '';
   if (!ctx.me) {
+    const bearer = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
+    if (bearer.startsWith('pmx_')) fail(403, 'research credential restricted to MCP');
     if (authorization) fail(401, 'invalid or revoked bearer token');
     fail(401, 'named_member_required');
   }
   if (isVerifierOnly(ctx.me)) fail(403, 'verifier role restricted to worker endpoints');
   if (!ctx.me.member_id) fail(403, 'named_member_required');
   if (!isPlanner(ctx.me)) fail(403, 'planner role required');
-  if (!MOCK_PLANNER_CAN_CREATE_TASKS && !isAdmin(ctx.me)) fail(403, 'planner_creation_disabled');
+  if (!STATE.plannerCanCreate.value && !isAdmin(ctx.me)) fail(403, 'planner_creation_disabled');
+  checkProjectMaintenance();
   rejectUnknown(ctx.body, ['project_id', 'title', 'members', 'visibility']);
   const projectId = ctx.body.project_id;
-  if (typeof projectId !== 'string' || !ID_RE.test(projectId)) fail(400, 'invalid_project_json');
-  const title = reqString(ctx.body, 'title', { max: 256 });
+  if (typeof projectId !== 'string' || !ID_RE.test(projectId)) fail(400, 'invalid_project_request');
+  if (typeof ctx.body.title !== 'string' || !ctx.body.title.trim() || Buffer.byteLength(ctx.body.title, 'utf8') > 256) {
+    fail(400, 'invalid_project_request');
+  }
+  const title = ctx.body.title;
   const visibility = ctx.body.visibility === undefined ? 'private' : ctx.body.visibility;
   if (visibility !== 'public' && visibility !== 'private') fail(400, 'invalid_project_json');
   let members = [];
   if (ctx.body.members !== undefined) {
     if (!Array.isArray(ctx.body.members)
-      || !ctx.body.members.every((member) => typeof member === 'string' && ID_RE.test(member))) {
-      fail(400, 'invalid_project_json');
+      || ctx.body.members.length > 128
+      || !ctx.body.members.every((member) => typeof member === 'string' && MEMBER_ID_RE.test(member))) {
+      fail(400, 'invalid_project_request');
     }
     members = [...new Set(ctx.body.members)];
   }
@@ -3339,7 +3355,7 @@ const ROUTES = [
   ['POST', /^\/api\/patrol\/run$/, postPatrolRun, { rawBody: true }],
 
   ['GET', /^\/api\/v4\/projects$/, getMemberProjects, { public: true }],
-  ['POST', /^\/api\/v4\/projects$/, postMemberProject],
+  ['POST', /^\/api\/v4\/projects$/, postMemberProject, { public: true }],
   ['GET', /^\/api\/v4\/projects\/[^/]+$/, getMemberProject, { public: true }],
   ['GET', /^\/api\/v4\/projects\/[^/]+\/work$/, getMemberCollection, { public: true }],
   ['GET', /^\/api\/v4\/projects\/[^/]+\/deliveries$/, getMemberCollection, { public: true }],

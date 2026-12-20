@@ -347,6 +347,29 @@ describe('join page — invite redemption', () => {
     expect(calls.filter((call) => call.path === '/api/github/join')).toHaveLength(2);
   });
 
+  it('treats 404/405 join policy as legacy-unsupported and clears stored invite after retry resolves unsupported', async () => {
+    let attempts = 0;
+    mockHost(defaultHost({
+      'GET /api/web/bootstrap': {
+        body: { github_enabled: true, github_username: 'octocat', github_bound: true },
+      },
+      '/api/health': { body: { ok: true, role: 'prover', roles: ['prover'], member_id: 'octo' } },
+      '/api/github/join': () => {
+        attempts += 1;
+        return attempts === 1
+          ? { status: 503, body: { error: 'temporarily unavailable' } }
+          : { status: 404, body: { error: 'not found' } };
+      },
+    }));
+    renderJoin('/join#invite?code=pmi_legacy01&scope=prover');
+    expect(await screen.findByText(/读取加入方式失败/)).toBeInTheDocument();
+    expect(sessionStorage.getItem('proofmesh_github_invite')).toBe('pmi_legacy01');
+
+    fireEvent.click(screen.getByRole('button', { name: '重试读取加入方式' }));
+    expect(await screen.findByText(/当前 GitHub 账号已绑定成员/)).toBeInTheDocument();
+    await waitFor(() => expect(sessionStorage.getItem('proofmesh_github_invite')).toBeNull());
+  });
+
   it('offers manual entry when session storage is disabled', async () => {
     mockHost(defaultHost({ 'GET /api/web/bootstrap': { body: { github_enabled: true } } }));
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('disabled'); });

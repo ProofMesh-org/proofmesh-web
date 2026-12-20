@@ -7,25 +7,35 @@
 
 import { paths } from '@/api/endpoints';
 
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
 /** Normalizes a Vite base value to a mount path without a trailing slash. */
 export function normalizeBasePath(raw: string | undefined): string {
   const value = (raw ?? '/').trim();
+  if (!value || CONTROL_CHAR_RE.test(value) || value.includes('\\')) return '';
   let pathname = value;
-  if (/^[a-zA-Z][a-zA-Z\d+.-]*:\/\//.test(value)) {
+  if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(value)) {
+    if (!/^https?:\/\//i.test(value)) return '';
     try {
-      pathname = new URL(value).pathname;
+      const parsed = new URL(value);
+      if (parsed.search || parsed.hash) return '';
+      pathname = parsed.pathname;
     } catch {
-      pathname = '/';
+      return '';
     }
   }
+  if (pathname.includes('?') || pathname.includes('#')) return '';
   // Protocol-relative prefixes (`//host/...`) and parent segments are never
   // valid mount paths; fall back to the site root rather than open-redirecting.
-  if (pathname.startsWith('//') || /^\.\.(?:\/|$)/.test(pathname)) return '';
-  pathname = pathname.replace(/^(?:\.\/)+/, '/');
-  if (/^\.\.(?:\/|$)/.test(pathname)) return '';
-  const stripped = pathname.replace(/\/+$/, '');
-  if (!stripped || stripped === '.' || stripped === '/') return '';
-  return `/${stripped.replace(/^\/+/, '')}`;
+  if (pathname.startsWith('//')) return '';
+  pathname = pathname.replace(/^(?:\.\/)+/, '');
+  const segments: string[] = [];
+  for (const segment of pathname.split('/')) {
+    if (!segment || segment === '.') continue;
+    if (segment === '..') return '';
+    segments.push(segment);
+  }
+  return segments.length ? `/${segments.join('/')}` : '';
 }
 
 /** Normalized deployment base path ('' for the site root). */
@@ -35,10 +45,11 @@ export function basePath(): string {
 
 /** Prefixes an absolute in-app path with the deployment base. Paths already
  *  carrying the same prefix are left untouched, and protocol-relative inputs
- *  (`//host/...`) are folded to a single leading slash. */
+ *  (`//host/...`, `/\host/...`) are folded to a single leading slash. */
 export function withBase(path: string, rawBase: string = import.meta.env.BASE_URL): string {
   const base = normalizeBasePath(rawBase);
-  const suffix = (path.startsWith('/') ? path : `/${path}`).replace(/^\/+/, '/');
+  const cleaned = path.replace(/^[\\/]+/, '/');
+  const suffix = cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
   if (!base) return suffix;
   if (
     suffix === base
@@ -60,7 +71,7 @@ export function relocateBareAuthCallback(): void {
   if (!base) return;
   const { pathname, search, hash } = window.location;
   const callbackPath = paths.githubAccount();
-  if (pathname !== callbackPath) return;
+  if (pathname.replace(/\/+$/, '') !== callbackPath) return;
   window.history.replaceState(
     window.history.state,
     '',

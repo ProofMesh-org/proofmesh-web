@@ -11,9 +11,10 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { paths } from '@/api/endpoints';
+import { HealthRecoveryCard } from '@/components/HealthRecoveryCard';
 import { Badge, type BadgeTone } from '@/components/ui';
 import { useQuery } from '@/core/hooks';
-import { useSession, type SessionValue } from '@/core/session';
+import { githubBindingState, useSession, type SessionValue } from '@/core/session';
 import { WorkbenchAuthGate } from '@/features/workbench/AuthGate';
 import { isVerifierOnlyRoles } from '@/features/workbench/utils';
 import { describeResearchProjectError } from './catalog';
@@ -83,7 +84,8 @@ function Failure({
           : status === 403
             ? '当前身份缺少访问权限，请确认账号权限或切换令牌后重试。'
             : null;
-  const githubLogin = !session.connected && session.bootstrap.github_enabled;
+  const binding = githubBindingState(session.bootstrap);
+  const githubLogin = !session.connected && session.bootstrap.github_enabled && binding !== 'unbound';
   return (
     <section className="card" role="alert">
       <h2>{heading}</h2>
@@ -98,6 +100,8 @@ function Failure({
           <button type="button" className="button button-small button-quiet" onClick={() => session.setToken('')}>
             清理令牌
           </button>
+        ) : (status === 401 || status === 403) && binding === 'unbound' ? (
+          <Link className="button button-small" to="/account">完成加入团队</Link>
         ) : (status === 401 || status === 403) && githubLogin ? (
           <a className="button button-small" href={paths.githubStart()}>
             使用 GitHub 登录
@@ -147,7 +151,7 @@ function ProjectListDirectory() {
       {notice ? <p role="status" className="hint">{notice}</p> : null}
       {query.error ? (
         <Failure error={query.error} retry={query.refresh} busy={query.loading} />
-      ) : !query.data || (query.loading && !query.data) ? (
+      ) : !query.data ? (
         <p role="status">正在读取项目目录…</p>
       ) : (
         <>
@@ -155,7 +159,11 @@ function ProjectListDirectory() {
             <section className="card">
               <h2>{after ? '本页无项目' : '当前没有可见的研究项目'}</h2>
               <p className="hint">
-                公开项目会在此列出；私有项目仅对项目成员显示。也可以登录 GitHub 并绑定成员身份后查看成员可见项目。
+                {session.connected
+                  ? '公开项目与你所属的私有项目会在此列出。'
+                  : session.bootstrap.github_enabled
+                    ? '公开项目会在此列出；私有项目仅对项目成员显示。也可以登录 GitHub 并绑定成员身份后查看成员可见项目。'
+                    : '公开项目会在此列出；私有项目仅对项目成员显示。也可以在个人中心使用成员令牌登录后查看成员可见项目。'}
               </p>
             </section>
           )}
@@ -181,12 +189,22 @@ function ProjectListDirectory() {
           </div>
           <div className="cluster">
             {after && (
-              <button className="button button-small" onClick={() => setHistory(history.slice(0, -1))}>
+              <button
+                type="button"
+                className="button button-small"
+                disabled={query.loading}
+                onClick={() => setHistory(history.slice(0, -1))}
+              >
                 上一页
               </button>
             )}
             {next && (
-              <button className="button button-small" onClick={() => setHistory([...history, next])}>
+              <button
+                type="button"
+                className="button button-small"
+                disabled={query.loading}
+                onClick={() => setHistory([...history, next])}
+              >
                 下一页
               </button>
             )}
@@ -198,13 +216,18 @@ function ProjectListDirectory() {
           open={createOpen}
           onClose={() => setCreateOpen(false)}
           onCreated={(created) => {
-            query.mutate((current) => ({
-              items: [
-                ...(current?.items ?? []).filter((item) => item.project_id !== created.project_id),
-                created,
-              ],
-              next_after: current?.next_after ?? null,
-            }));
+            if (query.error || after || next) {
+              if (after) setHistory([]);
+              else query.refresh();
+            } else {
+              query.mutate((current) => ({
+                items: [
+                  ...(current?.items ?? []).filter((item) => item.project_id !== created.project_id),
+                  created,
+                ].sort((a, b) => (a.project_id < b.project_id ? -1 : a.project_id > b.project_id ? 1 : 0)),
+                next_after: current?.next_after ?? null,
+              }));
+            }
             setNotice(`已创建项目 ${created.title}（${created.visibility === 'public' ? '公开' : '私有'}）。`);
           }}
         />
@@ -232,6 +255,7 @@ function ProjectDetailDirectory({ projectId }: { projectId: string }) {
           <Link className="button button-small" to="/projects">全部项目</Link>
         </div>
       </div>
+      <ProjectAccessNotice />
       {query.error ? (
         <Failure error={query.error} retry={query.refresh} busy={query.loading} />
       ) : !project ? (
@@ -271,7 +295,6 @@ function ProjectDetailDirectory({ projectId }: { projectId: string }) {
               </p>
             ) : null}
           </article>
-          <ProjectAccessNotice />
           {canUseMemberControls(session) ? <MemberQueues projectId={project.project_id} /> : null}
           <ProjectBrowser projectId={project.project_id} />
         </div>
@@ -348,6 +371,14 @@ export function MemberProjects() {
       <div className="section">
         <h1>研究项目</h1>
         <p role="status">正在读取项目目录…</p>
+      </div>
+    );
+  }
+  if (session.connected && !session.rolesReady) {
+    return (
+      <div className="section">
+        <h1>研究项目</h1>
+        {session.healthError ? <HealthRecoveryCard /> : <p role="status">正在校验身份…</p>}
       </div>
     );
   }

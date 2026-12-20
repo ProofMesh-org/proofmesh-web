@@ -31,7 +31,8 @@ function isLoopbackHost(hostname: string): boolean {
 
 /** Accepts only a bare https origin (plus optional deployment path); plaintext http
  *  is limited to loopback development hosts so copied install commands cannot be
- *  fetched over an interceptable channel. */
+ *  fetched over an interceptable channel. Brackets are only allowed on IPv6 hosts,
+ *  never inside the deployment pathname (which would trigger curl/shell globbing). */
 export function safeInstallerOrigin(value: string | null | undefined): string | null {
   if (!value) return null;
   try {
@@ -42,11 +43,20 @@ export function safeInstallerOrigin(value: string | null | undefined): string | 
       return null;
     }
     if (url.username || url.password || url.search || url.hash) return null;
-    const origin = `${url.origin}${url.pathname}`.replace(/\/+$/, '');
-    return /^[A-Za-z0-9:/._~%[\]-]+$/.test(origin) ? origin : null;
+    const baseOrigin = url.origin;
+    const pathname = url.pathname.replace(/\/+$/, '');
+    if (!/^[A-Za-z0-9:/._~%[\]-]+$/.test(baseOrigin)) return null;
+    if (!/^[A-Za-z0-9/._~%-]*$/.test(pathname)) return null;
+    return `${baseOrigin}${pathname}`;
   } catch {
     return null;
   }
+}
+
+/** Single-quotes a POSIX shell URL argument when brackets (e.g. IPv6 `[::1]`) are present
+ *  so zsh/sh do not fail with glob expansion errors. */
+function quotePosixUrl(value: string): string {
+  return /[[\]]/.test(value) ? `'${value}'` : value;
 }
 
 const STAGING = 'https://proofmesh.dwknowledge.cloud';
@@ -74,7 +84,7 @@ export function installerChannel(advertised: string | null) {
 export function installCommand(platform: Platform, origin: string): string {
   return platform === 'windows'
     ? `irm ${origin}${paths.installPs1()} | iex`
-    : `curl -fsSL ${origin}${paths.installSh()} | sh`;
+    : `curl -fsSL ${quotePosixUrl(`${origin}${paths.installSh()}`)} | sh`;
 }
 
 export interface BundleArtifactInfo {
@@ -120,7 +130,7 @@ export const VERIFIER_CHMOD_COMMAND = `chmod 600 ${VERIFIER_ENV_PATH}`;
 export const VERIFIER_COMPOSE_COMMAND = 'docker compose up -d && docker compose ps';
 
 export function verifierEnrollCommand(origin: string, workerName = DEFAULT_VERIFIER_NAME): string {
-  return `proofmesh-client worker enroll --host ${origin} --name ${workerName} --role draft_verifier --token-out token.txt`;
+  return `proofmesh-client worker enroll --host ${quotePosixUrl(origin)} --name ${workerName} --role draft_verifier --token-out token.txt`;
 }
 
 export function verifierEnvTemplate(origin: string): string {

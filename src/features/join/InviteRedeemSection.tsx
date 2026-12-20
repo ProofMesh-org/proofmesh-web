@@ -90,6 +90,12 @@ export function InviteRedeemSection() {
     }
   }, [policy.ready, policy.supported, policy.failed, bootstrapReady, bootstrap.github_enabled, bootstrap.github_bound, location.pathname, location.search, location.hash, navigate]);
 
+  useEffect(() => {
+    if (bootstrapReady && bootstrap.github_enabled && bootstrap.github_bound && policy.ready && !policy.failed && !policy.supported) {
+      clearGithubInvite();
+    }
+  }, [bootstrapReady, bootstrap.github_enabled, bootstrap.github_bound, policy.ready, policy.failed, policy.supported]);
+
   const toggleRole = (key: RedeemRoleKey) => {
     setRoles((current) => ({ ...current, [key]: !current[key] }));
   };
@@ -154,6 +160,7 @@ export function InviteRedeemSection() {
         ref={sectionRef}
         className="card join-section"
         data-highlighted={highlighted ? 'true' : undefined}
+        aria-busy={policy.loading}
         aria-labelledby={`${baseId}-title`}
         tabIndex={-1}
       >
@@ -165,9 +172,10 @@ export function InviteRedeemSection() {
               <button
                 type="button"
                 className="button button-quiet button-small"
+                disabled={policy.loading}
                 onClick={() => policy.retry()}
               >
-                重试读取加入方式
+                {policy.loading ? '正在重试…' : '重试读取加入方式'}
               </button>
             </div>
           </div>

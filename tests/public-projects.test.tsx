@@ -145,6 +145,7 @@ describe('public read-only project browsing (#878)', () => {
     expect(article.getByText('尚未验证')).toBeInTheDocument();
     expect(article.getByText('work.created')).toBeInTheDocument();
     expect(article.getByText(/执行者 Plan/)).toBeInTheDocument();
+    expect(article.getByText(/版本 1 · 轮次 0/)).toBeInTheDocument();
     expect(articleEl).toHaveTextContent('"hypothesis": "样本间距在小 N 下稳定"');
     expect(screen.getByRole('link', { name: '返回项目' })).toHaveAttribute('href', '/projects/sample');
     expect(screen.queryByRole('button', { name: /认领|提交|复核/ })).not.toBeInTheDocument();
@@ -269,5 +270,33 @@ describe('public read-only project browsing (#878)', () => {
     expect(await screen.findByText('Hidden Lab')).toBeInTheDocument();
     expect(screen.getByText('私有 · private')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '新建项目' })).not.toBeInTheDocument();
+  });
+
+  it('waits for /api/health before firing project requests for a connected verifier-only session and surfaces HealthRecoveryCard on health failure', async () => {
+    window.__PROOFMESH_CONFIG__ = { bootstrap: boundBootstrap('ver') };
+    let resolveHealth!: (res: Response) => void;
+    const { calls, fetchMock } = mockHost(projectsRoutes());
+    const normal = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/api/health')) {
+        return new Promise<Response>((resolve) => { resolveHealth = resolve; });
+      }
+      return normal(input, init);
+    });
+
+    const view = renderAt('/projects');
+    expect(await screen.findByText('正在校验身份…')).toBeInTheDocument();
+    expect(calls.some((call) => call.path.startsWith('/api/v4/projects'))).toBe(false);
+
+    resolveHealth(Response.json({ ok: true, role: 'draft_verifier', roles: ['draft_verifier'], member_id: 'ver' }));
+    expect(await screen.findByText(/仅持有验证节点（verifier）角色/)).toBeInTheDocument();
+    expect(calls.some((call) => call.path.startsWith('/api/v4/projects'))).toBe(false);
+    view.unmount();
+
+    mockHost(projectsRoutes({
+      'GET /api/health': { status: 503, body: { error: 'temporarily unavailable' } },
+    }));
+    renderAt('/projects');
+    expect(await screen.findByRole('button', { name: /重试/ })).toBeInTheDocument();
   });
 });

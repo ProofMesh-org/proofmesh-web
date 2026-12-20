@@ -53,7 +53,11 @@ export function BindingSection({ account, onAccountUpdated, onRefresh }: Binding
       : policy.open ? '选择成员身份' : '凭邀请码加入';
     return (
       <div className="split" aria-label="成员身份绑定">
-        <section className="card account-onboarding-card" aria-busy={!policy.ready} aria-labelledby="member-join-title">
+        <section
+          className="card account-onboarding-card"
+          aria-busy={!policy.ready || policy.loading}
+          aria-labelledby="member-join-title"
+        >
           <h2 id="member-join-title">{policy.ready ? title : '正在读取加入方式…'}</h2>
           {policy.failed ? (
             <div className="stack" role="alert">
@@ -62,9 +66,10 @@ export function BindingSection({ account, onAccountUpdated, onRefresh }: Binding
                 <button
                   type="button"
                   className="button button-quiet button-small"
+                  disabled={policy.loading}
                   onClick={() => policy.retry()}
                 >
-                  重试读取加入方式
+                  {policy.loading ? '正在重试…' : '重试读取加入方式'}
                 </button>
               </div>
             </div>
@@ -96,6 +101,22 @@ export function BindingSection({ account, onAccountUpdated, onRefresh }: Binding
 
   return (
     <>
+      {!account.pending && policy.failed ? (
+        <section className="card stack" role="alert" aria-busy={policy.loading}>
+          <h2>无法读取角色升级方式</h2>
+          <p className="field-error">读取加入方式失败：{errorMessage(policy.error)}</p>
+          <div className="actions">
+            <button
+              type="button"
+              className="button button-quiet button-small"
+              disabled={policy.loading}
+              onClick={() => policy.retry()}
+            >
+              {policy.loading ? '正在重试…' : '重试读取加入方式'}
+            </button>
+          </div>
+        </section>
+      ) : null}
       {form}
       <details className="card account-disclosure">
         <summary className="account-disclosure-summary">{summaryTitle}</summary>

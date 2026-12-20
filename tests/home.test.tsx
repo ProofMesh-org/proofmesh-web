@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
 import { SITE } from '../src/config/site';
 import { readStoredToken, writeStoredToken } from '../src/core/session';
-import { installCommand, safeInstallerOrigin } from '../src/features/join/install';
+import { installCommand, safeInstallerOrigin, verifierEnrollCommand } from '../src/features/join/install';
 import { mockHost, sampleSnapshot } from './helpers';
 
 const anonymousHost = (live: unknown = { status: 200, body: sampleSnapshot() }) => ({
@@ -290,6 +290,8 @@ describe('install command helpers', () => {
     expect(safeInstallerOrigin('http://[::1]:5173')).toBe('http://[::1]:5173');
     expect(safeInstallerOrigin('http://host.example')).toBeNull();
     expect(safeInstallerOrigin('http://localhost.evil.example')).toBeNull();
+    expect(safeInstallerOrigin('http://127.0.0.1.evil.com')).toBeNull();
+    expect(safeInstallerOrigin('https://host.example/a[1-5]b')).toBeNull();
     expect(safeInstallerOrigin('http://user:pw@localhost:5173')).toBeNull();
     expect(safeInstallerOrigin('http://localhost:5173/?q=1')).toBeNull();
     expect(safeInstallerOrigin('https://host.example/x; rm -rf ~')).toBeNull();
@@ -300,9 +302,11 @@ describe('install command helpers', () => {
     expect(safeInstallerOrigin(null)).toBeNull();
   });
 
-  it('formats the documented installer one-liners', () => {
+  it('formats the documented installer one-liners and quotes IPv6 loopback URLs for POSIX shells', () => {
     expect(installCommand('windows', 'https://h.example')).toBe('irm https://h.example/install.ps1 | iex');
     expect(installCommand('linux', 'https://h.example')).toBe('curl -fsSL https://h.example/install.sh | sh');
     expect(installCommand('macos', 'https://h.example')).toBe('curl -fsSL https://h.example/install.sh | sh');
+    expect(installCommand('linux', 'http://[::1]:5173')).toBe("curl -fsSL 'http://[::1]:5173/install.sh' | sh");
+    expect(verifierEnrollCommand('http://[::1]:5173')).toContain("--host 'http://[::1]:5173'");
   });
 });
