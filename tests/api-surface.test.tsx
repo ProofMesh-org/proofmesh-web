@@ -33,6 +33,8 @@ describe('paths', () => {
     expect(paths.adminHealthEvents()).toBe('/api/admin/verifiers/health-events');
     expect(paths.adminHealthEvents(12)).toBe('/api/admin/verifiers/health-events?after=12');
     expect(paths.adminAdoptCandidate(3, 9)).toBe('/api/admin/explorations/3/candidates/9/adopt');
+    expect(paths.meTokens()).toBe('/api/me/tokens');
+    expect(paths.meTokenRevoke('pat_a/b')).toBe('/api/me/tokens/pat_a%2Fb/revoke');
   });
 });
 
@@ -73,6 +75,16 @@ describe('commands', () => {
       params: { name: 'verify_draft', arguments: { task_id: 'T' } },
     });
     expect(calls[1]).toEqual({ path: '/api/admin/maintenance', body: { enabled: true } });
+  });
+
+  it('sends PAT creation and single-token revoke commands to /api/me/tokens*', async () => {
+    const { writer, calls } = recordingWriter();
+    await commands.createMemberPat(writer, { label: 'cli', roles: ['prover'], expires_hours: 24 });
+    await commands.revokeMemberPat(writer, 'pat_abc123');
+    expect(calls).toEqual([
+      { path: '/api/me/tokens', body: { label: 'cli', roles: ['prover'], expires_hours: 24 } },
+      { path: '/api/me/tokens/pat_abc123/revoke', body: {} },
+    ]);
   });
 
   it('unwraps MCP tool results and surfaces errors', () => {

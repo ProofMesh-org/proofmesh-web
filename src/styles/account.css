@@ -402,6 +402,67 @@
   background: color-mix(in srgb, var(--pit) 14%, transparent);
 }
 
+/* Personal Access Tokens (PAT) self-service panel. */
+
+.account-pat-form {
+  display: grid;
+  gap: 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--well);
+}
+
+.account-pat-form-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) minmax(160px, 1fr);
+  gap: 14px;
+}
+
+.account-pat-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.account-pat-secret-banner {
+  display: grid;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid color-mix(in srgb, var(--accent-text) 38%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+
+.account-pat-secret-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.account-pat-secret-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.account-pat-code {
+  flex: 1 1 260px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  word-break: break-all;
+  user-select: all;
+}
+
 /* Devices table cell helpers. */
 
 .account-device-name {
@@ -572,6 +633,14 @@
 
   .account-agents-control {
     padding: 14px;
+  }
+
+  .account-pat-form {
+    padding: 14px;
+  }
+
+  .account-pat-form-grid {
+    grid-template-columns: 1fr;
   }
 
   .account-credit-value {

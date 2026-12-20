@@ -242,6 +242,35 @@ export interface RevokeAgentBody {
   access_id: string | number | null | undefined;
 }
 
+/** `GET /api/me/tokens` & `POST /api/me/tokens/:token_id/revoke` row. */
+export interface MemberPatRecord {
+  token_id: string;
+  token_hint: string;
+  label: string;
+  member_id: string;
+  role: string;
+  roles: string[];
+  created_at: UnixSeconds;
+  expires_at: UnixSeconds | null;
+  revoked_at: UnixSeconds | null;
+  last_used_at: UnixSeconds | null;
+  active: boolean;
+}
+
+/** `POST /api/me/tokens` request body. */
+export interface CreateMemberPatBody {
+  label?: string;
+  roles?: string[];
+  expires_hours?: number;
+}
+
+/** `POST /api/me/tokens` 201 response: record plus the one-time plaintext `pmt_` secret. */
+export interface CreatedMemberPat extends MemberPatRecord {
+  /** Personal access token (`pmt_…`), shown once on creation and never persisted by Web. */
+  token: string;
+  notice?: string;
+}
+
 /* --------------------------------- invites --------------------------------- */
 
 /** `POST /api/invites/redeem` */

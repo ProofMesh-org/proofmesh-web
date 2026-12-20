@@ -10,6 +10,7 @@
  *   /join, /join/form       onboarding wizard, verifier enrollment & invite redeem
  *   /auth/github/account    account page (GitHub OAuth landing, `#welcome`)
  *   /account                same page under a short alias
+ *   /account/tokens         personal access tokens section of account page
  *   /admin                  admin console (?tab=overview|access|config|verifiers|github|goldbach)
  *
  * Legacy path & hash bookmarks (/live, /status, /tasks, /#live…, /#workbench…,
@@ -211,6 +212,7 @@ export default function App() {
           <Route path="join/form" element={<JoinPage />} />
           <Route path="auth/github/account" element={<AccountPage />} />
           <Route path="account" element={<AccountPage />} />
+          <Route path="account/tokens" element={<AccountPage />} />
           <Route path="admin" element={<AdminPage />} />
           <Route path="live" element={<Navigate to="/monitor" replace />} />
           <Route path="status" element={<Navigate to="/monitor" replace />} />

@@ -20,6 +20,7 @@ import { AccountSummaryCard } from '@/features/account/AccountSummaryCard';
 import { AgentsSection } from '@/features/account/AgentsSection';
 import { BindingSection } from '@/features/account/BindingSection';
 import { DevicesSection } from '@/features/account/DevicesSection';
+import { PersonalTokensSection } from '@/features/account/PersonalTokensSection';
 import { AccountErrorCard, GithubSignInCard, TokenSignInCard } from '@/features/account/SignedOutCard';
 import { TokenIdentityCard } from '@/features/account/TokenIdentityCard';
 import '@/styles/account.css';
@@ -44,6 +45,7 @@ export function AccountPage() {
   const [checkingBinding, setCheckingBinding] = useState(false);
 
   const welcome = location.hash === '#welcome' && !welcomeDismissed;
+  const isTokensRoute = location.pathname.replace(/\/+$/, '').endsWith('/account/tokens');
 
   /* A member token is a complete Host credential on its own. When one is
      connected (offline mock roles or members on Hosts that also expose GitHub),
@@ -58,8 +60,8 @@ export function AccountPage() {
   });
 
   useEffect(() => {
-    document.title = '个人中心 · ProofMesh';
-  }, []);
+    document.title = isTokensRoute ? '个人访问令牌 · 个人中心 · ProofMesh' : '个人中心 · ProofMesh';
+  }, [isTokensRoute]);
 
   useEffect(() => {
     if (location.hash === '#welcome') setWelcomeDismissed(false);
@@ -115,6 +117,13 @@ export function AccountPage() {
             memberId={memberId}
             onSignOut={handleSignOutToken}
           />
+          {memberId ? (
+            <PersonalTokensSection
+              identityKey={`token:${authEpoch}:${memberId}`}
+              availableRoles={roles}
+              autoFocusSection={isTokensRoute}
+            />
+          ) : null}
           <AgentsSection identityKey={`token:${authEpoch}:${memberId ?? ''}`} />
         </>
       );
@@ -142,6 +151,14 @@ export function AccountPage() {
               account={account}
               onAccountUpdated={accountQuery.mutate}
               onRefresh={accountQuery.refresh}
+            />
+          ) : null}
+
+          {account.member_id ? (
+            <PersonalTokensSection
+              identityKey={`github:${authEpoch}:${account.member_id}`}
+              availableRoles={account.roles ?? []}
+              autoFocusSection={isTokensRoute}
             />
           ) : null}
 

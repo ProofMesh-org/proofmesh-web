@@ -72,11 +72,11 @@ describe('SPA route allowlist and machine-probe paths (#149)', () => {
       expect(matchesSpaAllowlist(sample), `expected nginx SPA allowlist to match ${sample} (from ${route})`).toBe(true);
     }
 
-    for (const known of ['/', '/projects/', '/monitor/', '/workbench/L-task-001', '/projects/p1/work/w1', '/projects/p1/deliveries/d1', '/join/form/']) {
+    for (const known of ['/', '/projects/', '/monitor/', '/account/', '/account/tokens', '/account/tokens/', '/workbench/L-task-001', '/projects/p1/work/w1', '/projects/p1/deliveries/d1', '/join/form/']) {
       expect(matchesSpaAllowlist(known), `expected ${known} to match SPA allowlist`).toBe(true);
     }
 
-    for (const unknown of ['/openapi.json', '/docs', '/robots.txt', '/client/v3', '/spa/unknown', '/admin/unknown', '/projects/p1/unknown/x', '/api/openapi.json', '/monitor.json']) {
+    for (const unknown of ['/openapi.json', '/docs', '/robots.txt', '/client/v3', '/spa/unknown', '/admin/unknown', '/account/unknown', '/projects/p1/unknown/x', '/api/openapi.json', '/monitor.json']) {
       expect(matchesSpaAllowlist(unknown), `expected ${unknown} NOT to fall back to SPA index.html`).toBe(false);
     }
   });

@@ -26,8 +26,10 @@ import type {
   CooldownBody,
   CreateInviteBody,
   CreateInviteResult,
+  CreateMemberPatBody,
   CreateMemberProjectBody,
   CreateMemberProjectResult,
+  CreatedMemberPat,
   CreateProjectKnowledgeBody,
   CreateProjectKnowledgeResult,
   CreateProjectWorkBody,
@@ -51,6 +53,7 @@ import type {
   Leaderboard,
   MaintenanceState,
   McpCallResponse,
+  MemberPatRecord,
   MergedProof,
   ModelCatalog,
   NodeAction,
@@ -164,6 +167,8 @@ export const paths = {
   meAgents: () => '/api/me/agents',
   meAgentsActivity: () => '/api/me/agents?activity=1',
   meAgentsRevoke: () => '/api/me/agents/revoke',
+  meTokens: () => '/api/me/tokens',
+  meTokenRevoke: (tokenId: string) => `/api/me/tokens/${enc(tokenId)}/revoke`,
 
   /* tasks & workbench */
   tasks: () => '/api/tasks',
@@ -301,6 +306,7 @@ export const reads = {
   meAgents: (api: Reader, signal?: Signal) => api.get<AgentsReport>(paths.meAgents(), { signal }),
   meAgentsActivity: (api: Reader, signal?: Signal) =>
     api.get<AgentsActivityReport>(paths.meAgentsActivity(), { signal }),
+  meTokens: (api: Reader, signal?: Signal) => api.get<MemberPatRecord[]>(paths.meTokens(), { signal }),
 
   /* tasks & workbench */
   tasks: (api: Reader, signal?: Signal) => api.get<TaskListItem[]>(paths.tasks(), { signal }),
@@ -372,6 +378,10 @@ export const commands = {
   logoutGithub: (api: Writer) => api.post<unknown>(paths.githubLogout(), {}),
   setAgents: (api: Writer, body: SetAgentsBody) => api.post<AgentsReport>(paths.meAgents(), body),
   revokeAgentAccess: (api: Writer, body: RevokeAgentBody) => api.post<AgentsReport>(paths.meAgentsRevoke(), body),
+  createMemberPat: (api: Writer, body: CreateMemberPatBody) =>
+    api.post<CreatedMemberPat>(paths.meTokens(), body),
+  revokeMemberPat: (api: Writer, tokenId: string) =>
+    api.post<MemberPatRecord>(paths.meTokenRevoke(tokenId), {}),
   redeemInvite: (api: Writer, body: RedeemInviteBody) => api.post<RedeemResponse>(paths.invitesRedeem(), body),
 
   /* tasks & workbench */
