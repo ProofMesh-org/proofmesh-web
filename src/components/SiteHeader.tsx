@@ -7,6 +7,7 @@ import { SITE } from '@/config/site';
 import { githubBindingState, useSession } from '@/core/session';
 import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 import { WelcomeLink } from '@/features/welcome/WelcomeBanner';
+import { PARITY_LAB_NAV_LABEL, PARITY_LAB_PROJECT_ID } from '@/features/research/parityLab';
 import { useTheme } from '@/core/theme';
 import { GithubMark, MoonIcon, ProofMeshMark, SunIcon } from './icons';
 import { GithubAvatar } from './GithubAvatar';
@@ -47,7 +48,14 @@ export function SiteHeader() {
         <NavLink to="/workbench" onPointerEnter={() => prefetchRoute('/workbench')} onFocus={() => prefetchRoute('/workbench')}>
           工作台
         </NavLink>
-        <NavLink to="/projects" onPointerEnter={() => prefetchRoute('/projects')} onFocus={() => prefetchRoute('/projects')}>
+        <NavLink
+          to={`/projects/${PARITY_LAB_PROJECT_ID}`}
+          onPointerEnter={() => prefetchRoute('/projects')}
+          onFocus={() => prefetchRoute('/projects')}
+        >
+          {PARITY_LAB_NAV_LABEL}
+        </NavLink>
+        <NavLink to="/projects" end onPointerEnter={() => prefetchRoute('/projects')} onFocus={() => prefetchRoute('/projects')}>
           研究项目
         </NavLink>
         <NavLink to="/patrol" onPointerEnter={() => prefetchRoute('/patrol')} onFocus={() => prefetchRoute('/patrol')}>

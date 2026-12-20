@@ -19,10 +19,23 @@ import { WorkbenchAuthGate } from '@/features/workbench/AuthGate';
 import { isVerifierOnlyRoles } from '@/features/workbench/utils';
 import { describeResearchProjectError } from './catalog';
 import { CreateProjectModal } from './CreateProjectModal';
+import { ParityLabLauncher, ParityLabOverviewBanner } from './ParityLabLauncher';
 import { ProjectAccessNotice } from './ProjectAccessNotice';
 import { DeliveryDetailView, ProjectBrowser, WorkDetailView } from './ProjectBrowser';
+import {
+  ParityLabCliGuide,
+  ProjectBenchAndWorkControls,
+  ProjectKnowledgePanel,
+} from './ProjectWorkbenchControls';
 import { readProjectDetail, readProjectList, type ProjectDetail, type ProjectSummary } from './memberReads';
 import { MemberQueues } from './MemberQueues';
+import {
+  isParityLabProject,
+  PARITY_LAB_BENCH_ID,
+  PARITY_LAB_NAV_LABEL,
+  PARITY_LAB_PROJECT_ID,
+  PARITY_LAB_TITLE,
+} from './parityLab';
 
 function canUseMemberControls(session: SessionValue): boolean {
   return session.connected && session.memberId !== null && !isVerifierOnlyRoles(session.roles);
@@ -144,6 +157,9 @@ function ProjectListDirectory() {
               新建项目
             </button>
           ) : null}
+          <Link className="button button-small" to={`/projects/${PARITY_LAB_PROJECT_ID}`}>
+            {PARITY_LAB_NAV_LABEL}
+          </Link>
           <Link className="button button-small" to="/workbench">工作台</Link>
         </div>
       </div>
@@ -238,30 +254,59 @@ function ProjectListDirectory() {
 
 function ProjectDetailDirectory({ projectId }: { projectId: string }) {
   const session = useSession();
+  const [refreshToken, setRefreshToken] = useState(0);
+  const parityLab = isParityLabProject(projectId);
   const query = useQuery<ProjectDetail>({
-    key: JSON.stringify(['project-detail', projectId, credentialKey(session)]),
+    key: JSON.stringify(['project-detail', projectId, credentialKey(session), refreshToken]),
     fetcher: (signal) => readProjectDetail(session.client, signal, projectId),
   });
   const project = query.data;
+  const isParityNotFound = parityLab && query.error instanceof ApiError && query.error.status === 404;
+  const hasParityBench = project?.benches.some((bench) => bench.bench_id === PARITY_LAB_BENCH_ID) ?? false;
+
   useEffect(() => {
-    if (project) document.title = `${project.title} · 研究项目 · ProofMesh`;
-  }, [project]);
+    if (parityLab) {
+      document.title = `${project?.title ?? PARITY_LAB_TITLE} · ProofMesh`;
+    } else if (project) {
+      document.title = `${project.title} · 研究项目 · ProofMesh`;
+    }
+  }, [parityLab, project]);
+
+  const reloadAll = () => {
+    setRefreshToken((count) => count + 1);
+  };
 
   return (
     <div className="section">
       <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-        <h1>研究项目</h1>
+        <h1>{parityLab ? PARITY_LAB_NAV_LABEL : '研究项目'}</h1>
         <div className="cluster">
+          <Link className="button button-small" to="/workbench">工作台</Link>
           <Link className="button button-small" to="/projects">全部项目</Link>
         </div>
       </div>
       <ProjectAccessNotice />
-      {query.error ? (
+      {isParityNotFound ? (
+        <ParityLabLauncher
+          mode="not-created"
+          onLaunched={reloadAll}
+          onRecheck={query.refresh}
+          rechecking={query.loading}
+        />
+      ) : query.error ? (
         <Failure error={query.error} retry={query.refresh} busy={query.loading} />
       ) : !project ? (
         <p role="status">正在读取项目目录…</p>
       ) : (
         <div className="stack" data-gap="md">
+          {parityLab ? <ParityLabOverviewBanner /> : null}
+          {parityLab && !hasParityBench ? (
+            <ParityLabLauncher
+              mode="missing-bench"
+              ownerId={project.owner_id}
+              onLaunched={reloadAll}
+            />
+          ) : null}
           <article className="card member-summary">
             <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <h2>{project.title}</h2>
@@ -295,8 +340,13 @@ function ProjectDetailDirectory({ projectId }: { projectId: string }) {
               </p>
             ) : null}
           </article>
-          {canUseMemberControls(session) ? <MemberQueues projectId={project.project_id} /> : null}
-          <ProjectBrowser projectId={project.project_id} />
+          <ProjectBenchAndWorkControls project={project} onMutated={reloadAll} />
+          {canUseMemberControls(session) ? (
+            <MemberQueues projectId={project.project_id} refreshToken={refreshToken} />
+          ) : null}
+          <ProjectBrowser projectId={project.project_id} refreshToken={refreshToken} />
+          {parityLab ? <ProjectKnowledgePanel projectId={project.project_id} /> : null}
+          {parityLab || hasParityBench ? <ParityLabCliGuide projectId={project.project_id} /> : null}
         </div>
       )}
     </div>
@@ -313,19 +363,24 @@ function ProjectResourceDetail({
   deliveryId?: string;
 }) {
   const session = useSession();
+  const parityLab = isParityLabProject(projectId);
   const projectQuery = useQuery<ProjectDetail>({
     key: JSON.stringify(['project-detail', projectId, credentialKey(session)]),
     fetcher: (signal) => readProjectDetail(session.client, signal, projectId),
   });
   const project = projectQuery.data;
   useEffect(() => {
-    if (project) document.title = `${project.title} · 研究项目 · ProofMesh`;
-  }, [project]);
+    if (parityLab) {
+      document.title = `${project?.title ?? PARITY_LAB_TITLE} · ProofMesh`;
+    } else if (project) {
+      document.title = `${project.title} · 研究项目 · ProofMesh`;
+    }
+  }, [parityLab, project]);
   return (
     <div className="section">
       <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div className="stack" data-gap="xs">
-          <h1>研究项目</h1>
+          <h1>{parityLab ? PARITY_LAB_NAV_LABEL : '研究项目'}</h1>
           {project ? (
             <p className="hint">
               <Link to={`/projects/${encodeURIComponent(project.project_id)}`}>{project.title}</Link>
@@ -335,7 +390,9 @@ function ProjectResourceDetail({
         </div>
         <div className="cluster">
           <Link className="button button-small" to="/projects">全部项目</Link>
-          <Link className="button button-small" to={`/projects/${encodeURIComponent(projectId)}`}>返回项目</Link>
+          <Link className="button button-small" to={`/projects/${encodeURIComponent(projectId)}`}>
+            {parityLab ? `返回 ${PARITY_LAB_NAV_LABEL}` : '返回项目'}
+          </Link>
         </div>
       </div>
       <ProjectAccessNotice />

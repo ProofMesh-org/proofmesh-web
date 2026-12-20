@@ -15,8 +15,12 @@ import type {
   AgentNoticesResponse,
   AgentsActivityReport,
   AgentsReport,
+  BindProjectBenchBody,
+  BindProjectBenchResult,
   BootstrapResponse,
   CataloguePolicyBody,
+  ClaimProjectWorkBody,
+  ClaimProjectWorkResult,
   ClientBundleManifest,
   CommandResult,
   CooldownBody,
@@ -24,6 +28,10 @@ import type {
   CreateInviteResult,
   CreateMemberProjectBody,
   CreateMemberProjectResult,
+  CreateProjectKnowledgeBody,
+  CreateProjectKnowledgeResult,
+  CreateProjectWorkBody,
+  CreateProjectWorkResult,
   CreateTaskBody,
   DispatchQueue,
   ExplorationFeed,
@@ -65,9 +73,13 @@ import type {
   PublishNoticeBody,
   RedeemInviteBody,
   RedeemResponse,
+  ReviewProjectDeliveryBody,
+  ReviewProjectDeliveryResult,
   RevokeAgentBody,
   SetAgentsBody,
   SiteNoticesResponse,
+  SubmitProjectDeliveryBody,
+  SubmitProjectDeliveryResult,
   TaskCredits,
   TaskDetail,
   TaskListItem,
@@ -157,16 +169,30 @@ export const paths = {
   tasks: () => '/api/tasks',
   memberProjects: (after?: string) => withQuery('/api/v4/projects', { after }),
   memberProject: (id: string) => '/api/v4/projects/' + enc(id),
+  memberProjectBench: (id: string, benchId: string) =>
+    '/api/v4/projects/' + enc(id) + '/benches/' + enc(benchId),
   /** Full project work list (public read-only browsing). */
   memberWorkList: (id: string, after?: string) =>
     withQuery('/api/v4/projects/' + enc(id) + '/work', { after }),
   memberWorkDetail: (id: string, workId: string) =>
     '/api/v4/projects/' + enc(id) + '/work/' + enc(workId),
+  memberWorkClaim: (id: string, workId: string) =>
+    '/api/v4/projects/' + enc(id) + '/work/' + enc(workId) + '/claim',
+  memberWorkDeliveries: (id: string, workId: string) =>
+    '/api/v4/projects/' + enc(id) + '/work/' + enc(workId) + '/deliveries',
   /** Full delivery list (public read-only browsing). */
   memberDeliveryList: (id: string, after?: string) =>
     withQuery('/api/v4/projects/' + enc(id) + '/deliveries', { after }),
   memberDeliveryDetail: (id: string, deliveryId: string) =>
     '/api/v4/projects/' + enc(id) + '/deliveries/' + enc(deliveryId),
+  memberDeliveryReview: (id: string, deliveryId: string) =>
+    '/api/v4/projects/' + enc(id) + '/deliveries/' + enc(deliveryId) + '/review',
+  memberKnowledgeList: (
+    id: string,
+    params: { kind?: string; tag?: string; q?: string; limit?: number; after?: string } = {},
+  ) => withQuery('/api/v4/projects/' + enc(id) + '/knowledge', params),
+  memberKnowledgeDetail: (id: string, entryId: string) =>
+    '/api/v4/projects/' + enc(id) + '/knowledge/' + enc(entryId),
   claimableWork: (id: string, after?: string) =>
     withQuery('/api/v4/projects/' + enc(id) + '/work', { claimable: true, limit: 4, after }),
   pendingDeliveries: (id: string, after?: string) =>
@@ -238,6 +264,10 @@ export interface Reader {
 
 export interface Writer {
   post<T>(path: string, body?: unknown, options?: { signal?: AbortSignal; omitAuth?: boolean }): Promise<T>;
+}
+
+export interface PutWriter {
+  put<T>(path: string, body?: unknown, options?: { signal?: AbortSignal; omitAuth?: boolean }): Promise<T>;
 }
 
 type Signal = AbortSignal | undefined;
@@ -347,6 +377,18 @@ export const commands = {
   /* tasks & workbench */
   createMemberProject: (api: Writer, body: CreateMemberProjectBody) =>
     api.post<CreateMemberProjectResult>(paths.memberProjects(), body),
+  bindProjectBench: (api: PutWriter, projectId: string, benchId: string, body: BindProjectBenchBody) =>
+    api.put<BindProjectBenchResult>(paths.memberProjectBench(projectId, benchId), body),
+  createProjectWork: (api: Writer, projectId: string, body: CreateProjectWorkBody) =>
+    api.post<CreateProjectWorkResult>(paths.memberWorkList(projectId), body),
+  claimProjectWork: (api: Writer, projectId: string, workId: string, body: ClaimProjectWorkBody) =>
+    api.post<ClaimProjectWorkResult>(paths.memberWorkClaim(projectId, workId), body),
+  submitProjectDelivery: (api: Writer, projectId: string, workId: string, body: SubmitProjectDeliveryBody) =>
+    api.post<SubmitProjectDeliveryResult>(paths.memberWorkDeliveries(projectId, workId), body),
+  reviewProjectDelivery: (api: Writer, projectId: string, deliveryId: string, body: ReviewProjectDeliveryBody) =>
+    api.post<ReviewProjectDeliveryResult>(paths.memberDeliveryReview(projectId, deliveryId), body),
+  createProjectKnowledge: (api: Writer, projectId: string, body: CreateProjectKnowledgeBody) =>
+    api.post<CreateProjectKnowledgeResult>(paths.memberKnowledgeList(projectId), body),
   createTask: (api: Writer, body: CreateTaskBody) => api.post<TaskDetail>(paths.tasks(), body),
   postNote: (api: Writer, taskId: string, body: PostNoteBody) =>
     api.post<PostNoteResult>(paths.taskNotes(taskId), body),

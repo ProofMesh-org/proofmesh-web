@@ -22,6 +22,7 @@ import {
   type WorkDetail,
   type WorkSummary,
 } from './memberReads';
+import { DeliveryReviewControls, WorkActionControls } from './ProjectWorkbenchControls';
 import './ProjectBrowser.css';
 
 export function workStatusLabel(status: string): string {
@@ -182,12 +183,12 @@ function DeliveryRow({ projectId, item }: { projectId: string; item: DeliverySum
   );
 }
 
-function WorkBrowser({ projectId }: { projectId: string }) {
+function WorkBrowser({ projectId, refreshToken = 0 }: { projectId: string; refreshToken?: number }) {
   const session = useSession();
   const [history, setHistory] = useState<string[]>([]);
   const after = history.at(-1);
   const { data, error, loading, refresh } = useQuery({
-    key: JSON.stringify(['browser-work', projectId, after ?? null, session.authEpoch]),
+    key: JSON.stringify(['browser-work', projectId, after ?? null, session.authEpoch, refreshToken]),
     fetcher: (signal) => readWorkList(session.client, signal, projectId, after),
   });
   const next = data?.next_after;
@@ -238,12 +239,12 @@ function WorkBrowser({ projectId }: { projectId: string }) {
   );
 }
 
-function DeliveryBrowser({ projectId }: { projectId: string }) {
+function DeliveryBrowser({ projectId, refreshToken = 0 }: { projectId: string; refreshToken?: number }) {
   const session = useSession();
   const [history, setHistory] = useState<string[]>([]);
   const after = history.at(-1);
   const { data, error, loading, refresh } = useQuery({
-    key: JSON.stringify(['browser-deliveries', projectId, after ?? null, session.authEpoch]),
+    key: JSON.stringify(['browser-deliveries', projectId, after ?? null, session.authEpoch, refreshToken]),
     fetcher: (signal) => readDeliveryList(session.client, signal, projectId, after),
   });
   const next = data?.next_after;
@@ -294,11 +295,17 @@ function DeliveryBrowser({ projectId }: { projectId: string }) {
   );
 }
 
-export function ProjectBrowser({ projectId }: { projectId: string }) {
+export function ProjectBrowser({
+  projectId,
+  refreshToken = 0,
+}: {
+  projectId: string;
+  refreshToken?: number;
+}) {
   return (
     <div className="member-queues project-browser" aria-label="项目进度">
-      <WorkBrowser projectId={projectId} />
-      <DeliveryBrowser projectId={projectId} />
+      <WorkBrowser projectId={projectId} refreshToken={refreshToken} />
+      <DeliveryBrowser projectId={projectId} refreshToken={refreshToken} />
     </div>
   );
 }
@@ -416,6 +423,7 @@ export function WorkDetailView({ projectId, workId }: { projectId: string; workI
           <pre className="project-json">{JSON.stringify(data.manifest, null, 2)}</pre>
         </details>
       ) : null}
+      <WorkActionControls work={data} onUpdated={refresh} />
       <section className="stack project-detail-section" data-gap="xs">
         <h3>事件记录</h3>
         {data.events.length === 0 ? (
@@ -499,6 +507,7 @@ export function DeliveryDetailView({ projectId, deliveryId }: { projectId: strin
         <dt>配置摘要</dt>
         <dd><code>{data.config_sha256}</code></dd>
       </dl>
+      <DeliveryReviewControls delivery={data} onReviewed={refresh} />
       <section className="stack project-detail-section" data-gap="xs">
         <h3>报告原文</h3>
         <pre className="project-delivery-content">{data.content}</pre>

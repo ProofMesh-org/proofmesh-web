@@ -1269,7 +1269,7 @@ export interface CloseoutDeliveryDecisionResponse {
   events: CloseoutDeliveryEventRecord[];
 }
 
-/* v4 research projects (#878 / migration 0018): public read-only browsing. */
+/* v4 research projects (#878 / migration 0018): public read-only browsing & workbench actions. */
 export type ProjectVisibility = 'public' | 'private';
 
 export interface CreateMemberProjectBody {
@@ -1283,4 +1283,137 @@ export interface CreateMemberProjectResult {
   project_id: string;
   owner_id: string;
   visibility: ProjectVisibility;
+}
+
+export interface BenchWorkKindSpec {
+  label?: string;
+}
+
+export interface BenchDeliveryKindSpec {
+  auto_verify_capability?: string;
+  capabilities?: string[];
+  auto_accept_on_verify_pass?: false;
+}
+
+export interface BenchManifest {
+  schema_version: 1;
+  bench_id: string;
+  display_name: string;
+  version: string;
+  work_kinds: Record<string, BenchWorkKindSpec>;
+  delivery_kinds: Record<string, BenchDeliveryKindSpec>;
+}
+
+export interface BindProjectBenchBody {
+  expected_revision: number;
+  enabled: boolean;
+  manifest?: BenchManifest;
+}
+
+export interface BindProjectBenchResult {
+  project_id: string;
+  bench_id: string;
+  revision: number;
+  enabled: boolean;
+  manifest_version: string;
+}
+
+export interface ProjectWorkSourceRef {
+  delivery_id: string;
+  version: number;
+}
+
+export interface CreateProjectWorkBody {
+  work_id: string;
+  bench_id: string;
+  manifest_version: string;
+  kind: string;
+  title: string;
+  spec: Record<string, unknown>;
+  source?: ProjectWorkSourceRef;
+  sources?: ProjectWorkSourceRef[];
+}
+
+export interface CreateProjectWorkResult {
+  project_id: string;
+  work_id: string;
+  bench_id: string;
+  manifest_version: string;
+  source?: ProjectWorkSourceRef | null;
+  sources?: ProjectWorkSourceRef[];
+}
+
+export interface ClaimProjectWorkBody {
+  work_version: number;
+  expected_epoch: number;
+}
+
+export interface ClaimProjectWorkResult {
+  project_id: string;
+  work_id: string;
+  bench_id: string;
+  manifest_version: string;
+  work_version: number;
+  holder_id: string;
+  lease_epoch: number;
+  expires_at: number | string;
+}
+
+export interface SubmitProjectDeliveryBody {
+  work_version: number;
+  lease_epoch: number;
+  request_id: string;
+  kind: string;
+  input_fingerprint: string;
+  config_sha256: string;
+  evidence_level: string;
+  content: string;
+}
+
+export interface SubmitProjectDeliveryResult {
+  project_id: string;
+  work_id: string;
+  bench_id: string;
+  manifest_version: string;
+  work_version: number;
+  lease_epoch: number;
+  request_id: string;
+  author_id: string;
+  delivery_id: string;
+  version: number;
+  content_sha256: string;
+}
+
+export type ProjectDeliveryReviewDecision = 'accepted' | 'needs_revision';
+
+export interface ReviewProjectDeliveryBody {
+  version: number;
+  decision: ProjectDeliveryReviewDecision;
+  note: string;
+}
+
+export interface ReviewProjectDeliveryResult {
+  delivery_id: string;
+  version: number;
+  review_status: string;
+  reviewer_id: string;
+}
+
+export interface CreateProjectKnowledgeBody {
+  entry_id: string;
+  kind: string;
+  title: string;
+  content: string;
+  tags?: string[];
+  metadata?: Record<string, unknown>;
+}
+
+export interface CreateProjectKnowledgeResult {
+  project_id: string;
+  entry_id: string;
+  kind: string;
+  title: string;
+  tags: string[];
+  metadata: Record<string, unknown>;
+  created_by: string;
 }

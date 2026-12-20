@@ -131,13 +131,26 @@ export class ApiClient {
   }
 
   async post<T>(path: string, data: unknown = {}, options: RequestOptions = {}): Promise<T> {
+    return this.send<T>('POST', path, data, options);
+  }
+
+  async put<T>(path: string, data: unknown = {}, options: RequestOptions = {}): Promise<T> {
+    return this.send<T>('PUT', path, data, options);
+  }
+
+  private async send<T>(
+    method: 'POST' | 'PUT',
+    path: string,
+    data: unknown = {},
+    options: RequestOptions = {},
+  ): Promise<T> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     const requestGeneration = this.generation;
     const cache = this.cache;
     const token = options.omitAuth ? '' : this.readToken();
     if (token) headers.Authorization = `Bearer ${token}`;
     const response = await fetch(this.base() + path, {
-      method: 'POST',
+      method,
       headers,
       body: JSON.stringify(data ?? {}),
       redirect: 'error',

@@ -121,6 +121,22 @@ describe('ApiClient', () => {
     expect(init.body).toBe('{"priority":5}');
   });
 
+  it('sends PUT JSON with Authorization header for v4 workbench bindings', async () => {
+    const fetchMock = vi.fn(async () => respond(200, { revision: 1, enabled: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new ApiClient(() => 'pmt_test', undefined, () => '');
+    const res = await api.put<{ revision: number }>('/api/v4/projects/p/benches/parity-725', {
+      expected_revision: 0,
+      enabled: true,
+    });
+    expect(res.revision).toBe(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/v4/projects/p/benches/parity-725');
+    expect(init.method).toBe('PUT');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer pmt_test');
+    expect(init.body).toBe('{"expected_revision":0,"enabled":true}');
+  });
+
   it('reports the engine timeouts as a friendly message', async () => {
     vi.stubGlobal(
       'fetch',

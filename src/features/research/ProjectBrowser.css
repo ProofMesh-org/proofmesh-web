@@ -130,3 +130,70 @@
 .project-visibility-option + .field-hint {
   margin-left: 24px;
 }
+
+.parity-lab-hero h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.parity-lab-tracks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.parity-lab-track {
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.parity-lab-track p {
+  margin: 6px 0 0;
+}
+
+.parity-lab-launcher h2 {
+  margin: 0;
+  font-size: 19px;
+}
+
+.project-inline-form {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.project-inline-form h3,
+.project-inline-form h4 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.project-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px 14px;
+}
+
+.project-textarea-mono {
+  font: 12.5px/1.5 var(--font-mono);
+  resize: vertical;
+}
+
+.project-knowledge-search {
+  margin: 8px 0 12px;
+  flex-wrap: wrap;
+}
+
+.project-knowledge-search .input {
+  flex: 1 1 220px;
+}
+
+.parity-lab-cli-summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text);
+}

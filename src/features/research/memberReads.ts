@@ -455,3 +455,102 @@ export async function readCollection(
   }
   throw new Error(BAD_COLLECTION);
 }
+
+/* ------------------------------ knowledge ------------------------------- */
+
+export type KnowledgeSummary = {
+  project_id: string;
+  entry_id: string;
+  kind: string;
+  title: string;
+  tags: string[];
+  metadata: Record<string, unknown>;
+  created_by: string;
+  created_at: number | string;
+  content_preview: string;
+};
+
+export type KnowledgeDetail = Omit<KnowledgeSummary, 'content_preview'> & {
+  content: string;
+};
+
+export type KnowledgePage = {
+  items: KnowledgeSummary[];
+  next_after: string | null;
+};
+
+function parseTags(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  if (!value.every((item) => typeof item === 'string')) return null;
+  return value as string[];
+}
+
+function parseKnowledgeSummary(value: unknown, projectId: string): KnowledgeSummary | null {
+  if (!record(value) || value.project_id !== projectId) return null;
+  const tags = parseTags(value.tags);
+  if (
+    !text(value.entry_id) || !text(value.kind) || !text(value.title) || !text(value.created_by)
+    || typeof value.content_preview !== 'string' || !tags || !record(value.metadata)
+    || !(typeof value.created_at === 'number' || typeof value.created_at === 'string')
+  ) return null;
+  return {
+    project_id: value.project_id,
+    entry_id: value.entry_id,
+    kind: value.kind,
+    title: value.title,
+    tags,
+    metadata: value.metadata,
+    created_by: value.created_by,
+    created_at: value.created_at,
+    content_preview: value.content_preview,
+  };
+}
+
+export async function readKnowledgeList(
+  client: Reader,
+  signal: AbortSignal,
+  projectId: string,
+  params: { kind?: string; tag?: string; q?: string; limit?: number; after?: string } = {},
+): Promise<KnowledgePage> {
+  const data = await readMemberJson(client, signal, paths.memberKnowledgeList(projectId, params));
+  if (record(data) && Array.isArray(data.items)) {
+    const items: KnowledgeSummary[] = [];
+    for (const raw of data.items) {
+      const parsed = parseKnowledgeSummary(raw, projectId);
+      if (!parsed) throw new Error(BAD_COLLECTION);
+      items.push(parsed);
+    }
+    if (validPage(items.map((item) => item.entry_id), data.next_after, params.after)) {
+      return { items, next_after: data.next_after };
+    }
+  }
+  throw new Error(BAD_COLLECTION);
+}
+
+export async function readKnowledgeDetail(
+  client: Reader,
+  signal: AbortSignal,
+  projectId: string,
+  entryId: string,
+): Promise<KnowledgeDetail> {
+  const data = await readMemberJson(client, signal, paths.memberKnowledgeDetail(projectId, entryId));
+  const bad = new Error('知识条目响应格式不符合 v4 契约，请确认 Host 版本。');
+  if (!record(data) || data.project_id !== projectId || data.entry_id !== entryId) throw bad;
+  const tags = parseTags(data.tags);
+  if (
+    !text(data.kind) || !text(data.title) || !text(data.created_by)
+    || typeof data.content !== 'string' || !tags || !record(data.metadata)
+    || !(typeof data.created_at === 'number' || typeof data.created_at === 'string')
+  ) throw bad;
+  return {
+    project_id: data.project_id,
+    entry_id: data.entry_id,
+    kind: data.kind,
+    title: data.title,
+    content: data.content,
+    tags,
+    metadata: data.metadata,
+    created_by: data.created_by,
+    created_at: data.created_at,
+  };
+}

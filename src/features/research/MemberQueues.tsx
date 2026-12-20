@@ -42,12 +42,20 @@ function DeliveryRow({ item }: { item: PendingDelivery }) {
   );
 }
 
-function Collection({ projectId, kind }: { projectId: string; kind: MemberCollection }) {
+function Collection({
+  projectId,
+  kind,
+  refreshToken = 0,
+}: {
+  projectId: string;
+  kind: MemberCollection;
+  refreshToken?: number;
+}) {
   const { client } = useSession();
   const [history, setHistory] = useState<string[]>([]);
   const after = history.at(-1);
   const { data, error, loading, refresh } = useQuery({
-    key: JSON.stringify([projectId, kind, after]),
+    key: JSON.stringify([projectId, kind, after, refreshToken]),
     fetcher: (signal) => readCollection(client, signal, projectId, kind, after),
   });
   const work = kind === 'work';
@@ -98,11 +106,17 @@ function Collection({ projectId, kind }: { projectId: string; kind: MemberCollec
   );
 }
 
-export function MemberQueues({ projectId }: { projectId: string }) {
+export function MemberQueues({
+  projectId,
+  refreshToken = 0,
+}: {
+  projectId: string;
+  refreshToken?: number;
+}) {
   return (
     <div className="member-queues">
-      <Collection projectId={projectId} kind="work" />
-      <Collection projectId={projectId} kind="deliveries" />
+      <Collection projectId={projectId} kind="work" refreshToken={refreshToken} />
+      <Collection projectId={projectId} kind="deliveries" refreshToken={refreshToken} />
     </div>
   );
 }
