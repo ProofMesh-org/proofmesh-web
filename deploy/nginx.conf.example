@@ -33,11 +33,30 @@ server {
   add_header Strict-Transport-Security "max-age=31536000" always;
   add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://github.com https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
 
-  # SPA entry points: /, /monitor, /workbench, /join, /account, /admin and
-  # GET /auth/github/account render index.html (react-router resolves client-side;
-  # legacy console paths /live, /status, /tasks and hash bookmarks redirect in SPA).
+  # Known SPA routes (keep aligned with src/App.tsx).
+  # Every matched SPA route rewrites internally to /index.html so it inherits the
+  # `no-store` Cache-Control and hardening headers below. Unknown paths (e.g.
+  # /openapi.json, /docs, /spa/unknown) fall through to `location /` and answer
+  # 404 instead of an HTML SPA shell.
+  location = / {
+    rewrite ^ /index.html last;
+  }
+  location ~ ^/(welcome|monitor|patrol|account|admin|live|status)/?$ {
+    rewrite ^ /index.html last;
+  }
+  location ~ ^/(workbench|tasks)(/[^/]+)?/?$ {
+    rewrite ^ /index.html last;
+  }
+  location ~ ^/join(/form)?/?$ {
+    rewrite ^ /index.html last;
+  }
+  location ~ ^/projects(/[^/]+(/(work|deliveries)/[^/]+)?)?/?$ {
+    rewrite ^ /index.html last;
+  }
+
+  # Static root files (favicon.*, robots.txt, release.txt); reject unknown paths.
   location / {
-    try_files $uri /index.html;
+    try_files $uri =404;
   }
 
   # Hashed assets are immutable; the shell must never be cached.
@@ -82,10 +101,13 @@ server {
     include snippets/proofmesh-host.conf;
   }
 
-  # Host surface, unchanged from the Engine deployment: REST, MCP, GitHub OAuth/session,
-  # installer scripts, member client archive/digest, and optional update manifest.
+  # Host surface, unchanged from the Engine deployment: REST, MCP, OAuth discovery,
+  # GitHub OAuth/session, installer scripts, member client archive/digest, and
+  # optional update manifest.
   location ^~ /api/    { include snippets/proofmesh-host.conf; }
   location = /mcp      { include snippets/proofmesh-host.conf; }
+  location ^~ /.well-known/oauth-protected-resource { include snippets/proofmesh-host.conf; }
+  location = /.well-known/oauth-authorization-server { include snippets/proofmesh-host.conf; }
   location ^~ /auth/github/ { include snippets/proofmesh-host.conf; }
   location = /install.sh   { include snippets/proofmesh-host.conf; }
   location = /install.ps1  { include snippets/proofmesh-host.conf; }
