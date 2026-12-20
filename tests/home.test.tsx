@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
 import { SITE } from '../src/config/site';
 import { readStoredToken, writeStoredToken } from '../src/core/session';
-import { installCommand, safeInstallerOrigin } from '../src/features/join/install';
+import { installCommand, safeInstallerOrigin, verifierEnrollCommand } from '../src/features/join/install';
 import { mockHost, sampleSnapshot } from './helpers';
 
 const anonymousHost = (live: unknown = { status: 200, body: sampleSnapshot() }) => ({
@@ -282,16 +282,21 @@ describe.each(['/', '/join'])('installer on %s', (path) => {
 });
 
 describe('install command helpers', () => {
-  it('only accepts HTTPS origins or loopback HTTP origins', () => {
+  it('only accepts HTTPS origins or loopback HTTP origins and rejects bracketed pathnames', () => {
     expect(safeInstallerOrigin('https://proofmesh.goldbach.tech/')).toBe('https://proofmesh.goldbach.tech');
     expect(safeInstallerOrigin('https://host.example/team')).toBe('https://host.example/team');
     expect(safeInstallerOrigin('http://localhost:5173')).toBe('http://localhost:5173');
     expect(safeInstallerOrigin('http://127.0.0.1:5173/team/')).toBe('http://127.0.0.1:5173/team');
     expect(safeInstallerOrigin('http://[::1]:5173')).toBe('http://[::1]:5173');
+    expect(safeInstallerOrigin('http://[::1]:5173/team/')).toBe('http://[::1]:5173/team');
+    expect(safeInstallerOrigin('https://[::1]:8443/team')).toBe('https://[::1]:8443/team');
     expect(safeInstallerOrigin('http://host.example')).toBeNull();
     expect(safeInstallerOrigin('http://localhost.evil.example')).toBeNull();
+    expect(safeInstallerOrigin('http://127.0.0.1.evil.com')).toBeNull();
     expect(safeInstallerOrigin('http://user:pw@localhost:5173')).toBeNull();
     expect(safeInstallerOrigin('http://localhost:5173/?q=1')).toBeNull();
+    expect(safeInstallerOrigin('https://host.example/a[1-5]b')).toBeNull();
+    expect(safeInstallerOrigin('http://[::1]:5173/a[1-5]b')).toBeNull();
     expect(safeInstallerOrigin('https://host.example/x; rm -rf ~')).toBeNull();
     expect(safeInstallerOrigin('https://user:pw@host.example')).toBeNull();
     expect(safeInstallerOrigin('https://host.example/?q=1')).toBeNull();
@@ -300,9 +305,15 @@ describe('install command helpers', () => {
     expect(safeInstallerOrigin(null)).toBeNull();
   });
 
-  it('formats the documented installer one-liners', () => {
+  it('formats the documented installer one-liners and quotes IPv6 bracketed URLs', () => {
     expect(installCommand('windows', 'https://h.example')).toBe('irm https://h.example/install.ps1 | iex');
     expect(installCommand('linux', 'https://h.example')).toBe('curl -fsSL https://h.example/install.sh | sh');
     expect(installCommand('macos', 'https://h.example')).toBe('curl -fsSL https://h.example/install.sh | sh');
+    expect(installCommand('linux', 'http://[::1]:5173')).toBe("curl -fsSL 'http://[::1]:5173/install.sh' | sh");
+    expect(installCommand('macos', 'http://[::1]:5173')).toBe("curl -fsSL 'http://[::1]:5173/install.sh' | sh");
+    expect(installCommand('windows', 'http://[::1]:5173')).toBe("irm 'http://[::1]:5173/install.ps1' | iex");
+    expect(verifierEnrollCommand('http://[::1]:5173')).toBe(
+      "proofmesh-client worker enroll --host 'http://[::1]:5173' --name proofmesh-verifier --role draft_verifier --token-out token.txt",
+    );
   });
 });

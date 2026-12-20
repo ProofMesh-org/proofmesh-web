@@ -603,6 +603,71 @@ describe('account page', () => {
     expect(calls.filter((call) => call.path === '/api/github/join')).toHaveLength(2);
   });
 
+  it.each([404, 405])('treats HTTP %i from /api/github/join as legacy-unsupported so unbound users keep InviteJoinForm', async (status) => {
+    mockHost({
+      'GET /api/web/bootstrap': {
+        body: { github_enabled: true, github_username: 'octocat', github_bound: false, installer_origin: null },
+      },
+      '/api/site-notices': { body: { notices: [] } },
+      '/api/github/join': { status, body: { error: 'unsupported' } },
+      'POST /auth/github/account': {
+        body: { login: 'octocat', member_id: null, pending: null, roles: [], devices: [] },
+      },
+    });
+
+    renderAt('/account');
+    expect(await screen.findByRole('heading', { level: 2, name: '凭邀请码加入' })).toBeInTheDocument();
+    expect(screen.getByLabelText('邀请码')).toBeRequired();
+    expect(screen.queryByText(/读取加入方式失败/)).not.toBeInTheDocument();
+  });
+
+  it('shows a retryable alert with busy state for bound users when join policy fails', async () => {
+    let attempts = 0;
+    let resolveRetry!: (response: Response) => void;
+    const { fetchMock } = mockHost({
+      ...signedInBootstrap,
+      'POST /auth/github/account': {
+        body: sampleAccount({ roles: ['prover'] }),
+      },
+      '/api/me/agents?activity=1': { body: sampleAgents() },
+    });
+    const baseFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname !== '/api/github/join') return baseFetch(input, init);
+      attempts += 1;
+      if (attempts === 1) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: 'join policy unavailable' }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        resolveRetry = resolve;
+      });
+    });
+
+    renderAt('/account');
+    expect(await screen.findByRole('heading', { name: '无法读取加入方式' })).toBeInTheDocument();
+    expect(screen.getByText(/读取加入方式失败：join policy unavailable/)).toBeInTheDocument();
+
+    const retryBtn = screen.getByRole('button', { name: '重试读取加入方式' });
+    fireEvent.click(retryBtn);
+    await waitFor(() => expect(retryBtn).toBeDisabled());
+    expect(retryBtn).toHaveAttribute('aria-busy', 'true');
+
+    resolveRetry(
+      new Response(JSON.stringify({ open_registration: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    expect(await screen.findByRole('heading', { name: '追加身份' })).toBeInTheDocument();
+  });
+
   it('lets an unbound GitHub user join with an invite code, member_id, and selected roles', async () => {
     let bound = false;
     let bootstrapCalls = 0;

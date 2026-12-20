@@ -48,7 +48,9 @@ export function ProjectAccessNotice() {
       <div className="stack" data-gap="xs">
         <h2>公开只读浏览</h2>
         <p className="hint">
-          无需登录即可浏览公开项目、工单与交付记录；私有项目仅其成员可见。新建工作、绑定研究台、认领、提交交付与复核需 GitHub 登录并绑定成员身份。
+          {session.bootstrap.github_enabled
+            ? '无需登录即可浏览公开项目、工单与交付记录；私有项目仅其成员可见。新建工作、绑定研究台、认领、提交交付与复核需 GitHub 登录并绑定成员身份。'
+            : '无需登录即可浏览公开项目、工单与交付记录；私有项目仅其成员可见。新建工作、绑定研究台、认领、提交交付与复核需使用具名成员令牌登录。'}
         </p>
       </div>
       <div className="cluster">

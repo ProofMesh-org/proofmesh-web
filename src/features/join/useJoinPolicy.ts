@@ -1,3 +1,4 @@
+import { ApiError } from '@/api/client';
 import { reads } from '@/api/endpoints';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
@@ -10,8 +11,16 @@ export function useJoinPolicy() {
     fetcher: (signal) => reads.joinPolicy(client, signal),
   });
   const hasPolicy = enabled && typeof data?.open_registration === 'boolean';
+  /* Older Hosts without GET /api/github/join return 404 or 405; treat them as
+   * legacy-unsupported rather than a read failure so unbound users can still
+   * use the legacy invite join flow. */
+  const legacyUnsupported =
+    enabled
+    && data === null
+    && error instanceof ApiError
+    && (error.status === 404 || error.status === 405);
   /* A failed read is not evidence that the Host disables invites/open signup. */
-  const failed = enabled && Boolean(error) && data === null;
+  const failed = enabled && Boolean(error) && data === null && !legacyUnsupported;
   return {
     ready: !enabled || data !== null || Boolean(error),
     supported: hasPolicy,

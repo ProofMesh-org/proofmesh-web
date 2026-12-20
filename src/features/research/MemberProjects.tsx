@@ -12,6 +12,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { paths } from '@/api/endpoints';
 import { Badge, type BadgeTone } from '@/components/ui';
+import { HealthRecoveryCard } from '@/components/HealthRecoveryCard';
 import { useQuery } from '@/core/hooks';
 import { useSession, type SessionValue } from '@/core/session';
 import { WorkbenchAuthGate } from '@/features/workbench/AuthGate';
@@ -198,13 +199,18 @@ function ProjectListDirectory() {
           open={createOpen}
           onClose={() => setCreateOpen(false)}
           onCreated={(created) => {
-            query.mutate((current) => ({
-              items: [
-                ...(current?.items ?? []).filter((item) => item.project_id !== created.project_id),
-                created,
-              ],
-              next_after: current?.next_after ?? null,
-            }));
+            if (after || query.error) {
+              if (after) setHistory([]);
+              else query.refresh();
+            } else {
+              query.mutate((current) => ({
+                items: [
+                  ...(current?.items ?? []).filter((item) => item.project_id !== created.project_id),
+                  created,
+                ],
+                next_after: current?.next_after ?? null,
+              }));
+            }
             setNotice(`已创建项目 ${created.title}（${created.visibility === 'public' ? '公开' : '私有'}）。`);
           }}
         />
@@ -232,6 +238,7 @@ function ProjectDetailDirectory({ projectId }: { projectId: string }) {
           <Link className="button button-small" to="/projects">全部项目</Link>
         </div>
       </div>
+      <ProjectAccessNotice />
       {query.error ? (
         <Failure error={query.error} retry={query.refresh} busy={query.loading} />
       ) : !project ? (
@@ -271,7 +278,6 @@ function ProjectDetailDirectory({ projectId }: { projectId: string }) {
               </p>
             ) : null}
           </article>
-          <ProjectAccessNotice />
           {canUseMemberControls(session) ? <MemberQueues projectId={project.project_id} /> : null}
           <ProjectBrowser projectId={project.project_id} />
         </div>
@@ -348,6 +354,18 @@ export function MemberProjects() {
       <div className="section">
         <h1>研究项目</h1>
         <p role="status">正在读取项目目录…</p>
+      </div>
+    );
+  }
+  if (session.connected && !session.rolesReady) {
+    return (
+      <div className="section">
+        <h1>研究项目</h1>
+        {session.healthError ? (
+          <HealthRecoveryCard />
+        ) : (
+          <p role="status" aria-busy="true">正在读取项目目录…</p>
+        )}
       </div>
     );
   }

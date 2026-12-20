@@ -34,13 +34,20 @@ function inviteStatus(invite: InviteRecord): { label: string; tone: 'flesh' | 'p
   return { label: '有效', tone: 'flesh' };
 }
 
-/** Safe absolute URL (http/https without embedded credentials). */
-function safeAbsoluteUrl(value: string): string | null {
+const CONTROL_RE = /[\u0000-\u001f\u007f]/;
+
+/** Safe absolute URL (http/https without embedded credentials, backslashes or control chars).
+ *  Same-origin URLs are normalized to carry the deployment base prefix. */
+function safeAbsoluteUrl(value: string, origin: string): string | null {
+  if (CONTROL_RE.test(value) || value.includes('\\')) return null;
   try {
     const url = new URL(value);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
     if (url.username || url.password) return null;
-    return value;
+    if (origin && url.origin === origin) {
+      url.pathname = withBase(url.pathname);
+    }
+    return url.href;
   } catch {
     return null;
   }
@@ -48,10 +55,11 @@ function safeAbsoluteUrl(value: string): string | null {
 
 export function inviteFullUrl(created: CreateInviteResult): string {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const raw = created.url?.trim();
-  if (raw) {
+  const rawValue = typeof created.url === 'string' ? created.url : '';
+  const raw = !CONTROL_RE.test(rawValue) ? rawValue.trim() : '';
+  if (raw && !raw.includes('\\')) {
     if (/^https?:\/\//i.test(raw)) {
-      const safe = safeAbsoluteUrl(raw);
+      const safe = safeAbsoluteUrl(raw, origin);
       if (safe) return safe;
     } else if (raw.startsWith('/') && !raw.startsWith('//')) {
       return `${origin}${withBase(raw)}`;

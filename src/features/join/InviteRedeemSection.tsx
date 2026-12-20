@@ -90,6 +90,19 @@ export function InviteRedeemSection() {
     }
   }, [policy.ready, policy.supported, policy.failed, bootstrapReady, bootstrap.github_enabled, bootstrap.github_bound, location.pathname, location.search, location.hash, navigate]);
 
+  useEffect(() => {
+    if (
+      bootstrapReady
+      && bootstrap.github_enabled
+      && bootstrap.github_bound
+      && policy.ready
+      && !policy.failed
+      && !policy.supported
+    ) {
+      clearGithubInvite();
+    }
+  }, [bootstrapReady, bootstrap.github_enabled, bootstrap.github_bound, policy.ready, policy.failed, policy.supported]);
+
   const toggleRole = (key: RedeemRoleKey) => {
     setRoles((current) => ({ ...current, [key]: !current[key] }));
   };
@@ -155,6 +168,7 @@ export function InviteRedeemSection() {
         className="card join-section"
         data-highlighted={highlighted ? 'true' : undefined}
         aria-labelledby={`${baseId}-title`}
+        aria-busy={policy.loading || undefined}
         tabIndex={-1}
       >
         <h2 id={`${baseId}-title`}>使用 GitHub 身份加入团队</h2>
@@ -165,6 +179,8 @@ export function InviteRedeemSection() {
               <button
                 type="button"
                 className="button button-quiet button-small"
+                disabled={policy.loading}
+                aria-busy={policy.loading || undefined}
                 onClick={() => policy.retry()}
               >
                 重试读取加入方式

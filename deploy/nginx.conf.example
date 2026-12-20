@@ -111,9 +111,19 @@ server {
 #     index index.html;
 #     try_files $uri $uri/ /team/index.html;
 #   }
+#   location = /team/index.html {
+#     alias /srv/proofmesh-web/current/index.html;
+#     add_header Cache-Control "no-store";
+#     # Repeat the server-level hardening add_header directives here.
+#   }
+#   location = /team/bootstrap.js {
+#     alias /srv/proofmesh-web/current/bootstrap.js;
+#     add_header Cache-Control "no-store";
+#     # Repeat the server-level hardening add_header directives here.
+#   }
 #   location = /auth/github/account {
 #     error_page 418 = @proofmesh_host;
 #     if ($request_method = POST) { return 418; }
-#     try_files /team/index.html =404;
+#     root /srv/proofmesh-web/current;
+#     try_files /index.html =404;
 #   }
-#   location = /bootstrap.js { try_files /team/bootstrap.js =404; }

@@ -1678,6 +1678,24 @@ describe('public project browsing and visibility (#969 / #878)', () => {
       assert.equal(unknown.status, 401, path);
       const delegated = await request(path, { token: 'pmx_forbidden' });
       assert.equal(delegated.status, 403, path);
+      assert.equal(delegated.body.error, 'research credential restricted to MCP', path);
+    }
+    const delegatedWrite = await request('/api/v4/projects', {
+      method: 'POST',
+      token: 'pmx_forbidden',
+      body: { project_id: 'pmx-write-156', title: 'Blocked' },
+    });
+    assert.equal(delegatedWrite.status, 403);
+    assert.equal(delegatedWrite.body.error, 'research credential restricted to MCP');
+  });
+
+  it('serves probe-02 events in ascending event_id order with ISO-8601 timestamps', async () => {
+    const detail = await get('/api/v4/projects/sample/work/probe-02', null);
+    assert.equal(detail.status, 200);
+    assert.deepEqual(detail.body.events.map((event) => event.event_id), [1, 2, 3]);
+    for (const event of detail.body.events) {
+      assert.equal(typeof event.created_at, 'string');
+      assert.match(event.created_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     }
   });
 
@@ -1695,7 +1713,19 @@ describe('public project browsing and visibility (#969 / #878)', () => {
       project_id: 'bad-vis-138', title: 'Bad visibility', visibility: 'unlisted',
     }, 'dev-planner');
     assert.equal(invalid.status, 400);
-    assert.equal(invalid.body.error, 'invalid_project_json');
+    assert.equal(invalid.body.error, 'invalid_project_request');
+
+    const badTitle = await post('/api/v4/projects', {
+      project_id: 'bad-title-156', title: '   ', visibility: 'private',
+    }, 'dev-planner');
+    assert.equal(badTitle.status, 400);
+    assert.equal(badTitle.body.error, 'invalid_project_request');
+
+    const unknownField = await post('/api/v4/projects', {
+      project_id: 'bad-field-156', title: 'Extra', extra: true,
+    }, 'dev-planner');
+    assert.equal(unknownField.status, 400);
+    assert.equal(unknownField.body.error, 'invalid_project_request');
 
     const created = await post('/api/v4/projects', body, 'dev-planner');
     assert.equal(created.status, 200);
@@ -1737,5 +1767,41 @@ describe('public project browsing and visibility (#969 / #878)', () => {
     });
     assert.equal(cookieOnly.status, 403);
     assert.equal(cookieOnly.body.error, 'planner role required');
+  });
+
+  it('respects runtime planner_can_create_tasks toggle and maintenance mode 503 on project creation', async () => {
+    const initial = await get('/api/admin/settings', 'dev-admin');
+    const v0 = initial.body.planner_can_create_tasks.version;
+    try {
+      const disabled = await post('/api/admin/settings', {
+        key: 'planner_can_create_tasks', expected: v0, value: false,
+      }, 'dev-admin');
+      assert.equal(disabled.status, 200);
+      assert.equal(disabled.body.value, false);
+
+      const blocked = await post('/api/v4/projects', {
+        project_id: 'planner-blocked-156', title: 'Blocked Planner', visibility: 'private',
+      }, 'dev-planner');
+      assert.equal(blocked.status, 403);
+      assert.equal(blocked.body.error, 'planner_creation_disabled');
+
+      const adminAllowed = await post('/api/v4/projects', {
+        project_id: 'admin-allowed-156', title: 'Admin Allowed', visibility: 'private',
+      }, 'dev-admin');
+      assert.equal(adminAllowed.status, 200);
+
+      const maintOn = await post('/api/admin/maintenance', { enabled: true }, 'dev-admin');
+      assert.equal(maintOn.status, 200);
+      const duringMaint = await post('/api/v4/projects', {
+        project_id: 'maint-blocked-156', title: 'Blocked Maint', visibility: 'private',
+      }, 'dev-admin');
+      assert.equal(duringMaint.status, 503);
+    } finally {
+      await post('/api/admin/maintenance', { enabled: false }, 'dev-admin');
+      const cur = await get('/api/admin/settings', 'dev-admin');
+      await post('/api/admin/settings', {
+        key: 'planner_can_create_tasks', expected: cur.body.planner_can_create_tasks.version, value: true,
+      }, 'dev-admin');
+    }
   });
 });

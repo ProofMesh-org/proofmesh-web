@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
 import { mockHost, type Route } from './helpers';
 
@@ -145,6 +145,7 @@ describe('public read-only project browsing (#878)', () => {
     expect(article.getByText('尚未验证')).toBeInTheDocument();
     expect(article.getByText('work.created')).toBeInTheDocument();
     expect(article.getByText(/执行者 Plan/)).toBeInTheDocument();
+    expect(article.getByText(/版本 1 · 轮次 0/)).toBeInTheDocument();
     expect(articleEl).toHaveTextContent('"hypothesis": "样本间距在小 N 下稳定"');
     expect(screen.getByRole('link', { name: '返回项目' })).toHaveAttribute('href', '/projects/sample');
     expect(screen.queryByRole('button', { name: /认领|提交|复核/ })).not.toBeInTheDocument();
@@ -269,5 +270,258 @@ describe('public read-only project browsing (#878)', () => {
     expect(await screen.findByText('Hidden Lab')).toBeInTheDocument();
     expect(screen.getByText('私有 · private')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '新建项目' })).not.toBeInTheDocument();
+  });
+
+  it('renders integer versions/epochs and validates delivery_id before linking in work detail', async () => {
+    window.__PROOFMESH_CONFIG__ = { bootstrap: anonymousBootstrap };
+    mockHost(projectsRoutes({
+      'GET /api/v4/projects/sample/work/probe-02': {
+        body: {
+          ...workDetail,
+          work_id: 'probe-02',
+          source: {
+            delivery_id: 'delivery-00',
+            version: 2,
+            evidence_level: 'numerical',
+            review_status: 'accepted',
+            work_id: 'probe-00',
+            reviewer_id: 'lin',
+            verification_status: 'unverified',
+            content_sha256: 'b'.repeat(64),
+          },
+          events: [
+            { event_id: 1, event_kind: 'work.created', actor_id: 'Plan', work_version: 1, lease_epoch: 0, delivery_id: '   ', created_at: '2026-12-20T09:00:00.000Z' },
+            { event_id: 2, event_kind: 'delivery.submitted', actor_id: 'bob', work_version: 2, lease_epoch: 3, delivery_id: 'delivery-01', created_at: '2026-12-20T09:30:00.000Z' },
+          ],
+        },
+      },
+    }));
+
+    const first = renderAt('/projects/sample/work/probe-02');
+    const sourceRegion = within(await screen.findByRole('region', { name: '来源交付' }));
+    expect(sourceRegion.getByRole('link', { name: 'delivery-00' })).toHaveAttribute(
+      'href',
+      '/projects/sample/deliveries/delivery-00',
+    );
+    expect(sourceRegion.getByText(/版本 2/)).toBeInTheDocument();
+
+    const article = within(screen.getByLabelText('工单详情'));
+    expect(article.getByText(/版本 1 · 轮次 0/)).toBeInTheDocument();
+    expect(article.getByText(/版本 2 · 轮次 3/)).toBeInTheDocument();
+    expect(article.getByRole('link', { name: 'delivery-01' })).toHaveAttribute(
+      'href',
+      '/projects/sample/deliveries/delivery-01',
+    );
+    // Blank event.delivery_id must not render a broken delivery link.
+    expect(article.getAllByRole('link')).toHaveLength(2);
+    first.unmount();
+
+    mockHost(projectsRoutes({
+      'GET /api/v4/projects/sample/work/probe-03': {
+        body: {
+          ...workDetail,
+          work_id: 'probe-03',
+          source: {
+            delivery_id: '   ',
+            version: 0,
+            evidence_level: 'observation',
+            review_status: 'pending',
+          },
+          events: [
+            { event_id: 1, event_kind: 'work.created', actor_id: 'Plan', work_version: 1, lease_epoch: 0, delivery_id: 42, created_at: '2026-12-20T09:00:00.000Z' },
+          ],
+        },
+      },
+    }));
+    renderAt('/projects/sample/work/probe-03');
+    const emptySource = within(await screen.findByRole('region', { name: '来源交付' }));
+    expect(emptySource.queryByRole('link')).not.toBeInTheDocument();
+    expect(emptySource.getByText(/— · 版本 0/)).toBeInTheDocument();
+    const article2 = within(screen.getByLabelText('工单详情'));
+    expect(article2.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('shows ProjectAccessNotice above project detail errors and adjusts copy when GitHub login is disabled', async () => {
+    window.__PROOFMESH_CONFIG__ = {
+      bootstrap: { github_enabled: false, github_username: null, github_bound: false, installer_origin: null },
+    };
+    mockHost(projectsRoutes({
+      'GET /api/v4/projects/hidden': { status: 404, body: { error: 'project_resource_not_found' } },
+    }));
+
+    renderAt('/projects/hidden');
+
+    const notice = await screen.findByLabelText('公开只读说明');
+    const alert = await screen.findByRole('alert');
+    expect(notice.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(notice).toHaveTextContent('使用具名成员令牌登录');
+    expect(notice).not.toHaveTextContent('需 GitHub 登录');
+    expect(within(notice).getByRole('link', { name: '查看接入指南' })).toHaveAttribute('href', '/join');
+  });
+
+  it('keeps loaded work and delivery detail mounted during background visibilitychange refresh', async () => {
+    window.__PROOFMESH_CONFIG__ = { bootstrap: anonymousBootstrap };
+    let workCalls = 0;
+    let resolveWorkRefresh!: (response: Response) => void;
+    const { fetchMock } = mockHost(projectsRoutes({
+      'GET /api/v4/projects/sample/deliveries/delivery-01': { body: deliveryDetail },
+    }));
+    const baseFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/v4/projects/sample/work/probe-01') {
+        workCalls += 1;
+        if (workCalls === 1) {
+          return Promise.resolve(
+            new Response(JSON.stringify(workDetail), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        return new Promise<Response>((resolve) => {
+          resolveWorkRefresh = resolve;
+        });
+      }
+      return baseFetch(input, init);
+    });
+
+    const workView = renderAt('/projects/sample/work/probe-01');
+    expect(await screen.findByRole('heading', { name: '复查样本间距' })).toBeInTheDocument();
+
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitFor(() => expect(workCalls).toBe(2));
+    expect(screen.getByRole('heading', { name: '复查样本间距' })).toBeInTheDocument();
+    expect(screen.queryByText('正在读取工单详情…')).not.toBeInTheDocument();
+    resolveWorkRefresh(
+      new Response(JSON.stringify(workDetail), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    workView.unmount();
+
+    let deliveryCalls = 0;
+    let resolveDeliveryRefresh!: (response: Response) => void;
+    const { fetchMock: fetchMock2 } = mockHost(projectsRoutes());
+    const baseFetch2 = fetchMock2.getMockImplementation()!;
+    fetchMock2.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/v4/projects/sample/deliveries/delivery-01') {
+        deliveryCalls += 1;
+        if (deliveryCalls === 1) {
+          return Promise.resolve(
+            new Response(JSON.stringify(deliveryDetail), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        return new Promise<Response>((resolve) => {
+          resolveDeliveryRefresh = resolve;
+        });
+      }
+      return baseFetch2(input, init);
+    });
+
+    renderAt('/projects/sample/deliveries/delivery-01');
+    expect(await screen.findByRole('heading', { name: '交付 delivery-01' })).toBeInTheDocument();
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitFor(() => expect(deliveryCalls).toBe(2));
+    expect(screen.getByRole('heading', { name: '交付 delivery-01' })).toBeInTheDocument();
+    expect(screen.queryByText('正在读取交付详情…')).not.toBeInTheDocument();
+    resolveDeliveryRefresh(
+      new Response(JSON.stringify(deliveryDetail), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+  });
+
+  it('guards CreateProjectModal against synchronous double-submit and refreshes list when created off page 1', async () => {
+    window.__PROOFMESH_CONFIG__ = { bootstrap: boundBootstrap('lin') };
+    let postCount = 0;
+    let resolvePost!: (response: Response) => void;
+    const secondProject = { project_id: 'zeta', title: 'Zeta', owner_id: 'lin', visibility: 'public' };
+    const createdProject = { project_id: 'alpha', title: 'Alpha', owner_id: 'lin', visibility: 'public' };
+    let created = false;
+    const { fetchMock } = mockHost(projectsRoutes({
+      'GET /api/health': { body: plannerHealth },
+      'GET /api/v4/projects': () => ({
+        body: { items: created ? [createdProject, publicProject] : [publicProject], next_after: 'sample' },
+      }),
+      'GET /api/v4/projects?after=sample': { body: { items: [secondProject], next_after: null } },
+    }));
+    const baseFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/v4/projects' && init?.method === 'POST') {
+        postCount += 1;
+        created = true;
+        return new Promise<Response>((resolve) => {
+          resolvePost = resolve;
+        });
+      }
+      return baseFetch(input, init);
+    });
+
+    renderAt('/projects');
+    expect(await screen.findByText('Synthetic')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(await screen.findByText('Zeta')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '新建项目' }));
+    const dialog = within(screen.getByRole('dialog', { name: '新建项目' }));
+    fireEvent.change(dialog.getByLabelText('项目 ID'), { target: { value: 'alpha' } });
+    fireEvent.change(dialog.getByLabelText('项目名称'), { target: { value: 'Alpha' } });
+    fireEvent.click(dialog.getByRole('radio', { name: /公开（public）/ }));
+    const form = dialog.getByLabelText('项目 ID').closest('form')!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(postCount).toBe(1);
+
+    resolvePost(
+      new Response(JSON.stringify({ project_id: 'alpha', owner_id: 'lin', visibility: 'public' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    expect(await screen.findByText('Alpha')).toBeInTheDocument();
+    expect(screen.queryByText('Zeta')).not.toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+
+  it('refreshes the list when creating a project from an errored directory view', async () => {
+    window.__PROOFMESH_CONFIG__ = { bootstrap: boundBootstrap('lin') };
+    let listOk = false;
+    mockHost(projectsRoutes({
+      'GET /api/health': { body: plannerHealth },
+      'GET /api/v4/projects': () => (listOk
+        ? { body: { items: [{ project_id: 'recovered-lab', title: 'Recovered Lab', owner_id: 'lin', visibility: 'public' }], next_after: null } }
+        : { status: 500, body: { error: 'temporary directory failure' } }),
+      'POST /api/v4/projects': () => {
+        listOk = true;
+        return { body: { project_id: 'recovered-lab', owner_id: 'lin', visibility: 'public' } };
+      },
+    }));
+
+    renderAt('/projects');
+    expect(await screen.findByRole('alert')).toHaveTextContent('temporary directory failure');
+
+    fireEvent.click(screen.getByRole('button', { name: '新建项目' }));
+    const dialog = within(screen.getByRole('dialog', { name: '新建项目' }));
+    fireEvent.change(dialog.getByLabelText('项目 ID'), { target: { value: 'recovered-lab' } });
+    fireEvent.change(dialog.getByLabelText('项目名称'), { target: { value: 'Recovered Lab' } });
+    fireEvent.click(dialog.getByRole('radio', { name: /公开（public）/ }));
+    fireEvent.click(dialog.getByRole('button', { name: '创建项目' }));
+
+    expect(await screen.findByText('Recovered Lab')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

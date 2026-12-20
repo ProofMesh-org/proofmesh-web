@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import App from '../src/App';
-import { SessionProvider } from '../src/core/session';
+import { readStoredToken, SessionProvider, writeStoredToken } from '../src/core/session';
 import { ProjectsPage } from '../src/pages/ProjectsPage';
 import { mockHost } from './helpers';
 
@@ -180,5 +180,118 @@ describe('contract checks', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试渲染' }));
     expect(screen.getByText('rendered')).toBeInTheDocument();
     expect(document.title).toBe('Original page');
+  });
+
+  it('waits for /api/health before requesting v4 projects for connected users and blocks verifier-only without 403', async () => {
+    writeStoredToken('tok-verifier');
+    let resolveHealth!: (response: Response) => void;
+    const requested: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        requested.push(url.pathname);
+        if (url.pathname === '/api/web/bootstrap') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ github_enabled: false, tokenless_workbench: false }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+        if (url.pathname === '/api/health') {
+          return new Promise<Response>((resolve) => {
+            resolveHealth = resolve;
+          });
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: 'unexpected' }), {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }),
+    );
+
+    render(
+      <MemoryRouter>
+        <SessionProvider>
+          <ProjectsPage />
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('正在读取项目目录…')).toBeInTheDocument();
+    expect(requested.some((path) => path.startsWith('/api/v4/projects'))).toBe(false);
+
+    resolveHealth(
+      new Response(JSON.stringify({ ok: true, role: 'verifier', roles: ['draft_verifier'], member_id: 'vera' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    expect(await screen.findByText(/验证节点|verifier/i)).toBeInTheDocument();
+    expect(requested.some((path) => path.startsWith('/api/v4/projects'))).toBe(false);
+  });
+
+  it('renders HealthRecoveryCard when /api/health fails for a connected user and recovers on retry', async () => {
+    window.__PROOFMESH_CONFIG__ = { bootstrap: snapshot('tester', true) };
+    let healthAttempts = 0;
+    const { calls } = mockHost({
+      '/api/health': () => {
+        healthAttempts += 1;
+        return healthAttempts === 1
+          ? { status: 503, body: { error: 'host unavailable' } }
+          : { body: health('tester') };
+      },
+      '/api/v4/projects': {
+        body: { items: [{ owner_id: 'Plan', project_id: 'sample', title: 'Synthetic', visibility: 'public' }], next_after: null },
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <SessionProvider>
+          <ProjectsPage />
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('heading', { name: '身份校验失败' })).toBeInTheDocument();
+    expect(calls.some((call) => call.path.startsWith('/api/v4/projects'))).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '重试校验' }));
+    expect(await screen.findByRole('link', { name: 'Synthetic' })).toBeInTheDocument();
+    expect(healthAttempts).toBe(2);
+  });
+
+  it('keeps an expired token intact behind HealthRecoveryCard until the user explicitly clears it', async () => {
+    writeStoredToken('tok-expired');
+    window.__PROOFMESH_CONFIG__ = {
+      bootstrap: { github_enabled: false, github_username: null, github_bound: false, installer_origin: null },
+    };
+    const { calls } = mockHost({
+      '/api/health': { status: 401, body: { error: 'invalid token' } },
+      '/api/v4/projects': {
+        body: { items: [{ owner_id: 'Plan', project_id: 'sample', title: 'Synthetic', visibility: 'public' }], next_after: null },
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <SessionProvider>
+          <ProjectsPage />
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('heading', { name: '身份鉴权失效' })).toBeInTheDocument();
+    expect(readStoredToken()).toBe('tok-expired');
+    expect(calls.some((call) => call.path.startsWith('/api/v4/projects'))).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '清理令牌' }));
+    expect(readStoredToken()).toBe('');
+    expect(await screen.findByRole('link', { name: 'Synthetic' })).toBeInTheDocument();
   });
 });
