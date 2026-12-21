@@ -28,8 +28,8 @@ function prefetchRoute(to: string): void {
 }
 
 export function SiteHeader() {
-  const { isAdmin, bootstrap, bootstrapReady } = useSession();
-  const showProjects = bootstrapReady && projectApi(bootstrap) !== 'disabled';
+  const { isAdmin, bootstrap } = useSession();
+  const showProjects = projectApi(bootstrap) !== 'disabled';
   const location = useLocation();
   const navRef = useSlidingIndicator<HTMLElement>(`${location.pathname}:${isAdmin ? 1 : 0}:${showProjects}`);
 
