@@ -72,6 +72,7 @@ export interface ModelCatalog {
 /** Deployment facts, from `GET /api/web/bootstrap` or derived by `resolveBootstrap()`. */
 export interface BootstrapResponse {
   github_enabled: boolean;
+  github_device_pat?: boolean;
   github_username: string | null;
   github_bound: boolean;
   /** Origin that serves `/install.sh`, `/install.ps1` and `/client.pyz`, if any. */

@@ -84,7 +84,7 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const baseId = useId();
 
-  const { scripts: origin, dev } = installerChannel(bootstrap.installer_origin);
+  const { scripts: origin, dev } = installerChannel(bootstrap.installer_origin, bootstrap.github_device_pat);
   const command = bootstrapReady && origin ? installCommand(platform, origin) : null;
   const current = PLATFORMS.find((item) => item.id === platform) ?? PLATFORMS[0];
 

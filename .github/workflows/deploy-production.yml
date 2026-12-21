@@ -68,12 +68,19 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ProofMesh-org/proofmesh-client
+          ref: dea0b830d32624ac923715bf3b802be3b7544af7
+          path: installer-source
+          persist-credentials: false
       - name: Build production static artifacts (v3-dist)
         env:
           VITE_PROOFMESH_INSTALLER_CHANNEL: v3-dist
         run: |
           npm run build
           test -s dist/index.html
+          (cd installer-source && python3 -m scripts.build_hosted ../dist/client/v3 && python3 scripts/check_bundle.py ../dist/client/v3)
           GZIP=-9 tar -czf "$RUNNER_TEMP/proofmesh-web-prod.tar.gz" -C dist .
       - name: Deploy static release archive over SSH
         env:
@@ -140,6 +147,13 @@ jobs:
           set -euo pipefail
           base="${PRODUCTION_HEALTH_BASE:-https://proofmesh.goldbach.tech}"
           base="${base%/}"
+          for file in install.sh install.ps1 client.pyz client.pyz.sha256 client-bundle.json; do
+            curl -fsS --compressed --max-time 30 "$base/client/v3/$file" | cmp - "dist/client/v3/$file"
+          done
+          for file in install.sh install.ps1; do
+            curl -fsSL --compressed --max-time 15 "$base/$file" | cmp - "dist/client/v3/$file"
+          done
+          curl -fsS --compressed --max-time 15 "$base/account/tokens" | grep -q 'id="root"'
           deployed_sha="$(curl -fsS --compressed --max-time 15 "${base}/release.txt" | tr -d '\r\n')"
           if [ "$deployed_sha" != "${GITHUB_SHA}" ]; then
             echo "Release SHA mismatch: expected ${GITHUB_SHA}, got '${deployed_sha}'" >&2

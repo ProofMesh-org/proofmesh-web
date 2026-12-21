@@ -8,6 +8,7 @@ import { formatScore, formatTimestamp, isFiniteNumber, roleTone } from './format
 
 export interface AccountSummaryCardProps {
   account: GithubAccount;
+  devicePat?: boolean;
   welcome: boolean;
   onDismissWelcome: () => void;
   onRefresh: () => void;
@@ -19,6 +20,7 @@ export interface AccountSummaryCardProps {
 
 export function AccountSummaryCard({
   account,
+  devicePat,
   welcome,
   onDismissWelcome,
   onRefresh,
@@ -40,10 +42,10 @@ export function AccountSummaryCard({
       : null;
 
   const welcomeDetail = account.member_id
-    ? `已关联团队成员 ${account.member_id}，可在此管理在线节点与已授权设备。`
+    ? `已关联团队成员 ${account.member_id}，可在此管理在线节点与${devicePat ? "个人访问令牌" : "已授权设备"}。`
     : account.pending
       ? `成员 ${account.pending} 的旧令牌绑定申请正在等待管理员审批。`
-      : '请先在下方凭团队邀请码加入，或绑定已有成员令牌以开启完整权限。';
+      : devicePat ? '未找到可用的成员身份，请联系管理员。' : '请先在下方凭团队邀请码加入，或绑定已有成员令牌以开启完整权限。';
 
   return (
     <section className="card account-card" aria-label="GitHub 账号">
@@ -160,12 +162,12 @@ export function AccountSummaryCard({
             <span className="stat-value">{formatInteger(account.work?.active?.total ?? 0)}</span>
           </dd>
         </div>
-        <div className="stat">
+        {!devicePat && <div className="stat">
           <dt>已授权设备</dt>
           <dd>
             <span className="stat-value">{formatInteger(account.devices?.length ?? 0)}</span>
           </dd>
-        </div>
+        </div>}
       </dl>
 
       <CreditsBreakdown credits={account.credits} />

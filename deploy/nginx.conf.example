@@ -112,6 +112,8 @@ server {
   location ^~ /.well-known/oauth-protected-resource { include snippets/proofmesh-host.conf; }
   location = /.well-known/oauth-authorization-server { include snippets/proofmesh-host.conf; }
   location ^~ /auth/github/ { include snippets/proofmesh-host.conf; }
+  # Serve the five files from the same atomic Web release.
+  location ^~ /client/v3/ { try_files $uri =404; }
   location = /install.sh   { include snippets/proofmesh-host.conf; }
   location = /install.ps1  { include snippets/proofmesh-host.conf; }
   location ^~ /client.pyz  { include snippets/proofmesh-host.conf; }

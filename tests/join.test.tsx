@@ -498,3 +498,20 @@ describe('join pure helpers', () => {
     expect(extractBundleInfo(null)).toEqual({ version: null, sha256: null, sizeBytes: null });
   });
 });
+
+it('uses the local staging device installer without probing retired invitations', async () => {
+  vi.stubEnv('VITE_API_BASE', 'https://proofmesh.dwknowledge.cloud');
+  const { calls } = mockHost(defaultHost({
+    'GET /api/web/bootstrap': {
+      body: { github_enabled: true, github_device_pat: true, installer_origin: null },
+    },
+  }));
+  renderJoin();
+  await screen.findByText(/无需复制个人令牌/);
+  fireEvent.click(screen.getByRole('tab', { name: 'Linux / WSL' }));
+  expect(document.querySelector('.install-command')).toHaveTextContent(
+    'curl -fsSL https://proofmesh.dwknowledge.cloud/client/v3/install.sh | sh',
+  );
+  expect(screen.queryByText('邀请码兑换')).not.toBeInTheDocument();
+  expect(calls.some(({ path }) => path === '/api/github/join')).toBe(false);
+});

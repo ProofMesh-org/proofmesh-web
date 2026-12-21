@@ -45,14 +45,20 @@ jobs:
         run: npm ci
       - name: Build static artifacts
         run: npm run build
-      - name: Check the DEV installer before updating staging invitations
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ProofMesh-org/proofmesh-client
+          ref: dea0b830d32624ac923715bf3b802be3b7544af7
+          path: installer-source
+          persist-credentials: false
+      - name: Include same-origin DEV installer with the published verifier revision
+        working-directory: installer-source
         run: |
           set -euo pipefail
-          channel=https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist
-          curl -fsS --retry 3 "$channel/client-bundle.json" |
-            jq -e '.schema == 1 and .channel == "dev" and (.client_version | contains(".dev")) and
-                   (.engine_commit | test("^[0-9a-f]{40}$")) and
-                   (.files | has("install.sh") and has("install.ps1") and has("client.pyz"))'
+          manifest=https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist/client-bundle.json
+          revision=$(curl -fsS --retry 3 "$manifest" | jq -er 'select(.schema == 1 and .channel == "dev") | .engine_commit | select(test("^[0-9a-f]{40}$"))')
+          python3 -m scripts.build_hosted ../dist/client/v3 --dev-revision "$revision"
+          python3 scripts/check_bundle.py ../dist/client/v3 --dev-revision "$revision"
       - name: Deploy static release archive over SSH
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
@@ -92,6 +98,13 @@ jobs:
           set -euo pipefail
           base="${STAGING_URL:-https://proofmesh.dwknowledge.cloud}"
           base="${base%/}"
+          for file in install.sh install.ps1 client.pyz client.pyz.sha256 client-bundle.json; do
+            curl -fsS --compressed --max-time 30 "$base/client/v3/$file" | cmp - "dist/client/v3/$file"
+          done
+          for file in install.sh install.ps1; do
+            curl -fsSL --compressed --max-time 15 "$base/$file" | cmp - "dist/client/v3/$file"
+          done
+          curl -fsS --compressed --max-time 15 "$base/account/tokens" | grep -q 'id="root"'
           deployed_sha="$(curl -fsS --max-time 15 "${base}/release.txt" | tr -d '\r\n')"
           if [ "$deployed_sha" != "${GITHUB_SHA}" ]; then
             echo "Release SHA mismatch: expected ${GITHUB_SHA}, got '${deployed_sha}'" >&2

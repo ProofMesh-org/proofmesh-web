@@ -137,6 +137,7 @@ export function AccountPage() {
         <>
           <AccountSummaryCard
             account={account}
+            devicePat={bootstrap.github_device_pat}
             welcome={welcome}
             onDismissWelcome={() => setWelcomeDismissed(true)}
             onRefresh={accountQuery.refresh}
@@ -146,7 +147,7 @@ export function AccountPage() {
             refreshing={accountQuery.loading}
           />
 
-          {unbound ? (
+          {unbound && !bootstrap.github_device_pat ? (
             <BindingSection
               account={account}
               onAccountUpdated={accountQuery.mutate}
@@ -166,7 +167,7 @@ export function AccountPage() {
             <AgentsSection identityKey={`github:${authEpoch}:${account.member_id}`} />
           ) : null}
 
-          {showDevices ? (
+          {showDevices && !bootstrap.github_device_pat ? (
             <DevicesSection
               devices={account.devices ?? []}
               onAccountUpdated={accountQuery.mutate}
@@ -174,7 +175,7 @@ export function AccountPage() {
             />
           ) : null}
 
-          {!unbound ? (
+          {!unbound && !bootstrap.github_device_pat ? (
             <BindingSection
               account={account}
               onAccountUpdated={accountQuery.mutate}

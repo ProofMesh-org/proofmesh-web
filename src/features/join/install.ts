@@ -64,10 +64,10 @@ const DEV_CHANNEL = 'https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v
 const RELEASE_CHANNEL = 'https://raw.githubusercontent.com/ProofMesh-org/proofmesh-client/v3-dist';
 const PRODUCTION_V3 = `${SITE.fallbackInstallerOrigin}${paths.v3InstallerBase()}`;
 
-export function installerChannel(advertised: string | null) {
+export function installerChannel(advertised: string | null, devicePat = false) {
   const host = safeInstallerOrigin(apiBase() || location.origin);
   const origin = safeInstallerOrigin(advertised) ?? host ?? SITE.fallbackInstallerOrigin;
-  if (host === STAGING || origin === STAGING) return { scripts: DEV_CHANNEL, dev: true, external: true };
+  if (host === STAGING || origin === STAGING) return { scripts: devicePat ? STAGING + paths.v3InstallerBase() : DEV_CHANNEL, dev: true, external: true };
   // The same-origin v3 scripts are still external to the root bundle:
   // /client-bundle.json is reserved for v2 profile upgrades.
   if (import.meta.env.VITE_PROOFMESH_INSTALLER_CHANNEL === 'v3-dist' &&

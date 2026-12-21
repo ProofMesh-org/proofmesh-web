@@ -18,7 +18,7 @@ import '@/styles/monitor-join.css';
 
 export function JoinPage() {
   const { client, bootstrap, bootstrapReady } = useSession();
-  const channel = installerChannel(bootstrap.installer_origin);
+  const channel = installerChannel(bootstrap.installer_origin, bootstrap.github_device_pat);
   const bundle = useQuery({
     key: bootstrapReady && !channel.external ? 'join-client-bundle' : null,
     fetcher: (signal) => reads.clientBundle(client, signal),
@@ -35,20 +35,20 @@ export function JoinPage() {
         <div>
           <h1>接入指南</h1>
           <p className="section-intro">
-            选择适合你角色的接入方式：一键安装客户端、注册容器化 Verifier 算力节点，或兑换邀请码。
+            运行安装命令，选择角色，在 GitHub 输入终端显示的一次性设备码。
           </p>
         </div>
         <nav className="join-nav-pills" aria-label="接入分区导航">
           <a href="#quick-start">一键接入</a>
           <a href="#verifier">Verifier 节点</a>
-          <a href="#invite">邀请码兑换</a>
+          {!bootstrap.github_device_pat && <a href="#invite">邀请码兑换</a>}
           <a href="#community">社群与帮助</a>
         </nav>
       </div>
 
       <QuickStartSection channel={channel} bundleQuery={bundle} v3={v3} />
       <VerifierEnrollSection origin={channel.scripts} v3={v3} />
-      <InviteRedeemSection />
+      {!bootstrap.github_device_pat && <InviteRedeemSection />}
       <CommunityHelpSection />
     </div>
   );

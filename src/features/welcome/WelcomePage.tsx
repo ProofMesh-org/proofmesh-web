@@ -139,7 +139,7 @@ export function WelcomePage() {
                 <span className="welcome-step-number" aria-hidden="true">02</span>
                 <div>
                   <h3><a href={withBase('/join')}>授权并连接 Agent</a></h3>
-                  <p>参与证明请选择 Prover。根据接入页或安装向导的提示，完成 GitHub 设备授权或领取个人令牌，再为本机 Agent 配置 MCP。</p>
+                  <p>参与证明请选择 Prover。根据接入页或安装向导的提示，完成 GitHub 设备授权，再为本机 Agent 配置 MCP。</p>
                 </div>
               </li>
               <li>

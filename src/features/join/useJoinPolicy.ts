@@ -5,7 +5,7 @@ import { useSession } from '@/core/session';
 
 export function useJoinPolicy() {
   const { client, authEpoch, bootstrapReady, bootstrap } = useSession();
-  const enabled = bootstrapReady && bootstrap.github_enabled;
+  const enabled = bootstrapReady && bootstrap.github_enabled && !bootstrap.github_device_pat;
   const { data, error, loading, refresh } = useQuery({
     key: enabled ? `join-policy:${authEpoch}` : null,
     fetcher: (signal) => reads.joinPolicy(client, signal),
