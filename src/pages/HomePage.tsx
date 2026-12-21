@@ -4,7 +4,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import { SITE } from '@/config/site';
-import { useSession } from '@/core/session';
+import { isSimplifiedAuth, useSession } from '@/core/session';
 import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 import { CopyButton } from '@/components/CopyButton';
 import { InstallCommand } from '@/components/InstallCommand';
@@ -79,6 +79,7 @@ export function HomePage() {
 
 function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> }) {
   const { bootstrap, bootstrapReady } = useSession();
+  const simplified = isSimplifiedAuth(bootstrap);
   const [platform, setPlatform] = useState<Platform>(detectPlatform);
   const tabsRef = useSlidingIndicator<HTMLDivElement>(platform);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -153,8 +154,10 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
         </div>
       </div>
       <p className="hint card-foot">
-        {current.hint}安装器会先校验 client.pyz 的 SHA-256，再由向导完成 GitHub 设备授权，并按角色接入
-        Agent 客户端。
+        {current.hint}
+        {simplified
+          ? '安装器会先校验 client.pyz 的 SHA-256，再引导配置凭据（可在个人中心签发 pmt_ 个人访问令牌），并按角色接入 Agent 客户端。'
+          : '安装器会先校验 client.pyz 的 SHA-256，再由向导完成 GitHub 设备授权，并按角色接入 Agent 客户端。'}
       </p>
     </section>
   );

@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui';
 import { MemberRoles } from './MemberRoles';
 import { formatInteger } from '@/core/format';
 import type { QueryResult } from '@/core/hooks';
-import { useSession } from '@/core/session';
+import { isSimplifiedAuth, useSession } from '@/core/session';
 import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 import {
   PLATFORMS,
@@ -35,6 +35,7 @@ interface QuickStartProps {
 
 export function QuickStartSection({ channel, bundleQuery, v3 }: QuickStartProps) {
   const { bootstrap, bootstrapReady } = useSession();
+  const simplified = isSimplifiedAuth(bootstrap);
   const [platform, setPlatform] = useState<Platform>(detectPlatform);
   const tabsRef = useSlidingIndicator<HTMLDivElement>(platform);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -49,7 +50,11 @@ export function QuickStartSection({ channel, bundleQuery, v3 }: QuickStartProps)
   const prompt = [
     `请帮我接入 ProofMesh，身份为 ${selected.join('+')}，使用 Host 返回的成员 ID。`,
     `使用安装命令 ${command}。`,
-    bootstrap.github_enabled ? '由我本人完成 GitHub 授权，新增 Planner 时由我私下填写高级邀请码。' : '由我本人完成凭据配置。',
+    bootstrap.github_enabled
+      ? simplified
+        ? '由我本人先在网页端登录 GitHub 并在 /account/tokens 签发 pmt_ 个人访问令牌（PAT），再配置本机凭据。'
+        : '由我本人完成 GitHub 授权，新增 Planner 时由我私下填写高级邀请码。'
+      : '由我本人完成凭据配置。',
     selected.includes('verifier') ? '请让我选择 Docker 或自有环境。' : '',
     selected.some((role) => role !== 'verifier') ? '按安装器输出配置 MCP，保留现有服务。' : '仅选 Verifier 无需 MCP。',
     '请勿读取或输出令牌。验证连接后汇报结果，暂不领取任务。',
@@ -146,7 +151,10 @@ export function QuickStartSection({ channel, bundleQuery, v3 }: QuickStartProps)
       </div>
 
       <p className="hint" style={{ marginTop: 14 }}>
-        {current.hint}安装器会先校验客户端制品的 SHA-256，再引导完成 GitHub 设备授权并按角色注册 Agent 客户端。
+        {current.hint}
+        {simplified
+          ? '安装器会先校验客户端制品的 SHA-256，再引导配置凭据（支持在个人中心签发 pmt_ 个人访问令牌）并按角色注册 Agent 客户端。'
+          : '安装器会先校验客户端制品的 SHA-256，再引导完成 GitHub 设备授权并按角色注册 Agent 客户端。'}
       </p>
 
       {v3 && command && (

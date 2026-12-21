@@ -13,7 +13,7 @@ import type { TaskListItem } from '@/api/types';
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { formatInteger } from '@/core/format';
 import { useQuery } from '@/core/hooks';
-import { githubBindingState, useSession } from '@/core/session';
+import { githubBindingState, isSimplifiedAuth, useSession } from '@/core/session';
 import {
   normalizeApiTask,
   normalizeLiveTask,
@@ -200,7 +200,7 @@ export function TasksTab({
                 </a>
               ) : null}
               {!githubUnbound ? (
-                <Link className="button button-small" to="/join#invite">
+                <Link className="button button-small" to={isSimplifiedAuth(bootstrap) ? '/join' : '/join#invite'}>
                   前往接入页
                 </Link>
               ) : null}

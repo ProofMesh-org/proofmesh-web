@@ -8,7 +8,7 @@ export function GithubSignInCard() {
   return (
     <section className="card account-signin-card" aria-label="GitHub 登录">
       <h2>登录个人中心</h2>
-      <p className="muted">尚未登录，或 GitHub 会话已过期。登录后可查看身份绑定、积分来源、在线节点与已授权设备。</p>
+      <p className="muted">尚未登录，或 GitHub 会话已过期。登录后可查看成员角色、积分来源、在线节点，并签发个人访问令牌（PAT）。</p>
       <div className="actions">
         <a className="button button-primary button-small" href={paths.githubStart()}>
           <GithubMark />

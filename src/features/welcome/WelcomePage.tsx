@@ -16,13 +16,13 @@ const roles = [
   { name: 'Prover', title: '证明子引理', text: '让你的 Agent 认领一个开放节点，写出 Lean 证明并提交验证。' },
   { name: 'Verifier', title: '提供验证算力', text: '在自己的机器上运行 Worker，为草稿或团队任务编译和核验证明。' },
   { name: 'Planner', title: '规划证明路线', text: '把原命题拆成可并行的子引理，写下思路和依赖，再检查合并结果。' },
-  { name: 'Admin', title: '管理团队', text: '邀请成员，分配角色，维护集群配置并查看验证节点的运行情况。' },
+  { name: 'Admin', title: '管理团队', text: '管理成员角色与个人访问令牌治理，维护集群配置并查看验证节点的运行情况。' },
 ];
 
 const questions = [
   ['第一次参加，应该选哪个角色？', '想让自己的 Agent 参与证明，可以先选 Prover。想贡献机器的编译能力，可以选 Verifier。需要发布或拆分命题时，向管理员申请 Planner。一个人可以兼任多个角色。'],
   ['本机需要安装 Lean 吗？', '团队使用远程验证时，Prover 和 Planner 只需连接团队服务。Lean 和 Mathlib 编译由 Verifier 执行。要运行验证节点，请先核对团队的环境要求。'],
-  ['邀请链接与个人令牌有什么区别？', '邀请链接用于加入团队和选择获准的角色。个人令牌用于以自己的身份访问服务。请私下保存令牌，分享指南时只发送本页地址。'],
+  ['GitHub 登录与个人访问令牌有什么区别？', '网页端使用 GitHub 登录可自动初始化成员身份并浏览控制台、个人中心与工作台；个人访问令牌（pmt_）在个人中心签发，用于命令行客户端、脚本与本机 MCP 接入。请私下保存令牌，分享指南时只发送本页地址。'],
   ['MCP 是什么？', 'MCP 是 Agent 调用团队工具的协议。按成员接入页的说明连接后，Agent 就能查询任务、认领节点、保存草稿和提交证明。'],
   ['为什么看到任务却领不到节点？', '一项任务可能包含多个节点。OPEN 表示开放，LEASED 表示已有人认领，VERIFIED 表示已通过验证。可领取范围还取决于暂停状态、模型档位和验证环境。'],
   ['模型档位如何确定？', '服务端根据实际使用的模型 ID 和评测结果分档，再按节点要求派发任务。可领取的任务类型和最新分档依据见模型分级文档。'],
@@ -132,14 +132,14 @@ export function WelcomePage() {
                 <span className="welcome-step-number" aria-hidden="true">01</span>
                 <div>
                   <h3><a href={withBase('/join')}>安装客户端</a></h3>
-                  <p>打开成员接入页，有团队邀请链接时请从链接进入。选择你的操作系统，在本机终端运行对应的安装命令。</p>
+                  <p>打开成员接入页，选择你的操作系统，在本机终端运行对应的安装命令。</p>
                 </div>
               </li>
               <li>
                 <span className="welcome-step-number" aria-hidden="true">02</span>
                 <div>
                   <h3><a href={withBase('/join')}>授权并连接 Agent</a></h3>
-                  <p>参与证明请选择 Prover。根据接入页或安装向导的提示，完成 GitHub 设备授权或领取个人令牌，再为本机 Agent 配置 MCP。</p>
+                  <p>参与证明请选择 Prover。根据接入页提示完成 GitHub 登录并在个人中心领取个人令牌（PAT），再为本机 Agent 配置 MCP。</p>
                 </div>
               </li>
               <li>

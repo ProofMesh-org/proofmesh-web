@@ -43,7 +43,7 @@ describe('新手指南', () => {
     }
     expect(screen.getByRole('link', { name: '开始接入' })).toHaveAttribute('href', '/join');
     const steps = within(screen.getByRole('region', { name: '三步加入证明' })).getByRole('list');
-    expect(steps).toHaveTextContent('GitHub 设备授权');
+    expect(steps).toHaveTextContent('GitHub 登录');
     expect(steps).toHaveTextContent('领取个人令牌');
     for (const [name, href] of [['安装客户端', '/join'], ['授权并连接 Agent', '/join'], ['认领并提交任务', '/workbench']]) {
       const link = within(steps).getByRole('link', { name });

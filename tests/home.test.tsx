@@ -309,4 +309,26 @@ describe('install command helpers', () => {
     expect(installCommand('linux', 'http://[::1]:5173')).toBe("curl -fsSL 'http://[::1]:5173/install.sh' | sh");
     expect(verifierEnrollCommand('http://[::1]:5173')).toContain("--host 'http://[::1]:5173'");
   });
+
+  it('replaces device-flow copy with PAT guidance on Cutover-1E home bootstrap', async () => {
+    mockHost({
+      'GET /api/web/bootstrap': {
+        body: {
+          github_enabled: true,
+          github_username: null,
+          github_bound: false,
+          installer_origin: 'https://proofmesh.dwknowledge.cloud',
+          open_registration: true,
+          capabilities: ['core-read', 'github-web'],
+        },
+      },
+      '/api/cluster/live?public=1&view=online': { body: sampleSnapshot() },
+      '/api/cluster/live?public=1&omit=leaderboards': { body: sampleSnapshot() },
+    });
+
+    renderAt('/');
+    await screen.findByText('44');
+    expect(document.body.textContent).toContain('pmt_ 个人访问令牌');
+    expect(document.body.textContent).not.toContain('GitHub 设备授权');
+  });
 });

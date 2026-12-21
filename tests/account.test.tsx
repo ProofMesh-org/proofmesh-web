@@ -881,4 +881,58 @@ describe('account page', () => {
     expect(await within(patSection).findByText('请至少保留一个令牌角色。')).toBeInTheDocument();
     expect(calls.some((call) => call.method === 'POST' && call.path === '/api/me/tokens')).toBe(false);
   });
+
+  it('hides retired /api/github/join, device list, and legacy migration UI on Cutover-1E bootstrap', async () => {
+    const { calls } = mockHost({
+      'GET /api/web/bootstrap': {
+        body: {
+          github_enabled: true,
+          github_username: 'octocat',
+          github_bound: true,
+          installer_origin: null,
+          open_registration: true,
+          capabilities: ['core-read', 'core-write', 'github-web'],
+        },
+      },
+      '/api/health': { body: { ok: true, role: 'prover', roles: ['prover'], member_id: 'octo' } },
+      'POST /auth/github/account': { body: sampleAccount({ devices: [] }) },
+      '/api/me/agents?activity=1': { body: sampleAgents() },
+      'GET /api/me/tokens': { body: [] },
+      '/api/site-notices': { body: { notices: [] } },
+    });
+
+    renderAt('/account');
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'octocat' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: '个人访问令牌' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '已授权设备' })).not.toBeInTheDocument();
+    expect(screen.queryByText('绑定或迁移旧成员令牌')).not.toBeInTheDocument();
+    expect(calls.some((call) => call.path === '/api/github/join')).toBe(false);
+  });
+
+  it('shows inactive-membership guidance without invite or legacy-token forms when unbound on Cutover-1E', async () => {
+    const { calls } = mockHost({
+      'GET /api/web/bootstrap': {
+        body: {
+          github_enabled: true,
+          github_username: 'octocat',
+          github_bound: false,
+          installer_origin: null,
+          open_registration: true,
+          capabilities: ['core-read', 'github-web'],
+        },
+      },
+      'POST /auth/github/account': {
+        body: { login: 'octocat', member_id: null, pending: null, roles: [], devices: [] },
+      },
+      '/api/site-notices': { body: { notices: [] } },
+    });
+
+    renderAt('/account');
+
+    expect(await screen.findByRole('heading', { level: 2, name: '团队成员身份未激活' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 2, name: '凭邀请码加入' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 2, name: '绑定旧成员令牌' })).not.toBeInTheDocument();
+    expect(calls.some((call) => call.path === '/api/github/join')).toBe(false);
+  });
 });

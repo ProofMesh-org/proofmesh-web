@@ -498,3 +498,55 @@ describe('join pure helpers', () => {
     expect(extractBundleInfo(null)).toEqual({ version: null, sha256: null, sizeBytes: null });
   });
 });
+
+describe('join page — Cutover-1E simplified auth (#1033)', () => {
+  it('skips /api/github/join and shows GitHub Web + PAT onboarding on Cutover-1E bootstrap', async () => {
+    sessionStorage.setItem('proofmesh_github_invite', 'pmi_stale');
+    const { calls } = mockHost(defaultHost({
+      'GET /api/web/bootstrap': {
+        body: {
+          github_enabled: true,
+          github_username: null,
+          github_bound: false,
+          open_registration: true,
+          capabilities: ['core-read', 'core-write', 'github-web'],
+        },
+      },
+    }));
+
+    renderJoin('/join#invite?code=pmi_stale');
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'GitHub 登录与个人访问令牌（PAT）' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '使用 GitHub 登录' })).toHaveAttribute('href', '/auth/github/start');
+    expect(screen.queryByRole('link', { name: '邀请码兑换' })).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('GitHub 设备授权');
+    expect(document.body.textContent).not.toContain('高级邀请码');
+    expect(calls.some((call) => call.path === '/api/github/join')).toBe(false);
+    await waitFor(() => expect(sessionStorage.getItem('proofmesh_github_invite')).toBeNull());
+  });
+
+  it('links bound GitHub users directly to /account/tokens and honors /api/runtime me_tokens detection', async () => {
+    const { calls } = mockHost(defaultHost({
+      'GET /api/web/bootstrap': { status: 401, body: { error: 'bearer token required' } },
+      '/api/runtime': {
+        body: {
+          github_login: true,
+          public_dashboard: true,
+          auth_required: true,
+          capabilities: ['core-read', 'github-web'],
+          endpoints: { me_tokens: '/api/me/tokens', auth_github_session: '/auth/github/session' },
+        },
+      },
+      '/auth/github/session': { body: { login: 'octocat', bound: true } },
+      '/api/health': { body: { ok: true, role: 'prover', roles: ['prover'], member_id: 'octo' } },
+    }));
+
+    renderJoin('/join');
+
+    expect(await screen.findByRole('link', { name: '签发个人访问令牌（PAT）' })).toHaveAttribute(
+      'href',
+      '/account/tokens',
+    );
+    expect(calls.some((call) => call.path === '/api/github/join')).toBe(false);
+  });
+});

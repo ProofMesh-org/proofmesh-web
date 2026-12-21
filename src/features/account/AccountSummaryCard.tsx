@@ -15,6 +15,7 @@ export interface AccountSummaryCardProps {
   checkingBinding: boolean;
   onSignOut: () => void;
   refreshing?: boolean;
+  simplified?: boolean;
 }
 
 export function AccountSummaryCard({
@@ -26,6 +27,7 @@ export function AccountSummaryCard({
   checkingBinding,
   onSignOut,
   refreshing = false,
+  simplified = false,
 }: AccountSummaryCardProps) {
   const roles = account.roles ?? [];
   const memberLabel = account.member_id
@@ -40,10 +42,14 @@ export function AccountSummaryCard({
       : null;
 
   const welcomeDetail = account.member_id
-    ? `已关联团队成员 ${account.member_id}，可在此管理在线节点与已授权设备。`
+    ? simplified
+      ? `已关联团队成员 ${account.member_id}，可在下方签发 pmt_ 个人访问令牌并管理在线节点。`
+      : `已关联团队成员 ${account.member_id}，可在此管理在线节点与已授权设备。`
     : account.pending
       ? `成员 ${account.pending} 的旧令牌绑定申请正在等待管理员审批。`
-      : '请先在下方凭团队邀请码加入，或绑定已有成员令牌以开启完整权限。';
+      : simplified
+        ? '当前 GitHub 账号尚未激活成员身份，请联系管理员确认权限。'
+        : '请先在下方凭团队邀请码加入，或绑定已有成员令牌以开启完整权限。';
 
   return (
     <section className="card account-card" aria-label="GitHub 账号">
@@ -160,12 +166,14 @@ export function AccountSummaryCard({
             <span className="stat-value">{formatInteger(account.work?.active?.total ?? 0)}</span>
           </dd>
         </div>
-        <div className="stat">
-          <dt>已授权设备</dt>
-          <dd>
-            <span className="stat-value">{formatInteger(account.devices?.length ?? 0)}</span>
-          </dd>
-        </div>
+        {!simplified || (account.devices?.length ?? 0) > 0 ? (
+          <div className="stat">
+            <dt>已授权设备</dt>
+            <dd>
+              <span className="stat-value">{formatInteger(account.devices?.length ?? 0)}</span>
+            </dd>
+          </div>
+        ) : null}
       </dl>
 
       <CreditsBreakdown credits={account.credits} />

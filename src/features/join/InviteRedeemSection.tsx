@@ -6,7 +6,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
-import { commands } from '@/api/endpoints';
+import { commands, paths } from '@/api/endpoints';
 import type { RedeemResponse } from '@/api/types';
 import { CopyButton } from '@/components/CopyButton';
 import { Badge, useToast } from '@/components/ui';
@@ -66,7 +66,7 @@ export function InviteRedeemSection() {
     }
     if (parsed.code) {
       if (bootstrap.github_enabled) {
-        if (bootstrap.github_bound && !policy.supported && !policy.failed) {
+        if (policy.simplified || (bootstrap.github_bound && !policy.supported && !policy.failed)) {
           clearGithubInvite();
         } else {
           setStorageFailed(!saveGithubInvite(parsed.code, parsed.scope));
@@ -88,13 +88,17 @@ export function InviteRedeemSection() {
         element.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
       }
     }
-  }, [policy.ready, policy.supported, policy.failed, bootstrapReady, bootstrap.github_enabled, bootstrap.github_bound, location.pathname, location.search, location.hash, navigate]);
+  }, [policy.ready, policy.simplified, policy.supported, policy.failed, bootstrapReady, bootstrap.github_enabled, bootstrap.github_bound, location.pathname, location.search, location.hash, navigate]);
 
   useEffect(() => {
-    if (bootstrapReady && bootstrap.github_enabled && bootstrap.github_bound && policy.ready && !policy.failed && !policy.supported) {
+    if (
+      bootstrapReady &&
+      bootstrap.github_enabled &&
+      (policy.simplified || (bootstrap.github_bound && policy.ready && !policy.failed && !policy.supported))
+    ) {
       clearGithubInvite();
     }
-  }, [bootstrapReady, bootstrap.github_enabled, bootstrap.github_bound, policy.ready, policy.failed, policy.supported]);
+  }, [bootstrapReady, bootstrap.github_enabled, bootstrap.github_bound, policy.ready, policy.simplified, policy.failed, policy.supported]);
 
   const toggleRole = (key: RedeemRoleKey) => {
     setRoles((current) => ({ ...current, [key]: !current[key] }));
@@ -154,6 +158,56 @@ export function InviteRedeemSection() {
 
   if (bootstrap.github_enabled) {
     const githubUnbound = githubBindingState(bootstrap) === 'unbound';
+    if (policy.simplified) {
+      return (
+        <section
+          id="invite"
+          ref={sectionRef}
+          className="card join-section"
+          data-highlighted={highlighted ? 'true' : undefined}
+          aria-labelledby={`${baseId}-title`}
+          tabIndex={-1}
+        >
+          <h2 id={`${baseId}-title`}>GitHub 登录与个人访问令牌（PAT）</h2>
+          {bootstrap.github_bound ? (
+            <>
+              <p>
+                当前 GitHub 账号已绑定成员。可在个人中心签发 <code>pmt_</code> 个人访问令牌（PAT）用于客户端或
+                MCP；如需调整角色，请联系管理员。
+              </p>
+              <Link className="button button-primary button-small" to="/account/tokens">
+                签发个人访问令牌（PAT）
+              </Link>
+            </>
+          ) : githubUnbound ? (
+            <>
+              <p>
+                GitHub 已登录为 {bootstrap.github_username}，但当前成员资格暂未激活或已被移除；请联系管理员核查账号权限。
+              </p>
+              <Link className="button button-primary button-small" to="/account">
+                查看个人中心
+              </Link>
+            </>
+          ) : (
+            <>
+              <p>
+                在网页端完成 GitHub 登录即可自动初始化成员身份（默认含 Prover 与 draft_verifier），随后可在个人中心签发{' '}
+                <code>pmt_</code> 个人访问令牌（PAT）配置客户端与 MCP。
+              </p>
+              <div className="actions">
+                <a className="button button-primary button-small" href={paths.githubStart()}>
+                  使用 GitHub 登录
+                </a>
+                <Link className="button button-small button-quiet" to="/account">
+                  前往个人中心
+                </Link>
+              </div>
+            </>
+          )}
+        </section>
+      );
+    }
+
     return (
       <section
         id="invite"

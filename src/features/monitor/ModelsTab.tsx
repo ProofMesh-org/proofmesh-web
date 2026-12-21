@@ -15,7 +15,7 @@ import type { DispatchQueue, ModelCatalog, PoolWorker, QueueItem, VerifierPool }
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { formatInteger, formatMillis } from '@/core/format';
 import { useQuery } from '@/core/hooks';
-import { githubBindingState, useSession } from '@/core/session';
+import { githubBindingState, isSimplifiedAuth, useSession } from '@/core/session';
 import { hardwareSummary, solvabilityTagTone, tierTone } from './types';
 
 const TIER_ORDER = ['S', 'A', 'B', 'C', 'U'];
@@ -377,8 +377,8 @@ function DispatchQueueSection() {
               </a>
             ) : null}
             {!githubUnbound ? (
-              <Link className="button button-small" to="/join#invite">
-                使用邀请码接入
+              <Link className="button button-small" to={isSimplifiedAuth(bootstrap) ? '/join' : '/join#invite'}>
+                {isSimplifiedAuth(bootstrap) ? '前往接入页' : '使用邀请码接入'}
               </Link>
             ) : null}
           </div>

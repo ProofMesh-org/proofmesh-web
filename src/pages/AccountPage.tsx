@@ -14,7 +14,7 @@ import { ApiError, errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { GithubAccount } from '@/api/types';
 import { useQuery } from '@/core/hooks';
-import { useSession } from '@/core/session';
+import { isSimplifiedAuth, useSession } from '@/core/session';
 import { useToast } from '@/components/ui';
 import { AccountSummaryCard } from '@/features/account/AccountSummaryCard';
 import { AgentsSection } from '@/features/account/AgentsSection';
@@ -130,14 +130,18 @@ export function AccountPage() {
     }
 
     if (account) {
+      const simplified = isSimplifiedAuth(bootstrap);
       const unbound = !account.member_id && !account.pending;
-      const showDevices = Boolean(account.member_id) || (account.devices?.length ?? 0) > 0;
+      const showDevices = !simplified
+        ? Boolean(account.member_id) || (account.devices?.length ?? 0) > 0
+        : (account.devices?.length ?? 0) > 0;
 
       return (
         <>
           <AccountSummaryCard
             account={account}
             welcome={welcome}
+            simplified={simplified}
             onDismissWelcome={() => setWelcomeDismissed(true)}
             onRefresh={accountQuery.refresh}
             onCheckBinding={() => void handleCheckBinding()}
@@ -174,7 +178,7 @@ export function AccountPage() {
             />
           ) : null}
 
-          {!unbound ? (
+          {!unbound && !simplified ? (
             <BindingSection
               account={account}
               onAccountUpdated={accountQuery.mutate}

@@ -37,6 +37,23 @@ export function BindingSection({ account, onAccountUpdated, onRefresh }: Binding
     }
   }, [unbound, policy.ready, policy.failed, policy.supported, account.pending]);
 
+  if (policy.simplified) {
+    if (!unbound) return null;
+    return (
+      <section className="card account-onboarding-card" aria-labelledby="member-join-title">
+        <h2 id="member-join-title">团队成员身份未激活</h2>
+        <p className="hint">
+          当前服务已启用 GitHub 自动建号，无需填写邀请码或绑定旧成员令牌。如当前账号显示未绑定或权限已被管理员移除，请联系管理员恢复角色后刷新检查。
+        </p>
+        <div className="actions">
+          <button type="button" className="button button-small" onClick={onRefresh}>
+            刷新账号状态
+          </button>
+        </div>
+      </section>
+    );
+  }
+
   const form = policy.ready && !policy.failed && !account.pending && (unbound || policy.supported) ? (
     <InviteJoinForm
       key={JSON.stringify([account.member_id, account.roles])}

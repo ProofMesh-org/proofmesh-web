@@ -33,6 +33,7 @@ export interface HostRuntime {
   client_artifacts_hosted?: boolean;
   metacognition?: boolean;
   maintenance?: boolean;
+  capabilities?: string[];
   endpoints?: Record<string, string>;
 }
 
@@ -84,6 +85,12 @@ export interface BootstrapResponse {
   /** False when GitHub login is off and no admin credential exists (admin console warning). */
   admin_credential_configured?: boolean;
   model_catalog?: ModelCatalog | null;
+  open_registration?: boolean;
+  public_dashboard?: boolean;
+  project_api?: 'v4' | 'legacy' | string;
+  capabilities?: string[];
+  /** Derived when `/api/runtime` exposes `/api/me/tokens` without `/api/invites/redeem`. */
+  simplified_auth?: boolean;
 }
 
 /* --------------------------------- notices --------------------------------- */

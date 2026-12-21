@@ -138,6 +138,14 @@ export const BOOTSTRAP_DEFAULTS: BootstrapResponse = {
 
 export type GithubBindingState = 'anonymous' | 'unbound' | 'bound';
 
+/** True when the Host runs Cutover-1E simplified auth (GitHub Web + pmt_ PATs, no /api/github/join or invites). */
+export function isSimplifiedAuth(
+  bootstrap: Pick<BootstrapResponse, 'simplified_auth' | 'capabilities' | 'open_registration'>,
+): boolean {
+  if (typeof bootstrap.simplified_auth === 'boolean') return bootstrap.simplified_auth;
+  return Array.isArray(bootstrap.capabilities) || typeof bootstrap.open_registration === 'boolean';
+}
+
 /** Distinguish a GitHub OAuth login from a usable ProofMesh member identity. */
 export function githubBindingState(
   bootstrap: Pick<BootstrapResponse, 'github_username' | 'github_bound'>,
@@ -198,6 +206,9 @@ export async function resolveBootstrap(client: ApiClient, useInjected = true): P
   const installerOrigin = runtime?.client_artifacts_hosted
     ? apiBase() || (typeof location !== 'undefined' ? location.origin : null)
     : null;
+  const simplifiedAuth = runtime?.endpoints
+    ? 'me_tokens' in runtime.endpoints && !('invites_redeem' in runtime.endpoints)
+    : undefined;
   return {
     github_enabled: runtime ? Boolean(runtime.github_login) : session !== null,
     github_username: session?.login ?? null,
@@ -207,6 +218,8 @@ export async function resolveBootstrap(client: ApiClient, useInjected = true): P
     remote_verifier: runtime?.verifier_mode === 'remote',
     tokenless_workbench: runtime ? runtime.auth_required === false : false,
     metacognition: Boolean(runtime?.metacognition),
+    capabilities: Array.isArray(runtime?.capabilities) ? runtime.capabilities : undefined,
+    simplified_auth: simplifiedAuth,
   };
 }
 
