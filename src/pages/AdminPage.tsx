@@ -6,7 +6,7 @@
 
 import { Suspense, lazy, useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { POLL_INTERVAL_MS } from '@/api/config';
+import { hasVerifierPool, POLL_INTERVAL_MS } from '@/api/config';
 import { paths, reads } from '@/api/endpoints';
 import type { AdminOverview } from '@/api/types';
 import { GithubMark } from '@/components/icons';
@@ -204,7 +204,11 @@ export function AdminPage() {
                 onRefreshOverview={overviewQuery.refresh}
               />
             ) : activeTab === 'verifiers' ? (
-              <VerifiersTab overview={overview} onRefreshOverview={overviewQuery.refresh} />
+              hasVerifierPool(bootstrap) ? (
+                <VerifiersTab overview={overview} onRefreshOverview={overviewQuery.refresh} />
+              ) : (
+                <p className="hint">当前站点暂未提供独立验证节点的统计与管理功能。</p>
+              )
             ) : activeTab === 'github' ? (
               <GithubTab
                 overview={overview}

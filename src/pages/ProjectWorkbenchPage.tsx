@@ -13,7 +13,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { injectedConfig } from '@/api/config';
+import { projectApi } from '@/api/config';
 import { MemberProjects } from '@/features/research/MemberProjects';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, reads } from '@/api/endpoints';
@@ -715,7 +715,8 @@ function TaskWorkbenchSection({
 }
 
 export function ProjectWorkbenchPage() {
-  return injectedConfig().project_api === 'legacy'
+  const { bootstrap } = useSession();
+  return projectApi(bootstrap) === 'legacy'
     ? <LegacyProjectWorkbenchPage />
     : <MemberProjects />;
 }

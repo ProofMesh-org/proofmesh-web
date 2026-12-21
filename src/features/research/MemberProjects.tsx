@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
+import { projectApi } from '@/api/config';
 import { paths } from '@/api/endpoints';
 import { HealthRecoveryCard } from '@/components/HealthRecoveryCard';
 import { Badge, type BadgeTone } from '@/components/ui';
@@ -428,6 +429,14 @@ export function MemberProjects() {
       <div className="section">
         <h1>研究项目</h1>
         <p role="status">正在读取项目目录…</p>
+      </div>
+    );
+  }
+  if (projectApi(session.bootstrap) === 'disabled') {
+    return (
+      <div className="section">
+        <h1>研究项目</h1>
+        <p role="status">当前站点未启用研究项目。</p>
       </div>
     );
   }

@@ -9,6 +9,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
+import { hasVerifierPool } from '@/api/config';
 import { paths, reads } from '@/api/endpoints';
 import type { LiveSnapshot } from '@/api/live';
 import type { DispatchQueue, ModelCatalog, PoolWorker, QueueItem, VerifierPool } from '@/api/types';
@@ -57,11 +58,12 @@ function QueueDependencyStatus({ row }: { row: QueueItem }) {
 }
 
 export function ModelsTab({ snapshot }: { snapshot: LiveSnapshot | null }) {
+  const { bootstrap, bootstrapReady } = useSession();
   return (
     <div className="tab-section">
       <ModelTiersSection snapshot={snapshot} />
       <DispatchQueueSection />
-      <VerifierHealthSection snapshot={snapshot} />
+      {bootstrapReady && hasVerifierPool(bootstrap) && <VerifierHealthSection snapshot={snapshot} />}
     </div>
   );
 }

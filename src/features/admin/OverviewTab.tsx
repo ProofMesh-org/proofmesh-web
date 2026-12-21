@@ -6,6 +6,7 @@
  */
 
 import { useState } from 'react';
+import { hasVerifierPool } from '@/api/config';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { AdminOverview, CommandResult } from '@/api/types';
@@ -63,7 +64,8 @@ export interface OverviewTabProps {
 }
 
 export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }: OverviewTabProps) {
-  const { client } = useSession();
+  const { client, bootstrap } = useSession();
+  const showPool = hasVerifierPool(bootstrap);
   const confirm = useConfirm();
   const toast = useToast();
 
@@ -316,8 +318,8 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
               <dd>
                 <span className="stat-value">{formatInteger(online?.total_nodes)}</span>
                 <small>
-                  P {formatInteger(roles?.planner)} · Pr {formatInteger(roles?.prover)} · V{' '}
-                  {formatInteger(verifiers?.online_workers ?? roles?.verifier)}
+                  P {formatInteger(roles?.planner)} · Pr {formatInteger(roles?.prover)}
+                  {showPool && ` · V ${formatInteger(verifiers?.online_workers ?? roles?.verifier)}`}
                 </small>
               </dd>
             </div>
@@ -383,84 +385,85 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
           </dl>
         </section>
 
-        <section className="card panel panel-wide" aria-labelledby="admin-queue-heading">
-          <div className="card-head">
-            <h2 id="admin-queue-heading">验证作业队列与构建状态</h2>
-            <button type="button" className="text-button" onClick={() => onSelectTab('verifiers')}>
-              查看节点明细
-            </button>
-          </div>
-          <dl className="stats">
-            <div className="stat">
-              <dt>排队中</dt>
-              <dd>
-                <span className="stat-value">{formatInteger(verifiers?.jobs?.QUEUED ?? 0)}</span>
-              </dd>
+        {showPool && (
+          <section className="card panel panel-wide" aria-labelledby="admin-queue-heading">
+            <div className="card-head">
+              <h2 id="admin-queue-heading">验证作业队列与构建状态</h2>
+              <button type="button" className="text-button" onClick={() => onSelectTab('verifiers')}>
+                查看节点明细
+              </button>
             </div>
-            <div className="stat">
-              <dt>执行中</dt>
-              <dd>
-                <span className="stat-value">{formatInteger(verifiers?.jobs?.CLAIMED ?? 0)}</span>
-                <small>
-                  槽位 {formatInteger(verifiers?.busy_slots)} / {formatInteger(verifiers?.total_slots)}
-                </small>
-              </dd>
-            </div>
-            <div className="stat">
-              <dt>已完成</dt>
-              <dd>
-                <span className="stat-value">{formatInteger(verifiers?.jobs?.DONE ?? 0)}</span>
-              </dd>
-            </div>
-            <div className="stat">
-              <dt>失败 / 过期</dt>
-              <dd>
-                <span className="stat-value">
-                  {formatInteger(verifiers?.jobs?.FAILED ?? 0)} / {formatInteger(verifiers?.jobs?.EXPIRED ?? 0)}
-                </span>
-              </dd>
-            </div>
-          </dl>
+            <dl className="stats">
+              <div className="stat">
+                <dt>排队中</dt>
+                <dd>
+                  <span className="stat-value">{formatInteger(verifiers?.jobs?.QUEUED ?? 0)}</span>
+                </dd>
+              </div>
+              <div className="stat">
+                <dt>执行中</dt>
+                <dd>
+                  <span className="stat-value">{formatInteger(verifiers?.jobs?.CLAIMED ?? 0)}</span>
+                  <small>
+                    槽位 {formatInteger(verifiers?.busy_slots)} / {formatInteger(verifiers?.total_slots)}
+                  </small>
+                </dd>
+              </div>
+              <div className="stat">
+                <dt>已完成</dt>
+                <dd>
+                  <span className="stat-value">{formatInteger(verifiers?.jobs?.DONE ?? 0)}</span>
+                </dd>
+              </div>
+              <div className="stat">
+                <dt>失败 / 过期</dt>
+                <dd>
+                  <span className="stat-value">
+                    {formatInteger(verifiers?.jobs?.FAILED ?? 0)} / {formatInteger(verifiers?.jobs?.EXPIRED ?? 0)}
+                  </span>
+                </dd>
+              </div>
+            </dl>
 
-          {capacityEntries.length > 0 ? (
-            <div className="stack" data-gap="sm" style={{ marginTop: 22 }}>
-              <table className="capacity">
-                <caption>各验证能力容量</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">能力 / 后端</th>
-                    <th scope="col">可派节点</th>
-                    <th scope="col">空闲槽位</th>
-                    <th scope="col">排队作业</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {capacityEntries.map(([kind, cap]) => (
-                    <tr key={kind} data-idle={cap.workers ? undefined : 'true'}>
-                      <th scope="row">{kind}</th>
-                      <td>{formatInteger(cap.workers)}</td>
-                      <td>{formatInteger(cap.free_slots)}</td>
-                      <td>{formatInteger(cap.queued)}</td>
+            {capacityEntries.length > 0 ? (
+              <div className="stack" data-gap="sm" style={{ marginTop: 22 }}>
+                <table className="capacity">
+                  <caption>各验证能力容量</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">能力 / 后端</th>
+                      <th scope="col">可派节点</th>
+                      <th scope="col">空闲槽位</th>
+                      <th scope="col">排队作业</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : null}
+                  </thead>
+                  <tbody>
+                    {capacityEntries.map(([kind, cap]) => (
+                      <tr key={kind} data-idle={cap.workers ? undefined : 'true'}>
+                        <th scope="row">{kind}</th>
+                        <td>{formatInteger(cap.workers)}</td>
+                        <td>{formatInteger(cap.free_slots)}</td>
+                        <td>{formatInteger(cap.queued)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
 
-          {builds.length > 0 ? (
-            <div style={{ marginTop: 20 }}>
-              <DataTable
-                rows={builds}
-                columns={buildColumns}
-                rowKey={(row) => `${row.module}:${row.assigned_worker}`}
-                caption="依赖模块构建状态"
-                pageSize={0}
-              />
-            </div>
-          ) : null}
-        </section>
-
+            {builds.length > 0 ? (
+              <div style={{ marginTop: 20 }}>
+                <DataTable
+                  rows={builds}
+                  columns={buildColumns}
+                  rowKey={(row) => `${row.module}:${row.assigned_worker}`}
+                  caption="依赖模块构建状态"
+                  pageSize={0}
+                />
+              </div>
+            ) : null}
+          </section>
+        )}
         <section className="card panel panel-wide" aria-labelledby="admin-alerts-heading">
           <div className="card-head">
             <h2 id="admin-alerts-heading">系统告警</h2>

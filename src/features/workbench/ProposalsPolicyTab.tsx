@@ -19,11 +19,13 @@ export interface ProposalsPolicyTabProps {
 }
 
 export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNode, onMutated }: ProposalsPolicyTabProps) {
-  const { client, health, isAdmin } = useSession();
+  const { client, health, isAdmin, bootstrap } = useSession();
+  const legacyWorkbench = bootstrap.capabilities === undefined;
+  const canEditExploration = health?.planner_configures_exploration === true;
   const toast = useToast();
 
   // The list-only MCP response omits the child specifications needed for review.
-  const canApprove = Boolean(task.pending_proposals) && canManage && canApproveProposals(health);
+  const canApprove = legacyWorkbench && Boolean(task.pending_proposals) && canManage && canApproveProposals(health);
 
   /* Proposal review modal state */
   const [reviewTarget, setReviewTarget] = useState<{ proposal: ProposalRow; decision: 'approve' | 'reject' } | null>(
@@ -47,7 +49,7 @@ export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNo
 
   const submitReview = async (event: FormEvent) => {
     event.preventDefault();
-    if (!reviewTarget || reviewBusy) return;
+    if (!canApprove || !reviewTarget || reviewBusy) return;
     const { proposal, decision } = reviewTarget;
     if (decision === 'reject' && !reviewNote.trim()) {
       setReviewError('驳回提案时必须填写审批说明（review_note）');
@@ -130,36 +132,37 @@ export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNo
       setPolicyError('优先级须为 1 到 100 的整数');
       return;
     }
-    const activeNum = Number(maxActive);
-    if (!Number.isInteger(activeNum) || activeNum < 0 || activeNum > 20) {
-      setPolicyError('最大并行探索数须为 0 到 20 的整数');
-      return;
-    }
-    let parsedDraftLimit: number | null = null;
-    if (draftLimit.trim()) {
-      const num = Number(draftLimit.trim());
-      if (!Number.isInteger(num) || num < 0 || num > 1000) {
-        setPolicyError('探索草稿上限须为 0 到 1000 的整数，或留空');
-        return;
-      }
-      parsedDraftLimit = num;
-    }
-
     const nextTags = parseListInput(tagsRaw);
     const prevTags = task.tags ?? [];
     const tagsChanged =
       JSON.stringify([...nextTags].sort()) !== JSON.stringify([...prevTags].sort());
 
     /* Send flat keys matching Host /api/tasks/:id/policy validation. */
-    const body: Record<string, unknown> = {
+    const body: TaskPolicyBody = {
       priority: prioNum,
       dispatch_enabled: dispatchEnabled,
       owner_planner: ownerPlanner.trim() || null,
       co_planners: parseListInput(coPlannersRaw),
-      exploration_enabled: explorationEnabled,
-      exploration_active_limit: activeNum,
-      exploration_draft_limit: parsedDraftLimit,
     };
+    if (canEditExploration) {
+      const activeNum = Number(maxActive);
+      if (!Number.isInteger(activeNum) || activeNum < 0 || activeNum > 20) {
+        setPolicyError('最大并行探索数须为 0 到 20 的整数');
+        return;
+      }
+      let parsedDraftLimit: number | null = null;
+      if (draftLimit.trim()) {
+        const num = Number(draftLimit.trim());
+        if (!Number.isInteger(num) || num < 0 || num > 1000) {
+          setPolicyError('探索草稿上限须为 0 到 1000 的整数，或留空');
+          return;
+        }
+        parsedDraftLimit = num;
+      }
+      body.exploration_enabled = explorationEnabled;
+      body.exploration_active_limit = activeNum;
+      body.exploration_draft_limit = parsedDraftLimit;
+    }
     if (tagsChanged) {
       body.tags = nextTags;
       body.expected_tags = prevTags;
@@ -170,7 +173,7 @@ export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNo
 
     setPolicyBusy(true);
     try {
-      await commands.updatePolicy(client, task.task_id, body as TaskPolicyBody);
+      await commands.updatePolicy(client, task.task_id, body);
       toast.show('任务策略已更新', { tone: 'success' });
       onMutated();
     } catch (caught) {
@@ -188,7 +191,9 @@ export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNo
           <div className="cluster">
             <h2>待审批重规划提案{proposals ? `（${proposals.length}）` : null}</h2>
             {proposals && proposals.length > 0 && !canApprove ? (
-              <Badge tone="muted">{task.pending_proposals ? '当前账号为只读查看' : '仅提供提案摘要'}</Badge>
+              <Badge tone="muted">
+                {!legacyWorkbench ? '站点暂不支持审批' : task.pending_proposals ? '当前账号为只读查看' : '仅提供提案摘要'}
+              </Badge>
             ) : null}
           </div>
         </div>
@@ -339,39 +344,40 @@ export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNo
               />
             </div>
 
-            <div className="field">
-              <label className="field-label" htmlFor="wb-policy-exp-max">
-                探索并行上限（0–20）
-              </label>
-              <input
-                id="wb-policy-exp-max"
-                type="number"
-                min={0}
-                max={20}
-                step={1}
-                className="input"
-                value={maxActive}
-                onChange={(event) => setMaxActive(event.target.value)}
-              />
-            </div>
+            {canEditExploration && <>
+              <div className="field">
+                <label className="field-label" htmlFor="wb-policy-exp-max">
+                  探索并行上限（0–20）
+                </label>
+                <input
+                  id="wb-policy-exp-max"
+                  type="number"
+                  min={0}
+                  max={20}
+                  step={1}
+                  className="input"
+                  value={maxActive}
+                  onChange={(event) => setMaxActive(event.target.value)}
+                />
+              </div>
 
-            <div className="field">
-              <label className="field-label" htmlFor="wb-policy-exp-draft">
-                探索草稿配额（留空不限）
-              </label>
-              <input
-                id="wb-policy-exp-draft"
-                type="number"
-                min={0}
-                max={1000}
-                step={1}
-                className="input"
-                placeholder="不限"
-                value={draftLimit}
-                onChange={(event) => setDraftLimit(event.target.value)}
-              />
-            </div>
-
+              <div className="field">
+                <label className="field-label" htmlFor="wb-policy-exp-draft">
+                  探索草稿配额（留空不限）
+                </label>
+                <input
+                  id="wb-policy-exp-draft"
+                  type="number"
+                  min={0}
+                  max={1000}
+                  step={1}
+                  className="input"
+                  placeholder="不限"
+                  value={draftLimit}
+                  onChange={(event) => setDraftLimit(event.target.value)}
+                />
+              </div>
+            </>}
             <div className="field field-wide stack" data-gap="sm">
               <label className="checkbox-row">
                 <input
@@ -383,16 +389,18 @@ export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNo
                 />
                 <span>允许派发此任务（dispatch_enabled）</span>
               </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  className="switch"
-                  checked={explorationEnabled}
-                  onChange={(event) => setExplorationEnabled(event.target.checked)}
-                />
-                <span>开启协同探索（exploration_enabled）</span>
-              </label>
+              {canEditExploration && (
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="switch"
+                    checked={explorationEnabled}
+                    onChange={(event) => setExplorationEnabled(event.target.checked)}
+                  />
+                  <span>开启协同探索（exploration_enabled）</span>
+                </label>
+              )}
               {canEditCataloguePause ? (
                 <label className="checkbox-row">
                   <input
@@ -431,19 +439,21 @@ export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNo
             <dd>{task.co_planners?.length ? task.co_planners.join('、') : '—'}</dd>
             <dt>标签</dt>
             <dd>{task.tags?.length ? task.tags.join('、') : '—'}</dd>
-            <dt>协同探索</dt>
-            <dd>
-              {task.exploration?.enabled
-                ? `已开启（并行上限 ${task.exploration.max_active ?? 0}，草稿 ${task.exploration.drafts_used ?? 0}/${task.exploration.draft_limit ?? '不限'}）`
-                : '未开启'}
-            </dd>
+            {legacyWorkbench && <>
+              <dt>协同探索</dt>
+              <dd>
+                {task.exploration?.enabled
+                  ? `已开启（并行上限 ${task.exploration.max_active ?? 0}，草稿 ${task.exploration.drafts_used ?? 0}/${task.exploration.draft_limit ?? '不限'}）`
+                  : '未开启'}
+              </dd>
+            </>}
           </dl>
         )}
       </section>
 
       {/* Proposal Review Modal */}
       <Modal
-        open={Boolean(reviewTarget)}
+        open={canApprove && Boolean(reviewTarget)}
         onClose={() => setReviewTarget(null)}
         title={
           reviewTarget

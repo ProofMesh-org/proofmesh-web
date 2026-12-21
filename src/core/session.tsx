@@ -146,10 +146,16 @@ export function githubBindingState(
   return bootstrap.github_username ? 'unbound' : 'anonymous';
 }
 
+function isCapabilityList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+}
+
 function isBootstrapPayload(value: unknown): value is Partial<BootstrapResponse> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
   if (typeof record.github_enabled !== 'boolean') return false;
+  if ('project_api' in record && record.project_api !== 'v4' && record.project_api !== 'legacy') return false;
+  if ('capabilities' in record && !isCapabilityList(record.capabilities)) return false;
   if (
     'github_username' in record
     && record.github_username !== null
@@ -204,6 +210,7 @@ export async function resolveBootstrap(client: ApiClient, useInjected = true): P
     github_bound: Boolean(session?.bound),
     installer_origin: installerOrigin,
     version: runtime?.version,
+    capabilities: isCapabilityList(runtime?.capabilities) ? runtime.capabilities : undefined,
     remote_verifier: runtime?.verifier_mode === 'remote',
     tokenless_workbench: runtime ? runtime.auth_required === false : false,
     metacognition: Boolean(runtime?.metacognition),

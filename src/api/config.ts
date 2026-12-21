@@ -27,6 +27,19 @@ export function injectedConfig(): InjectedConfig {
   return (typeof window !== 'undefined' && window.__PROOFMESH_CONFIG__) || {};
 }
 
+export function projectApi(bootstrap: BootstrapResponse) {
+  const override = injectedConfig().project_api;
+  if (override) return override;
+  if (bootstrap.capabilities && !bootstrap.capabilities.includes('projects')) return 'disabled';
+  return bootstrap.project_api ?? 'v4';
+}
+
+// After migration 0026, cluster-live still returns an empty verifier pool.
+// Older deployments without a route manifest retain their original UI.
+export function hasVerifierPool(bootstrap: BootstrapResponse): boolean {
+  return bootstrap.capabilities?.includes('verifiers') ?? true;
+}
+
 /** Base for REST calls. Empty string means "same origin". */
 export function apiBase(): string {
   return (injectedConfig().api_base || import.meta.env.VITE_API_BASE || '').replace(/\/$/, '');

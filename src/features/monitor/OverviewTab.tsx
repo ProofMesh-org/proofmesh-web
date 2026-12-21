@@ -5,6 +5,8 @@
  */
 
 import { useId, type ReactNode } from 'react';
+import { hasVerifierPool } from '@/api/config';
+import { useSession } from '@/core/session';
 import type {
   LiveAlert,
   LiveCapacityTier,
@@ -22,6 +24,8 @@ import { PassRateValue } from '@/components/PassRateValue';
 import { TASK_STATUS } from './types';
 
 export function OverviewTab({ snapshot }: { snapshot: LiveSnapshot }) {
+  const { bootstrap } = useSession();
+  const showPool = hasVerifierPool(bootstrap);
   const online = snapshot.online;
   const roles = online?.role_counts;
   const outcomes = snapshot.outcomes;
@@ -39,7 +43,7 @@ export function OverviewTab({ snapshot }: { snapshot: LiveSnapshot }) {
             value={formatInteger(roles?.prover)}
             hint={`领取中 ${formatInteger(online?.provers?.active_leased_nodes)} 个节点`}
           />
-          <Stat label="Verifier" value={formatInteger(roles?.verifier)} />
+          {showPool && <Stat label="Verifier" value={formatInteger(roles?.verifier)} />}
           <Stat label="Planner" value={formatInteger(roles?.planner)} />
           <Stat label="Researcher" value={formatInteger(roles?.researcher)} />
         </dl>
@@ -69,31 +73,33 @@ export function OverviewTab({ snapshot }: { snapshot: LiveSnapshot }) {
       </Panel>
 
       <Panel title="验证集群" wide>
-        <dl className="stats">
-          <Stat
-            label="验证通过率"
-            value={<PassRateValue value={runtime?.verify_pass_rate_pct} />}
-            hint={`${formatInteger(runtime?.verify_runs_passed)} / ${formatInteger(runtime?.verify_runs_total)} 次`}
-          />
-          <Stat
-            label="在线 Worker"
-            value={formatInteger(verifiers?.online_workers)}
-            hint={`已登记 ${formatInteger(verifiers?.total_workers)}`}
-          />
-          <Stat
-            label="槽位占用"
-            value={`${formatInteger(verifiers?.busy_slots)} / ${formatInteger(verifiers?.total_slots)}`}
-          />
-          <Stat
-            label="排队任务"
-            value={formatInteger(verifiers?.queued?.count)}
-            hint={`等待 p95 ${formatMillis(verifiers?.queue_wait_ms?.p95)}`}
-          />
-        </dl>
-        <div className="verifier-detail">
-          <CapacityTable capacity={verifiers?.capacity} />
-          <RecentRuns runs={snapshot.recent_activity?.recent_verifications ?? []} />
-        </div>
+        {showPool ? <>
+          <dl className="stats">
+            <Stat
+              label="验证通过率"
+              value={<PassRateValue value={runtime?.verify_pass_rate_pct} />}
+              hint={`${formatInteger(runtime?.verify_runs_passed)} / ${formatInteger(runtime?.verify_runs_total)} 次`}
+            />
+            <Stat
+              label="在线 Worker"
+              value={formatInteger(verifiers?.online_workers)}
+              hint={`已登记 ${formatInteger(verifiers?.total_workers)}`}
+            />
+            <Stat
+              label="槽位占用"
+              value={`${formatInteger(verifiers?.busy_slots)} / ${formatInteger(verifiers?.total_slots)}`}
+            />
+            <Stat
+              label="排队任务"
+              value={formatInteger(verifiers?.queued?.count)}
+              hint={`等待 p95 ${formatMillis(verifiers?.queue_wait_ms?.p95)}`}
+            />
+          </dl>
+          <div className="verifier-detail">
+            <CapacityTable capacity={verifiers?.capacity} />
+            <RecentRuns runs={snapshot.recent_activity?.recent_verifications ?? []} />
+          </div>
+        </> : <p className="hint">当前站点暂未提供独立验证节点的在线和队列统计。</p>}
       </Panel>
 
       <Panel title="运行">

@@ -79,6 +79,20 @@ afterEach(() => {
 });
 
 describe('monitor page', () => {
+  it('avoids placeholder worker counts and pool requests after verifier retirement', async () => {
+    const { calls } = mockHost(authenticatedHost({ body: sampleSnapshot() }, {
+      'GET /api/web/bootstrap': {
+        body: { github_enabled: true, github_username: 'octocat', github_bound: true, capabilities: ['live'] },
+      },
+    }));
+    renderMonitorIsolated();
+    expect(await screen.findByText(/暂未提供独立验证节点/)).toBeVisible();
+    expect(screen.queryByText('在线 Worker')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: '模型与调度' }));
+    await screen.findByRole('heading', { name: '模型分级指南' });
+    expect(calls.some(({ path }) => path === '/api/verifiers')).toBe(false);
+  });
+
   it('renders aggregate counters from the public snapshot', async () => {
     mockHost(anonymousHost({ body: sampleSnapshot() }));
     renderMonitor();

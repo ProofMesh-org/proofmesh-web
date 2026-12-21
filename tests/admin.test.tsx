@@ -1381,6 +1381,17 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
 });
 
 describe('Tab 4: Verifiers & health events', () => {
+  it('does not query retired verifier administration routes on direct navigation', async () => {
+    const { calls } = mockHost(adminBaseRoutes({
+      'GET /api/web/bootstrap': {
+        body: { github_enabled: true, github_username: 'ada-lovelace', github_bound: true, capabilities: ['live', 'admin-control'] },
+      },
+    }));
+    renderAdmin('/admin?tab=verifiers');
+    expect(await screen.findByText(/暂未提供独立验证节点/)).toBeVisible();
+    expect(calls.some(({ path }) => path.includes('/verifiers'))).toBe(false);
+  });
+
   it('renders verifiers pool, health events stream, and applies/lifts cooldown via Modal', async () => {
     const { calls } = mockHost(
       adminBaseRoutes({

@@ -6,6 +6,7 @@
 
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { hasVerifierPool } from '@/api/config';
 import { errorMessage } from '@/api/client';
 import { commands, mcpToolResult, reads } from '@/api/endpoints';
 import type { ProposalRow, TaskDetail, TaskListItem } from '@/api/types';
@@ -104,15 +105,21 @@ export function WorkbenchPage() {
   const navigate = useNavigate();
   const session = useSession();
 
+  // Native route manifests do not expose the legacy exploration endpoints.
+  const showExplorations = session.bootstrap.capabilities === undefined;
+  const showVerification = hasVerifierPool(session.bootstrap);
   const requestedTab = parseWorkbenchTab(searchParams.get('tab'));
   const verifierOnly = session.connected && isVerifierOnlyRoles(session.roles);
   const canLoadWorkbench =
     session.bootstrapReady && session.canOpenWorkbench && session.rolesReady && !verifierOnly;
   const canCreateTask = session.isPlanner || session.isAdmin;
-  const canVerifyDraft = session.connected && session.rolesReady && !verifierOnly;
+  const canVerifyDraft = showVerification && session.connected && session.rolesReady && !verifierOnly;
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<WorkbenchTabId>(requestedTab);
+  const [selectedTab, setSelectedTab] = useState<WorkbenchTabId>(requestedTab);
+  const hiddenTab = (selectedTab === 'explorations' && !showExplorations)
+    || (selectedTab === 'draft' && !showVerification);
+  const activeTab = hiddenTab ? 'tree' : selectedTab;
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [draftNodeId, setDraftNodeId] = useState<string | null>(null);
 
@@ -122,7 +129,7 @@ export function WorkbenchPage() {
 
   /* Reset per-task UI state when navigating between tasks. */
   useEffect(() => {
-    setActiveTab(requestedTab);
+    setSelectedTab(requestedTab);
     setSelectedNodeId(null);
     setDraftNodeId(null);
   }, [taskId, requestedTab]);
@@ -188,12 +195,12 @@ export function WorkbenchPage() {
 
   const jumpToNode = useCallback((nodeId: string) => {
     setSelectedNodeId(nodeId);
-    setActiveTab('tree');
+    setSelectedTab('tree');
   }, []);
 
   const openDraftForNode = useCallback((nodeId: string) => {
     setDraftNodeId(nodeId);
-    setActiveTab('draft');
+    setSelectedTab('draft');
   }, []);
 
   const refreshAll = () => {
@@ -209,11 +216,13 @@ export function WorkbenchPage() {
     { id: 'merged', label: '合并证明' },
     { id: 'notes', label: '笔记与公告', count: notesQuery.data?.length },
     { id: 'proposals', label: '提案与策略', count: pendingProposals?.length },
-    { id: 'explorations', label: '探索工单', count: explorationsQuery.data?.orders?.length },
-    { id: 'verifications', label: '验证与贡献' },
-    { id: 'draft', label: '草稿验证' },
-    { id: 'toolkit', label: '工具库检索' },
   ];
+  if (showExplorations) {
+    subTabs.push({ id: 'explorations', label: '探索工单', count: explorationsQuery.data?.orders?.length });
+  }
+  subTabs.push({ id: 'verifications', label: showVerification ? '验证与贡献' : '任务贡献' });
+  if (showVerification) subTabs.push({ id: 'draft', label: '草稿验证' });
+  subTabs.push({ id: 'toolkit', label: '工具库检索' });
 
   /* Wait for bootstrap before showing auth gate to avoid flashing (#66). */
   if (!session.bootstrapReady) {
@@ -351,7 +360,7 @@ export function WorkbenchPage() {
                 <SubTabs
                   tabs={subTabs}
                   value={activeTab}
-                  onChange={setActiveTab}
+                  onChange={setSelectedTab}
                   label="任务工作台子页"
                   idPrefix="wb-task"
                   onPrefetch={prefetchWorkbenchTab}

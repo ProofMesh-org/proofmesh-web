@@ -979,6 +979,52 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     expect(tab).toHaveAccessibleName('提案与策略 0');
   });
 
+  it('saves native task policy without exploration settings and keeps proposals read-only', async () => {
+    writeStoredToken('tok-admin');
+    const { calls } = mockHost(authRoutes('admin', {
+      'GET /api/web/bootstrap': { body: { github_enabled: false, capabilities: ['tasks', 'planner', 'mcp'] } },
+      'POST /api/tasks/L-deep-tree-069/policy': { body: { priority: 80 } },
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069?tab=proposals');
+    expect(await screen.findByText('prop_deep_1')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '批准提案' })).toBeNull();
+    expect(screen.queryByLabelText(/探索并行上限/)).toBeNull();
+    fireEvent.change(screen.getByLabelText(/优先级/), { target: { value: '80' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存任务策略' }));
+    await waitFor(() => expect(calls.some(({ path }) => path.endsWith('/policy'))).toBe(true));
+    const body = calls.find(({ path }) => path.endsWith('/policy'))?.body;
+    expect(body).toMatchObject({ priority: 80, dispatch_enabled: expect.any(Boolean) });
+    expect(body).not.toHaveProperty('exploration_enabled');
+    expect(body).not.toHaveProperty('exploration_active_limit');
+    expect(body).not.toHaveProperty('exploration_draft_limit');
+  });
+
+  it('shows attribution without scores and skips unavailable workbench endpoints', async () => {
+    writeStoredToken('tok-prover');
+    const { calls } = mockHost(authRoutes('prover', {
+      'GET /api/web/bootstrap': { body: { github_enabled: false, capabilities: ['tasks', 'planner', 'mcp'] } },
+      'GET /api/tasks/L-deep-tree-069/credits': {
+        body: {
+          contributors: [
+            { contributor: 'Ada', model_id: 'model-a', model_family: 'a', harness: 'Agent', harness_version: null, verified_leaves: 3, decompositions: 2 },
+            { contributor: 'Ada', model_id: 'model-b', model_family: 'b', harness: 'Agent', harness_version: '2', verified_leaves: 1, decompositions: 0 },
+          ],
+          attribution_markdown: 'Attribution example',
+        },
+      },
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069?tab=explorations');
+    const tab = await screen.findByRole('tab', { name: '任务贡献' });
+    expect(screen.queryByRole('tab', { name: /探索工单|草稿验证/ })).toBeNull();
+    expect(screen.getByRole('tab', { name: /证明树/ })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(tab);
+    expect(await screen.findByText('Attribution example')).toBeVisible();
+    expect(screen.getAllByText('Ada')).toHaveLength(2);
+    expect(screen.getByText('Agent 2')).toBeVisible();
+    expect(screen.queryByText('总分')).toBeNull();
+    expect(calls.some(({ path }) => /\/(explorations|verifications)/.test(path))).toBe(false);
+  });
+
   it('approves proposals when allowed and updates task policy', async () => {
     writeStoredToken('tok-admin');
     const { calls } = mockHost(

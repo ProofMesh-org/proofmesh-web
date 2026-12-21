@@ -73,6 +73,33 @@ afterEach(() => {
 });
 
 describe('ProjectsPage #725 entry', () => {
+  it('selects the legacy catalogue from bootstrap without an injected project API', async () => {
+    window.__PROOFMESH_CONFIG__ = {};
+    writeStoredToken('tok-prover');
+    const { calls } = mockHost(authRoutes({
+      'GET /api/web/bootstrap': { body: { github_enabled: false, project_api: 'legacy' } },
+    }));
+    renderProjects();
+    expect(await screen.findByText('研究方向')).toBeVisible();
+    expect(calls.some(({ path }) => path.startsWith('/api/v4/projects'))).toBe(false);
+  });
+
+  it.each(['/projects', '/projects/sample', '/projects/sample/work/example'])(
+    'does not request either catalogue when projects are disabled at %s',
+    async (path) => {
+      window.__PROOFMESH_CONFIG__ = {};
+      writeStoredToken('tok-prover');
+      const { calls } = mockHost(authRoutes({
+        'GET /api/web/bootstrap': { body: { github_enabled: false, project_api: 'legacy', capabilities: ['tasks'] } },
+      }));
+      window.history.pushState({}, '', path);
+      render(<App />);
+      expect(await screen.findByText('当前站点未启用研究项目。')).toBeVisible();
+      expect(screen.queryByRole('link', { name: '研究项目' })).toBeNull();
+      expect(calls.some(({ path }) => path.includes('/projects'))).toBe(false);
+    },
+  );
+
   it('shows the project card and keeps follow scoped to the browser/member', async () => {
     writeStoredToken('tok-prover');
     const { calls } = mockHost(authRoutes());

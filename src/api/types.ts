@@ -24,6 +24,7 @@ export interface HostRuntime {
   service?: string;
   version?: string;
   api_mode?: string;
+  capabilities?: string[];
   backend?: string;
   database_backend?: string;
   verifier_mode?: 'local' | 'remote' | string;
@@ -71,6 +72,8 @@ export interface ModelCatalog {
 
 /** Deployment facts, from `GET /api/web/bootstrap` or derived by `resolveBootstrap()`. */
 export interface BootstrapResponse {
+  project_api?: 'v4' | 'legacy';
+  capabilities?: string[];
   github_enabled: boolean;
   github_device_pat?: boolean;
   github_username: string | null;
@@ -552,9 +555,20 @@ export interface CreditMember {
   self_reported_tokens: number;
 }
 
-/** `GET /api/tasks/{id}/credits` */
+export interface TaskContributor {
+  contributor: string;
+  model_id: string;
+  model_family: string;
+  harness: string;
+  harness_version: string | null;
+  verified_leaves: number;
+  decompositions: number;
+}
+
+/** `GET /api/tasks/{id}/credits` returns attribution or the older scored rows. */
 export interface TaskCredits {
-  members: CreditMember[];
+  members?: CreditMember[];
+  contributors?: TaskContributor[];
   attribution_markdown: string;
 }
 
@@ -688,7 +702,10 @@ export interface TaskPolicyBody {
   co_planners?: string[];
   tags?: string[];
   expected_tags?: string[];
-  exploration?: Partial<ExplorationSettings>;
+  catalogue_paused?: boolean;
+  exploration_enabled?: boolean;
+  exploration_active_limit?: number;
+  exploration_draft_limit?: number | null;
 }
 
 /** Policy responses (`/policy`, catalogue policy). */

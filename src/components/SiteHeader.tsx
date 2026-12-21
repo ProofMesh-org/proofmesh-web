@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
+import { projectApi } from '@/api/config';
 import { paths } from '@/api/endpoints';
 import { SITE } from '@/config/site';
 import { githubBindingState, useSession } from '@/core/session';
@@ -27,9 +28,10 @@ function prefetchRoute(to: string): void {
 }
 
 export function SiteHeader() {
-  const { isAdmin } = useSession();
+  const { isAdmin, bootstrap, bootstrapReady } = useSession();
+  const showProjects = bootstrapReady && projectApi(bootstrap) !== 'disabled';
   const location = useLocation();
-  const navRef = useSlidingIndicator<HTMLElement>(`${location.pathname}:${isAdmin ? 1 : 0}`);
+  const navRef = useSlidingIndicator<HTMLElement>(`${location.pathname}:${isAdmin ? 1 : 0}:${showProjects}`);
 
   return (
     <header className="site-header">
@@ -48,16 +50,18 @@ export function SiteHeader() {
         <NavLink to="/workbench" onPointerEnter={() => prefetchRoute('/workbench')} onFocus={() => prefetchRoute('/workbench')}>
           工作台
         </NavLink>
-        <NavLink
-          to={`/projects/${PARITY_LAB_PROJECT_ID}`}
-          onPointerEnter={() => prefetchRoute('/projects')}
-          onFocus={() => prefetchRoute('/projects')}
-        >
-          {PARITY_LAB_NAV_LABEL}
-        </NavLink>
-        <NavLink to="/projects" end onPointerEnter={() => prefetchRoute('/projects')} onFocus={() => prefetchRoute('/projects')}>
-          研究项目
-        </NavLink>
+        {showProjects && <>
+          <NavLink
+            to={`/projects/${PARITY_LAB_PROJECT_ID}`}
+            onPointerEnter={() => prefetchRoute('/projects')}
+            onFocus={() => prefetchRoute('/projects')}
+          >
+            {PARITY_LAB_NAV_LABEL}
+          </NavLink>
+          <NavLink to="/projects" end onPointerEnter={() => prefetchRoute('/projects')} onFocus={() => prefetchRoute('/projects')}>
+            研究项目
+          </NavLink>
+        </>}
         <NavLink to="/patrol" onPointerEnter={() => prefetchRoute('/patrol')} onFocus={() => prefetchRoute('/patrol')}>
           巡检
         </NavLink>

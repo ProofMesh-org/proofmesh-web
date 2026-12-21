@@ -296,6 +296,8 @@ Engine 的 `update()` 是「一个 15s 轮询重渲染全部」，React 侧改�
 
 ### 5.3 读接口清单
 
+当前 Rust Host 的 `/api/web/bootstrap` 返回 `capabilities` 和 `project_api`。未启用 `projects` 时隐藏项目入口，显式注入的兼容配置仍优先。未启用 `verifiers` 时，验证池的空快照不能用于判断独立 Worker 在线数。工作台保留贡献明细，隐藏旧验证历史和草稿提交入口。探索工单与提案审批仅在旧版兼容站点提供。
+
 | # | 方法 & 路径 | 关键响应字段 | 前端用途 |
 | --- | --- | --- | --- |
 | 1 | `GET /api/web/bootstrap` | 见 5.2① | 启动特性开关 |
@@ -307,7 +309,7 @@ Engine 的 `update()` 是「一个 15s 轮询重渲染全部」，React 侧改�
 | 7 | `GET /api/tasks` | `[]{task_id,module_name,owner_planner,status,solvability,solvability_tags}` | 任务选择器 |
 | 8 | `GET /api/tasks/<task>` | `task_id,module_name,status,backend,owner_planner,priority,dispatch_enabled,catalogue_paused,tags[],counts,paused_count,solvability,solvability_tags,shared_prelude,pending_proposals[],recent_notes[],exploration{enabled,max_active,drafts_used,draft_limit,pending_decisions},nodes[]{node_id,parent_node_id,status,statement,version,difficulty,min_tier,dispatch_paused,pause_reason,pause_category,glue_check,leaf_check,claimed_by,contributor,lease_expires_at,model_id,model_family,harness,depends_on[],hypothesis_changes[],count_counterexamples[],negative_cache[],planner_guidance}` | 工作台主体 |
 | 9 | `GET /api/tasks/<task>/merged` | `{status,merged_source,merge_error}`（planner/admin 才能取；否则 403） | 合并证明 |
-| 10 | `GET /api/tasks/<task>/credits` | `{members[],attribution_markdown}` | 鸣谢 |
+| 10 | `GET /api/tasks/<task>/credits` | `{contributors[],attribution_markdown}`，兼容旧版 `members[]` | 按贡献者、模型、Harness 展示已验叶子和拆解次数 |
 | 11 | `GET /api/tasks/<task>/verifications` | `[]{node_id,tier,backend,ok,duration_ms,peak_rss_mb}` | 最近验证 |
 | 12 | `GET /api/tasks/<task>/notes` | 同 `recent_notes` | 备用读取 |
 | 13 | `GET /api/tasks/<task>/explorations?work_id&since_id&limit&decisions_only&after_work_id` | `{orders[]{work_id,status,node_id,version,direction,delegated_by,planner_agent,operator,agent,minutes,tokens_used},events[]{event_id,work_id,kind,operator,agent,content,source_event,source_*,},decisions[],untrusted_data_delimiter}` | 协同探索面板 |
@@ -346,7 +348,7 @@ Engine 的 `update()` 是「一个 15s 轮询重渲染全部」，React 侧改�
 | 41 | `POST /api/tasks/<task>/nodes/<node>/replan` | 重拆参数 | 已声明，界面未使用（重拆走提案审批） |
 | 42 | `POST /api/tasks/<task>/nodes/<node>/review-count-counterexample` | `{failure_id,decision:'confirm'\|'dismiss',review_note}` | 计数反例复核 |
 | 43 | `POST /api/tasks/<task>/proposals/<id>/review` | `{decision:'approve'\|'reject',small_case,counterexample,review_note}` | 采纳/拒绝重拆提案 |
-| 44 | `POST /api/tasks/<task>/policy` | `{priority?,tags?,dispatch_enabled?,owner_planner?,exploration_enabled?}` | 任务策略 |
+| 44 | `POST /api/tasks/<task>/policy` | `{priority?,tags?,expected_tags?,dispatch_enabled?,owner_planner?,co_planners?,catalogue_paused?}` | 仅在健康接口明确允许配置探索时提交探索字段 |
 | 45 | `POST /mcp` | JSON-RPC：`initialize`/`tools/list`/`tools/call`；前端用 `verify_draft`、`review_exploration_candidate`、`apply_exploration_candidate`、`resolve_exploration` | 探索候选审批与草稿校验 |
 | 46 | `POST /auth/github/account` | 见 5.2④ | 个人中心全部写操作 |
 | 47 | `POST /auth/github/logout` | `{}` | 登出 |
