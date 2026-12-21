@@ -135,7 +135,9 @@ export function verifierEnrollCommand(origin: string, workerName = DEFAULT_VERIF
 
 export function verifierEnvTemplate(origin: string): string {
   return [
-    'PROOFMESH_TOKEN=<粘贴 token.txt 中的令牌>',
-    `PROOFMESH_URL=${origin}`,
+    `PM_VERIFY_URL=${origin}`,
+    'PM_VERIFY_WORKER_TOKEN=<粘贴 token.txt 中的令牌>',
+    `PM_VERIFY_WORKER_ID=${DEFAULT_VERIFIER_NAME}`,
+    'PM_VERIFY_LEAN_MEMORY_MB=8192',
   ].join('\n');
 }

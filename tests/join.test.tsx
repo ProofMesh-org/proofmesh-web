@@ -216,8 +216,11 @@ describe('join page — Verifier node onboarding', () => {
     );
     expect(within(verifierSection).getByText('chmod 600 deploy/verifier/.env')).toBeInTheDocument();
     const envBlock = verifierSection.querySelector('.code-block pre code');
-    expect(envBlock?.textContent).toContain('PROOFMESH_TOKEN=');
-    expect(envBlock?.textContent).toContain('PROOFMESH_URL=https://host.proofmesh.test');
+    expect(envBlock?.textContent).toContain('PM_VERIFY_WORKER_TOKEN=');
+    expect(envBlock?.textContent).toContain('PM_VERIFY_URL=https://host.proofmesh.test');
+    expect(envBlock?.textContent).toContain('PM_VERIFY_WORKER_ID=proofmesh-verifier');
+    expect(envBlock?.textContent).toContain('PM_VERIFY_LEAN_MEMORY_MB=8192');
+    expect(envBlock?.textContent).not.toContain('PROOFMESH_TOKEN=');
     expect(envBlock?.textContent).not.toContain('PROOFMESH_WORKER_FLAGS');
     expect(within(verifierSection).getByText('docker compose up -d && docker compose ps')).toBeInTheDocument();
 
@@ -489,7 +492,9 @@ describe('join pure helpers', () => {
     expect(verifierEnrollCommand('https://h.example')).toBe(
       'proofmesh-client worker enroll --host https://h.example --name proofmesh-verifier --role draft_verifier --token-out token.txt',
     );
-    expect(verifierEnvTemplate('https://h.example')).toContain('PROOFMESH_URL=https://h.example');
+    expect(verifierEnvTemplate('https://h.example')).toContain('PM_VERIFY_URL=https://h.example');
+    expect(verifierEnvTemplate('https://h.example')).toContain('PM_VERIFY_WORKER_TOKEN=');
+    expect(verifierEnvTemplate('https://h.example')).toContain('PM_VERIFY_LEAN_MEMORY_MB=8192');
     expect(extractBundleInfo(BUNDLE_MANIFEST)).toEqual({
       version: '2.15.0',
       sha256: BUNDLE_MANIFEST.files['client.pyz'].sha256,

@@ -18,7 +18,15 @@ export function VerifierEnrollSection({ origin, v3 }: { origin: string; v3: bool
     return (
       <section id="verifier" className="card join-section" aria-labelledby={`${baseId}-title`}>
         <h2 id={`${baseId}-title`}>Verifier 节点接入</h2>
-        <p>启动 Docker 后，在安装菜单选择 4（Verifier）。完成 GitHub 授权后，安装器会自动启动容器并确认 Lean 自检。仅提供草稿验证算力时无需配置 MCP。</p>
+        <p>
+          启动 Docker 后，在安装菜单选择 4（Verifier）。完成 GitHub 设备授权后，安装器会自动签发{' '}
+          <code className="code-inline">draft_verifier</code> 令牌、启动独立参与者容器并确认 Lean 自检。参与者容器仅承接志愿者草稿验证；正式可信验证由独立{' '}
+          <code className="code-inline">pm-verifier-server</code> 托管，仅提供草稿验证算力时无需配置 MCP。
+        </p>
+        <p className="hint">
+          运行环境需准备 Lean 4.36.0、Mathlib 与至少 <strong>8 GiB</strong> Lean 内存预算（
+          <code className="code-inline">PM_VERIFY_LEAN_MEMORY_MB=8192</code>）；低于该预算时 Mathlib 验证可能被判为基础设施故障。
+        </p>
       </section>
     );
   }
@@ -97,7 +105,8 @@ export function VerifierEnrollSection({ origin, v3 }: { origin: string; v3: bool
               deploy/verifier
             </a>{' '}
             下载 compose.yml，在同一目录按上方模板创建 .env。将 <code className="code-inline">token.txt</code> 中的令牌填入{' '}
-            <code className="code-inline">PROOFMESH_TOKEN</code>，并将文件权限设为{' '}
+            <code className="code-inline">PM_VERIFY_WORKER_TOKEN</code>，保留至少 <strong>8 GiB</strong> Lean 内存预算（
+            <code className="code-inline">PM_VERIFY_LEAN_MEMORY_MB=8192</code>），并将文件权限设为{' '}
             <code className="code-inline">0600</code> 防止凭据泄露。
           </p>
         </li>
