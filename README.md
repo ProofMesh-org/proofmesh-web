@@ -100,6 +100,6 @@ MIT（见 `LICENSE`）。GitHub 图标来自 GitHub Octicons（MIT）。
 
 ### 同域设备安装器
 
-预发与正式部署将固定版本的客户端打包到 Web 发布目录的 `client/v3/`。预发沿用已发布 DEV 版本的 Verifier 镜像编号。请先上线支持 GitHub Device Flow 和根安装器跳转的 Engine，再切换静态站。
+预发与正式部署将固定版本的客户端打包到 Web 发布目录的 `client/v3/`。预发沿用已发布 DEV 版本的 Verifier 镜像编号。菜单 4 要求同域部署 ProofMesh-Verifier 的 pm-draft-server 和 deploy/pm-draft.nginx，普通节点只处理非正式草稿。请先上线支持 GitHub Device Flow 和根安装器跳转的 Engine，再切换静态站。
 
 Nginx 采用 `deploy/nginx.conf.example` 的 `/account/tokens` 和 `/client/v3/` 规则。正式 Caddy 的 `@v3client` 保留现有五个文件白名单和 `uri strip_prefix /client/v3`，将对应的 root 切换到 `/opt/proofmesh/production/web/client/v3`。让 `/auth/github/device/*` 和根安装器继续代理到 Host。原 v2 profile 的根归档和清单保持独立。切换前后检查根安装脚本与同域镜像内容一致，回退时同步恢复原静态目录指向。
