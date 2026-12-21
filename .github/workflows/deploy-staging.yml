@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ProofMesh-org/proofmesh-client
-          ref: ce340e58d84e3866cf518855259da4d9cd0aa238
+          ref: a76035e5d98314fe71c8b8039c695351e72920b2
           path: installer-source
           persist-credentials: false
       - name: Include same-origin DEV installer with the published verifier revision

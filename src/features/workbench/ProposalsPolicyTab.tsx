@@ -137,7 +137,6 @@ export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNo
     const tagsChanged =
       JSON.stringify([...nextTags].sort()) !== JSON.stringify([...prevTags].sort());
 
-    /* Send flat keys matching Host /api/tasks/:id/policy validation. */
     const body: TaskPolicyBody = {
       priority: prioNum,
       dispatch_enabled: dispatchEnabled,
@@ -159,9 +158,15 @@ export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNo
         }
         parsedDraftLimit = num;
       }
-      body.exploration_enabled = explorationEnabled;
-      body.exploration_active_limit = activeNum;
-      body.exploration_draft_limit = parsedDraftLimit;
+      if (explorationEnabled !== Boolean(task.exploration?.enabled)) {
+        body.exploration_enabled = explorationEnabled;
+      }
+      if (activeNum !== (task.exploration?.max_active ?? 0)) {
+        body.exploration_active_limit = activeNum;
+      }
+      if (parsedDraftLimit !== (task.exploration?.draft_limit ?? null)) {
+        body.exploration_draft_limit = parsedDraftLimit;
+      }
     }
     if (tagsChanged) {
       body.tags = nextTags;

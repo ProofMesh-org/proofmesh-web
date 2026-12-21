@@ -1071,6 +1071,11 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
         tags: ['goldbach', 'v2'],
         expected_tags: ['goldbach', 'issue-69'],
       });
+      // Unchanged exploration fields must be omitted so pure-Rust v4 Hosts do not reject with 501.
+      const body = post?.body as Record<string, unknown>;
+      expect(body).not.toHaveProperty('exploration_enabled');
+      expect(body).not.toHaveProperty('exploration_active_limit');
+      expect(body).not.toHaveProperty('exploration_draft_limit');
     });
   });
 

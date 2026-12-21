@@ -71,7 +71,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ProofMesh-org/proofmesh-client
-          ref: dea0b830d32624ac923715bf3b802be3b7544af7
+          ref: a76035e5d98314fe71c8b8039c695351e72920b2
           path: installer-source
           persist-credentials: false
       - name: Build production static artifacts (v3-dist)
