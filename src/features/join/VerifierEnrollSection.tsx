@@ -18,7 +18,7 @@ export function VerifierEnrollSection({ origin, v3 }: { origin: string; v3: bool
     return (
       <section id="verifier" className="card join-section" aria-labelledby={`${baseId}-title`}>
         <h2 id={`${baseId}-title`}>Verifier 节点接入</h2>
-        <p>在上方一键接入向导中选择 Verifier，按提示使用 Docker 或已有 Lean 环境。只提供验证算力时无需配置 MCP。</p>
+        <p>启动 Docker 后，在安装菜单选择 4（Verifier）。完成 GitHub 授权后，安装器会自动启动容器并确认 Lean 自检。仅提供草稿验证算力时无需配置 MCP。</p>
       </section>
     );
   }

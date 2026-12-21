@@ -50,7 +50,7 @@ export function QuickStartSection({ channel, bundleQuery, v3 }: QuickStartProps)
     `请帮我接入 ProofMesh，身份为 ${selected.join('+')}，使用 Host 返回的成员 ID。`,
     `使用安装命令 ${command}。`,
     bootstrap.github_enabled ? '由我本人在 GitHub 输入终端显示的一次性设备码。Planner 需要管理员授权。' : '由我本人完成凭据配置。',
-    selected.includes('verifier') ? '请让我选择 Docker 或自有环境。' : '',
+    selected.includes('verifier') ? '请先检查 Docker 和 Compose v2，安装后确认 Lean 草稿自检通过。' : '',
     selected.some((role) => role !== 'verifier') ? '按安装器输出配置 MCP，保留现有服务。' : '仅选 Verifier 无需 MCP。',
     '请勿读取或输出令牌。验证连接后汇报结果，暂不领取任务。',
   ].join('');
@@ -152,7 +152,7 @@ export function QuickStartSection({ channel, bundleQuery, v3 }: QuickStartProps)
       {v3 && command && (
         <div className="stack">
           <p className="hint">
-            Researcher 与 Prover 共用连接。Docker 通过自检后可接其他成员的共享草稿，自有环境默认只接本人草稿。
+            Researcher 与 Prover 共用连接。Verifier 使用 Docker Compose v2，Lean 自检通过后可接其他成员的共享草稿。
             开放派单课题的草稿源码可能在其他成员设备上编译。正式验证需管理员手动授予可信算力。
           </p>
           <MemberRoles selected={selected} onChange={setSelected} remoteVerifier={bootstrap.remote_verifier !== false} />
