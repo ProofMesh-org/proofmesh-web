@@ -150,16 +150,28 @@ export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNo
     const tagsChanged =
       JSON.stringify([...nextTags].sort()) !== JSON.stringify([...prevTags].sort());
 
-    /* Send flat keys matching Host /api/tasks/:id/policy validation. */
+    const prevExplorationEnabled = Boolean(task.exploration?.enabled);
+    const prevMaxActive = task.exploration?.max_active ?? 0;
+    const prevDraftLimit = task.exploration?.draft_limit ?? null;
+
+    /* Send flat keys matching Host /api/tasks/:id/policy validation.
+     * Only include retired exploration fields when actually modified, so pure-Rust
+     * v4 Hosts (which reject non-null exploration_* with 501) accept policy updates. */
     const body: Record<string, unknown> = {
       priority: prioNum,
       dispatch_enabled: dispatchEnabled,
       owner_planner: ownerPlanner.trim() || null,
       co_planners: parseListInput(coPlannersRaw),
-      exploration_enabled: explorationEnabled,
-      exploration_active_limit: activeNum,
-      exploration_draft_limit: parsedDraftLimit,
     };
+    if (explorationEnabled !== prevExplorationEnabled) {
+      body.exploration_enabled = explorationEnabled;
+    }
+    if (activeNum !== prevMaxActive) {
+      body.exploration_active_limit = activeNum;
+    }
+    if (parsedDraftLimit !== prevDraftLimit) {
+      body.exploration_draft_limit = parsedDraftLimit;
+    }
     if (tagsChanged) {
       body.tags = nextTags;
       body.expected_tags = prevTags;
