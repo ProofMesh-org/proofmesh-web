@@ -643,11 +643,12 @@ export function GoldbachTab({ overview, onRefreshOverview }: GoldbachTabProps) {
               <textarea
                 className="textarea admin-mono-textarea"
                 rows={3}
-                placeholder="import Mathlib"
+                placeholder="原生任务请留空"
                 disabled={createBusy}
                 value={newPrelude}
                 onChange={(event) => setNewPrelude(event.target.value)}
               />
+              <span className="field-hint">原生任务请留空（v4 服务端不支持非空 shared_prelude）。</span>
             </label>
             <label className="checkbox-row">
               <input

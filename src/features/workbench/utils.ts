@@ -258,13 +258,90 @@ export function formatLeaseRemaining(expiresAt: number | null | undefined, nowMs
   return `剩余 ${(diffSec / 3600).toFixed(1)} 小时`;
 }
 
-export function taskProgress(task: Pick<TaskListItem, 'verified_leaves' | 'total_leaves'>): {
+type TaskSummaryInput = Pick<
+  TaskListItem,
+  'status' | 'dispatch_enabled' | 'catalogue_paused' | 'open_nodes' | 'leased_nodes' | 'verified_leaves' | 'total_leaves' | 'needs_replan_nodes' | 'paused_count'
+> & {
+  nodes?: readonly NodeRow[];
+};
+
+function deriveTaskNodeCounts(task: TaskSummaryInput): {
+  open: number;
+  leased: number;
+  verifiedLeaves: number;
+  totalLeaves: number;
+  needsReplan: number;
+  paused: number;
+} {
+  const nodes = task.nodes ?? [];
+  const activeParents = new Set<string>();
+  for (const node of nodes) {
+    if (node.status !== 'PRUNED' && node.parent_node_id && node.parent_node_id !== node.node_id) {
+      activeParents.add(node.parent_node_id);
+    }
+  }
+  const taskEligible =
+    (task.status === undefined || task.status === 'ACTIVE') &&
+    task.dispatch_enabled !== false &&
+    !task.catalogue_paused;
+
+  let open = 0;
+  let leased = 0;
+  let verifiedLeaves = 0;
+  let totalLeaves = 0;
+  let needsReplan = 0;
+  let paused = 0;
+
+  for (const node of nodes) {
+    const isLeaf = !activeParents.has(node.node_id);
+    if (node.status !== 'PRUNED' && isLeaf) totalLeaves += 1;
+    if (node.status === 'VERIFIED' && isLeaf) verifiedLeaves += 1;
+    if (taskEligible && node.status === 'OPEN' && !node.dispatch_paused && isLeaf) open += 1;
+    if (node.status === 'LEASED') leased += 1;
+    if (node.status === 'NEEDS_REPLAN') needsReplan += 1;
+    if (
+      node.dispatch_paused &&
+      (node.status === 'OPEN' || node.status === 'LEASED' || node.status === 'NEEDS_REPLAN')
+    ) {
+      paused += 1;
+    }
+  }
+
+  return { open, leased, verifiedLeaves, totalLeaves, needsReplan, paused };
+}
+
+export function taskNodeCounts(task: TaskSummaryInput): {
+  open: number;
+  leased: number;
+  needsReplan: number;
+  paused: number;
+} {
+  const needsDerived =
+    typeof task.open_nodes !== 'number' ||
+    typeof task.leased_nodes !== 'number' ||
+    typeof task.needs_replan_nodes !== 'number' ||
+    typeof task.paused_count !== 'number';
+  const derived = needsDerived && Array.isArray(task.nodes) ? deriveTaskNodeCounts(task) : null;
+  return {
+    open: typeof task.open_nodes === 'number' ? task.open_nodes : (derived?.open ?? 0),
+    leased: typeof task.leased_nodes === 'number' ? task.leased_nodes : (derived?.leased ?? 0),
+    needsReplan:
+      typeof task.needs_replan_nodes === 'number' ? task.needs_replan_nodes : (derived?.needsReplan ?? 0),
+    paused: typeof task.paused_count === 'number' ? task.paused_count : (derived?.paused ?? 0),
+  };
+}
+
+export function taskProgress(
+  task: Pick<TaskListItem, 'verified_leaves' | 'total_leaves'> & Partial<TaskSummaryInput>,
+): {
   verified: number;
   total: number;
   pct: number;
 } {
-  const verified = Math.max(0, task.verified_leaves ?? 0);
-  const total = Math.max(0, task.total_leaves ?? 0);
+  const hasExplicit = typeof task.verified_leaves === 'number' || typeof task.total_leaves === 'number';
+  const derived = !hasExplicit && Array.isArray(task.nodes) ? deriveTaskNodeCounts(task) : null;
+  const verified = Math.max(0, task.verified_leaves ?? derived?.verifiedLeaves ?? 0);
+  const total = Math.max(0, task.total_leaves ?? derived?.totalLeaves ?? 0);
   const pct = total > 0 ? Math.min(100, Math.round((verified / total) * 100)) : 0;
   return { verified, total, pct };
 }

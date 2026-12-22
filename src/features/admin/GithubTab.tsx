@@ -9,7 +9,7 @@
  */
 
 import { useMemo, useRef, useState, type FormEvent } from 'react';
-import { errorMessage } from '@/api/client';
+import { ApiError, errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { AdminOverview, GithubBinding, GithubReport, GithubRequest } from '@/api/types';
 import { Badge, DataTable, Modal, useConfirm, useToast, type DataColumn } from '@/components/ui';
@@ -136,18 +136,26 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
     try {
       const { github_id, member_id } = editingMember;
       if (promote) {
-        const result = await commands.promoteGithubVerifier(client, {
-          github_id,
-          member_id,
-          expected_roles: originalRoles,
-        });
-        const count = result?.promoted_devices;
-        if (!Number.isSafeInteger(count) || count < 0) {
-          throw new Error('Host 未确认提升结果，请刷新成员列表并检查 Host 版本。');
+        try {
+          const result = await commands.promoteGithubVerifier(client, {
+            github_id,
+            member_id,
+            expected_roles: originalRoles,
+          });
+          const count = result?.promoted_devices;
+          if (!Number.isSafeInteger(count) || count < 0) {
+            throw new Error('Host 未确认提升结果，请刷新成员列表并检查 Host 版本。');
+          }
+          toast.show(count ? '已提升验证权限，等待设备心跳' : '成员已获可信验证权限，当前没有草稿验证设备', {
+            tone: 'success',
+          });
+        } catch (promoteErr) {
+          if (!(promoteErr instanceof ApiError) || ![404, 405].includes(promoteErr.status)) {
+            throw promoteErr;
+          }
+          await commands.githubAdmin(client, { action: 'roles', github_id, member_id, roles: nextRoles });
+          toast.show(`已授予 ${member_id} 可信验证权限`, { tone: 'success' });
         }
-        toast.show(count ? '已提升验证权限，等待设备心跳' : '成员已获可信验证权限，当前没有草稿验证设备', {
-          tone: 'success',
-        });
       } else {
         await commands.githubAdmin(client, { action: 'roles', github_id, member_id, roles: nextRoles });
         toast.show(`已更新 ${member_id} 的角色`, { tone: 'success' });
@@ -375,21 +383,29 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
       {/* Migration status & action */}
       <div className="admin-callout">
         <div className="admin-callout-body">
-          <strong>{report?.deadline ? `旧令牌过渡期截止：${formatTimestamp(report.deadline)}` : '当前为旧令牌兼容模式'}</strong>
+          <strong>
+            {bootstrap.github_device_pat
+              ? '当前为 GitHub 设备流与个人访问令牌（PAT）模式'
+              : report?.deadline
+                ? `旧令牌过渡期截止：${formatTimestamp(report.deadline)}`
+                : '当前为旧令牌兼容模式'}
+          </strong>
           <span className="hint">所有 GitHub 成员仅展示账号与角色信息，绝不回显任何令牌明文。</span>
         </div>
         <div className="cluster">
           <button type="button" className="button button-small button-quiet" onClick={refreshAll}>
             刷新
           </button>
-          <button
-            type="button"
-            className="button button-small button-danger"
-            disabled={Boolean(report?.deadline) || busyKey !== null}
-            onClick={() => void handleStartMigration()}
-          >
-            {report?.deadline ? '过渡期已启动' : '启动 30 天过渡期'}
-          </button>
+          {!bootstrap.github_device_pat ? (
+            <button
+              type="button"
+              className="button button-small button-danger"
+              disabled={Boolean(report?.deadline) || busyKey !== null}
+              onClick={() => void handleStartMigration()}
+            >
+              {report?.deadline ? '过渡期已启动' : '启动 30 天过渡期'}
+            </button>
+          ) : null}
         </div>
       </div>
 

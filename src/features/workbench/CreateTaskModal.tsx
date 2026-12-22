@@ -262,10 +262,11 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
             id="wb-create-prelude"
             className="textarea wb-code-input"
             rows={3}
-            placeholder="import Mathlib&#10;open scoped BigOperators"
+            placeholder="原生任务请留空；依赖模块请填写上方 imports"
             value={sharedPrelude}
             onChange={(event) => setSharedPrelude(event.target.value)}
           />
+          <span className="field-hint">原生任务请留空（v4 服务端不支持非空 shared_prelude，请通过 imports 引入依赖模块）。</span>
         </div>
 
         <div className="field field-wide">

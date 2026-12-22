@@ -2814,4 +2814,9 @@ main:focus {
     flex-wrap: wrap;
     justify-content: flex-start;
   }
+
+  .token-form {
+    left: 0;
+    right: auto;
+  }
 }

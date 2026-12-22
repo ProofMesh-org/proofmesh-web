@@ -85,6 +85,8 @@ export interface BootstrapResponse {
   /** Anonymous visitors may open the task workbench read-only. */
   tokenless_workbench?: boolean;
   metacognition?: boolean;
+  /** True when the Host is actively rejecting reads with 503 `host_maintenance`. */
+  maintenance?: boolean;
   /** False when GitHub login is off and no admin credential exists (admin console warning). */
   admin_credential_configured?: boolean;
   model_catalog?: ModelCatalog | null;
@@ -878,6 +880,7 @@ export interface SettingControl {
   value: unknown;
   startup: unknown;
   overridden: boolean;
+  version?: number;
   choices?: Record<string, string> | null;
   disabled_choices?: string[];
   json?: boolean;

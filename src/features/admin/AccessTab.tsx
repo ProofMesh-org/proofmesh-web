@@ -70,9 +70,10 @@ export function inviteFullUrl(created: CreateInviteResult): string {
 }
 
 export function AccessTab() {
-  const { client, authEpoch } = useSession();
+  const { client, authEpoch, bootstrap } = useSession();
   const confirm = useConfirm();
   const toast = useToast();
+  const invitesRetired = Boolean(bootstrap.github_device_pat);
 
   const [tokenFilter, setTokenFilter] = useState('');
   const [inviteFilter, setInviteFilter] = useState('');
@@ -94,7 +95,7 @@ export function AccessTab() {
   const [busyTokenId, setBusyTokenId] = useState<string | null>(null);
 
   const invitesQuery = useQuery<InviteRecord[]>({
-    key: `admin-invites:${authEpoch}`,
+    key: invitesRetired ? null : `admin-invites:${authEpoch}`,
     fetcher: (signal) => reads.invites(client, signal),
   });
 
@@ -232,7 +233,7 @@ export function AccessTab() {
   };
 
   const refreshAll = () => {
-    invitesQuery.refresh();
+    if (!invitesRetired) invitesQuery.refresh();
     tokensQuery.refresh();
   };
 
@@ -439,6 +440,18 @@ export function AccessTab() {
         </button>
       </div>
 
+      {invitesRetired ? (
+        <section className="card" aria-label="邀请码机制说明">
+          <div className="card-head">
+            <h2>成员接入模式</h2>
+            <Badge tone="flesh">GitHub 设备流 + PAT</Badge>
+          </div>
+          <p className="hint">
+            当前 Host 已启用 GitHub 设备流与个人访问令牌（PAT）模式，旧式邀请码接口已停用。成员通过接入向导自助完成 GitHub 授权，管理员在「GitHub 团队」页签调整成员角色，并在下方管理成员令牌与可信算力权限。
+          </p>
+        </section>
+      ) : (
+        <>
       {/* Create invite form */}
       <section className="card" aria-labelledby="admin-create-invite-heading">
         <div className="card-head">
@@ -587,6 +600,8 @@ export function AccessTab() {
           />
         )}
       </section>
+        </>
+      )}
 
       {/* Member tokens table */}
       <section className="card" aria-labelledby="admin-tokens-heading">

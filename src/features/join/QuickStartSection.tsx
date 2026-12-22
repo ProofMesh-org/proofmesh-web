@@ -148,6 +148,13 @@ export function QuickStartSection({ channel, bundleQuery, v3, canInstallVerifier
 
       <p className="hint" style={{ marginTop: 14 }}>
         {current.hint}安装器会先校验客户端制品的 SHA-256，再引导你在 GitHub 输入终端显示的设备码。安装器会自动保存凭据，无需复制个人令牌。
+        {platform === 'windows'
+          ? ' 若 PowerShell 拦截管道执行，可改用 & ([scriptblock]::Create((irm <脚本地址>)))。'
+          : ''}
+      </p>
+
+      <p className="hint">
+        从 v2 / v3 升级的老成员请重新运行上方安装命令更新至最新客户端并重新授权（旧客户端与旧设备令牌在 v4 已停用）；Codex / Claude Code 等客户端请按安装器输出通过新版 client.pyz 的 stdio 桥接接入。
       </p>
 
       {v3 && command && (

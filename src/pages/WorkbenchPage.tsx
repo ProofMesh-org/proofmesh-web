@@ -6,7 +6,7 @@
 
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { hasVerifierPool } from '@/api/config';
+import { hasToolkit, hasVerifierPool } from '@/api/config';
 import { errorMessage } from '@/api/client';
 import { commands, mcpToolResult, reads } from '@/api/endpoints';
 import type { ProposalRow, TaskDetail, TaskListItem } from '@/api/types';
@@ -23,6 +23,7 @@ import { TaskDirectory } from '@/features/workbench/TaskDirectory';
 import {
   canManageTask,
   isVerifierOnlyRoles,
+  taskNodeCounts,
   taskProgress,
   taskStatusMeta,
   unwrapNotes,
@@ -108,6 +109,7 @@ export function WorkbenchPage() {
   // Native route manifests do not expose the legacy exploration endpoints.
   const showExplorations = session.bootstrap.capabilities === undefined;
   const showVerification = hasVerifierPool(session.bootstrap);
+  const showToolkit = hasToolkit(session.bootstrap);
   const requestedTab = parseWorkbenchTab(searchParams.get('tab'));
   const verifierOnly = session.connected && isVerifierOnlyRoles(session.roles);
   const canLoadWorkbench =
@@ -117,8 +119,10 @@ export function WorkbenchPage() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedTab, setSelectedTab] = useState<WorkbenchTabId>(requestedTab);
-  const hiddenTab = (selectedTab === 'explorations' && !showExplorations)
-    || (selectedTab === 'draft' && !showVerification);
+  const hiddenTab =
+    (selectedTab === 'explorations' && !showExplorations) ||
+    (selectedTab === 'draft' && !showVerification) ||
+    (selectedTab === 'toolkit' && !showToolkit);
   const activeTab = hiddenTab ? 'tree' : selectedTab;
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [draftNodeId, setDraftNodeId] = useState<string | null>(null);
@@ -222,7 +226,7 @@ export function WorkbenchPage() {
   }
   subTabs.push({ id: 'verifications', label: showVerification ? '验证与贡献' : '任务贡献' });
   if (showVerification) subTabs.push({ id: 'draft', label: '草稿验证' });
-  subTabs.push({ id: 'toolkit', label: '工具库检索' });
+  if (showToolkit) subTabs.push({ id: 'toolkit', label: '工具库检索' });
 
   /* Wait for bootstrap before showing auth gate to avoid flashing (#66). */
   if (!session.bootstrapReady) {
@@ -416,7 +420,7 @@ export function WorkbenchPage() {
                       />
                     ) : null}
 
-                    {activeTab === 'toolkit' ? <ToolkitSearchTab task={task} /> : null}
+                    {activeTab === 'toolkit' && showToolkit ? <ToolkitSearchTab task={task} /> : null}
                   </Suspense>
                 </ErrorBoundary>
               </div>
@@ -440,8 +444,9 @@ export function WorkbenchPage() {
 function TaskHeroCard({ task }: { task: TaskDetail }) {
   const status = taskStatusMeta(task.status);
   const progress = taskProgress(task);
+  const counts = taskNodeCounts(task);
   const dispatchOff = task.dispatch_enabled === false;
-  const pausedCount = task.paused_count ?? 0;
+  const pausedCount = counts.paused;
 
   return (
     <section className="card wb-hero-card" aria-label="任务概览">
@@ -470,9 +475,9 @@ function TaskHeroCard({ task }: { task: TaskDetail }) {
               <span className="wb-progress-fill" style={{ width: `${progress.pct}%` }} />
             </div>
             <div className="wb-task-metrics">
-              <span>开放 {formatInteger(task.open_nodes ?? 0)}</span>
-              <span>证明中 {formatInteger(task.leased_nodes ?? 0)}</span>
-              <span>待重规划 {formatInteger(task.needs_replan_nodes ?? 0)}</span>
+              <span>开放 {formatInteger(counts.open)}</span>
+              <span>证明中 {formatInteger(counts.leased)}</span>
+              <span>待重规划 {formatInteger(counts.needsReplan)}</span>
               {pausedCount > 0 ? <span className="wb-metric-warn">暂停 {formatInteger(pausedCount)}</span> : null}
             </div>
           </div>

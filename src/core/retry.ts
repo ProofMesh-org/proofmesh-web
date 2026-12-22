@@ -11,9 +11,15 @@ export interface RetryReadOptions {
   onRetry?: (nextAttempt: number, error: unknown) => void;
 }
 
+/** Explicit Host maintenance gate (`503 {"error":"host_maintenance"}`) is not transient. */
+export function isMaintenanceError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 503 && error.message === 'host_maintenance';
+}
+
 /** Timeouts and common proxy/rolling-deploy failures are safe to retry for GET. */
 export function isTransientReadError(error: unknown): boolean {
   if (error instanceof ApiError) {
+    if (isMaintenanceError(error)) return false;
     return error.status === 0 || error.status === 502 || error.status === 503 || error.status === 504;
   }
   return error instanceof TypeError;

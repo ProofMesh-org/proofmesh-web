@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { projectApi } from '@/api/config';
+import { hasPatrol, projectApi } from '@/api/config';
 import { paths } from '@/api/endpoints';
 import { SITE } from '@/config/site';
 import { githubBindingState, useSession } from '@/core/session';
@@ -30,8 +30,11 @@ function prefetchRoute(to: string): void {
 export function SiteHeader() {
   const { isAdmin, bootstrap } = useSession();
   const showProjects = projectApi(bootstrap) !== 'disabled';
+  const showPatrol = hasPatrol(bootstrap);
   const location = useLocation();
-  const navRef = useSlidingIndicator<HTMLElement>(`${location.pathname}:${isAdmin ? 1 : 0}:${showProjects}`);
+  const navRef = useSlidingIndicator<HTMLElement>(
+    `${location.pathname}:${isAdmin ? 1 : 0}:${showProjects}:${showPatrol}`,
+  );
 
   return (
     <header className="site-header">
@@ -62,9 +65,11 @@ export function SiteHeader() {
             研究项目
           </NavLink>
         </>}
-        <NavLink to="/patrol" onPointerEnter={() => prefetchRoute('/patrol')} onFocus={() => prefetchRoute('/patrol')}>
-          巡检
-        </NavLink>
+        {showPatrol ? (
+          <NavLink to="/patrol" onPointerEnter={() => prefetchRoute('/patrol')} onFocus={() => prefetchRoute('/patrol')}>
+            巡检
+          </NavLink>
+        ) : null}
         <NavLink to="/join" onPointerEnter={() => prefetchRoute('/join')} onFocus={() => prefetchRoute('/join')}>
           接入
         </NavLink>

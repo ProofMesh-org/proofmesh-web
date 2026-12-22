@@ -154,6 +154,7 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
     () => (eventsQuery.data?.events ?? []).reduce((max, item) => Math.max(max, item.id), afterCursor ?? 0),
     [eventsQuery.data?.events, afterCursor],
   );
+  const healthEventsRetired = isCapabilityUnavailableError(eventsQuery.error) && !verifiersQuery.error;
 
   const openCooldownModal = (worker: MergedWorker) => {
     const cooling = isCooling(worker);
@@ -317,22 +318,26 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
         );
       },
     },
-    {
-      key: 'actions',
-      header: '操作',
-      render: (row) => {
-        const cooling = isCooling(row);
-        return (
-          <button
-            type="button"
-            className={`button button-small ${cooling ? 'button-primary' : 'button-quiet'}`}
-            onClick={() => openCooldownModal(row)}
-          >
-            {cooling ? '解除冷静期' : '设置冷静期'}
-          </button>
-        );
-      },
-    },
+    ...(healthEventsRetired
+      ? []
+      : [
+          {
+            key: 'actions',
+            header: '操作',
+            render: (row: MergedWorker) => {
+              const cooling = isCooling(row);
+              return (
+                <button
+                  type="button"
+                  className={`button button-small ${cooling ? 'button-primary' : 'button-quiet'}`}
+                  onClick={() => openCooldownModal(row)}
+                >
+                  {cooling ? '解除冷静期' : '设置冷静期'}
+                </button>
+              );
+            },
+          },
+        ]),
   ];
 
   const eventColumns: Array<DataColumn<HealthEvent>> = [
@@ -484,11 +489,15 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
           </div>
         </div>
         {eventsQuery.error ? (
-          <p className="field-error" role="alert">
-            {isCapabilityUnavailableError(eventsQuery.error)
-              ? '当前 Host 未启用验证池能力组（verifiers，健康事件接口返回 404），请检查 PROOFMESH_CAPABILITIES 配置。'
-              : `读取健康事件失败：${errorMessage(eventsQuery.error)}`}
-          </p>
+          healthEventsRetired ? (
+            <p className="hint">当前 Host 已停用节点健康事件流与冷静期接口。</p>
+          ) : (
+            <p className="field-error" role="alert">
+              {isCapabilityUnavailableError(eventsQuery.error)
+                ? '当前 Host 未启用验证池能力组（verifiers，健康事件接口返回 404），请检查 PROOFMESH_CAPABILITIES 配置。'
+                : `读取健康事件失败：${errorMessage(eventsQuery.error)}`}
+            </p>
+          )
         ) : (
           <DataTable
             rows={events}

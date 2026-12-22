@@ -302,7 +302,7 @@ export function PersonalTokensSection({
       </div>
 
       <p className="hint">
-        签发 <code>pmt_</code> 个人访问令牌用于命令行客户端、研究台脚本或算力机接入（<code>PROOFMESH_TOKEN</code>）。明文仅在签发当次展示一次，刷新页面后仅保留前缀记录；吊销单条令牌不会影响当前网页登录会话。
+        签发 <code>pmt_</code> 个人访问令牌用于命令行客户端（4.0.0+）、研究台脚本或算力机接入（<code>PROOFMESH_TOKEN</code>）；直接调用 HTTP/MCP 接口时请携带 <code>Accept-Encoding: gzip</code>。明文仅在签发当次展示一次，刷新页面后仅保留前缀记录；吊销单条令牌不会影响当前网页登录会话。
       </p>
 
       {endpointUnavailable ? (

@@ -66,7 +66,7 @@ function noticeStatus(
       return { label: '已替代', tone: 'muted', canRevoke: false };
     }
     if (row.starts_at && row.starts_at > nowSec) {
-      return { label: '待生效', tone: 'skin', canRevoke: true };
+      return { label: '待生效', tone: 'skin', canRevoke: false };
     }
     if (row.action === 'pause' || row.action === 'focus') {
       return { label: '调度生效中', tone: 'pit', canRevoke: false };
@@ -978,9 +978,10 @@ function ControlSettingCard({
   const formatDraft = (val: unknown): string | boolean =>
     control.boolean ? Boolean(val) : control.json ? JSON.stringify(val, null, 2) : String(val ?? '');
 
-  const baselineKey = JSON.stringify(control.value);
+  const expectedToken = control.version ?? control.value;
+  const baselineKey = JSON.stringify([control.value, control.version ?? null]);
   const [syncedKey, setSyncedKey] = useState(baselineKey);
-  const [expected, setExpected] = useState<unknown>(control.value);
+  const [expected, setExpected] = useState<unknown>(expectedToken);
   const [draft, setDraft] = useState<string | boolean>(() => formatDraft(control.value));
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -990,7 +991,7 @@ function ControlSettingCard({
   if (baselineKey !== syncedKey) {
     setSyncedKey(baselineKey);
     if (!dirty && !busy) {
-      setExpected(control.value);
+      setExpected(expectedToken);
       setDraft(formatDraft(control.value));
       setConflict(null);
     }

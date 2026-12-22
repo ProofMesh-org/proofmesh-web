@@ -38,7 +38,9 @@ export function MergedProofTab({ task }: MergedProofTabProps) {
         // Some Hosts expose the planner source only on the full task overview.
         if (!(error instanceof ApiError) || ![404, 405].includes(error.status)) throw error;
         const full = await reads.task(client, task.task_id, signal);
-        if (!('merged_source' in full)) throw error;
+        if (!('merged_source' in full)) {
+          throw new ApiError('当前身份无权查看完整合并源码', { status: 403, path: error.path });
+        }
         return full;
       }
     },

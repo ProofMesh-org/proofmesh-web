@@ -26,6 +26,7 @@ import { commands, isAdminPath, isSessionProbePath, reads, type Reader } from '@
 import type { BootstrapResponse, HostHealth } from '@/api/types';
 import { withBase } from './base';
 import { useQuery } from './hooks';
+import { isMaintenanceError } from './retry';
 
 export interface SessionValue {
   bootstrap: BootstrapResponse;
@@ -45,6 +46,8 @@ export interface SessionValue {
   healthLoading: boolean;
   /** Latest GET /api/health error while connected, if any. */
   healthError: Error | null;
+  /** True when the Host is actively gating requests with 503 `host_maintenance`. */
+  hostMaintenance: boolean;
   /** Re-runs GET /api/health after invalidating the client's response cache. */
   refreshHealth: () => void;
   /** Roles of the caller (empty while anonymous or before /api/health answers). */
@@ -194,10 +197,16 @@ export async function resolveBootstrap(client: ApiClient, useInjected = true): P
   try {
     const payload: unknown = await reads.bootstrap(fresh);
     if (isBootstrapPayload(payload)) return { ...BOOTSTRAP_DEFAULTS, ...payload };
-  } catch {
+  } catch (error) {
+    if (isMaintenanceError(error)) return { ...BOOTSTRAP_DEFAULTS, maintenance: true };
     /* The Host does not serve /api/web/bootstrap to this caller: probe instead. */
   }
-  const runtime = await reads.runtime(fresh).catch(() => null);
+  let runtimeMaintenance = false;
+  const runtime = await reads.runtime(fresh).catch((error) => {
+    if (isMaintenanceError(error)) runtimeMaintenance = true;
+    return null;
+  });
+  if (runtimeMaintenance) return { ...BOOTSTRAP_DEFAULTS, maintenance: true };
   /* Skip /auth/github/session when /api/runtime explicitly reports GitHub login disabled. */
   const session =
     runtime?.github_login === false ? null : await reads.githubSession(fresh).catch(() => null);
@@ -214,6 +223,7 @@ export async function resolveBootstrap(client: ApiClient, useInjected = true): P
     remote_verifier: runtime?.verifier_mode === 'remote',
     tokenless_workbench: runtime ? runtime.auth_required === false : false,
     metacognition: Boolean(runtime?.metacognition),
+    ...(runtime?.maintenance ? { maintenance: true } : {}),
   };
 }
 
@@ -496,6 +506,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const currentHealth = connected && !healthAuthFailed && !healthInvalidated ? boundHealth : null;
   const currentHealthLoading = boundHealthLoading;
   const currentHealthError = boundHealthError;
+  const hostMaintenance = Boolean(bootstrap.maintenance) || isMaintenanceError(currentHealthError);
   const roles = useMemo(() => healthRoles(currentHealth), [currentHealth]);
   /* An authenticated caller's roles are unknown until /api/health resolves;
      role-gated reads must wait instead of treating [] as "not verifier-only". */
@@ -514,6 +525,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       health: currentHealth,
       healthLoading: currentHealthLoading,
       healthError: currentHealthError,
+      hostMaintenance,
       refreshHealth,
       roles,
       rolesReady,
@@ -537,6 +549,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     currentHealth,
     currentHealthLoading,
     currentHealthError,
+    hostMaintenance,
     refreshHealth,
     roles,
     rolesReady,

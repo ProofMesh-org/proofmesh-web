@@ -7,13 +7,15 @@
 import { Suspense, lazy, useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { hasVerifierPool, POLL_INTERVAL_MS } from '@/api/config';
-import { paths, reads } from '@/api/endpoints';
+import { errorMessage } from '@/api/client';
+import { commands, paths, reads } from '@/api/endpoints';
 import type { AdminOverview } from '@/api/types';
 import { GithubMark } from '@/components/icons';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { Badge, SubTabs, TabFallback, subTabPanelProps, type SubTab } from '@/components/ui';
+import { Badge, SubTabs, TabFallback, subTabPanelProps, useToast, type SubTab } from '@/components/ui';
 import { formatClock } from '@/core/format';
 import { useQuery } from '@/core/hooks';
+import { isMaintenanceError } from '@/core/retry';
 import { githubBindingState, useSession } from '@/core/session';
 import '@/styles/admin.css';
 
@@ -56,9 +58,26 @@ function parseTab(raw: string | null): AdminTabId {
 
 export function AdminPage() {
   const session = useSession();
-  const { bootstrap, bootstrapReady, connected, health, healthError, isAdmin, memberId, roles, authEpoch, client, setToken } = session;
+  const {
+    bootstrap,
+    bootstrapReady,
+    connected,
+    health,
+    healthError,
+    hostMaintenance,
+    isAdmin,
+    memberId,
+    roles,
+    authEpoch,
+    client,
+    setToken,
+    refreshBootstrap,
+    refreshHealth,
+  } = session;
+  const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = parseTab(searchParams.get('tab'));
+  const [exitingMaintenance, setExitingMaintenance] = useState(false);
 
   /* Brief grace window while /api/health resolves for a connected session, so
    * valid admins never see a 403 flash while expired tokens still settle into the gate. */
@@ -114,7 +133,17 @@ export function AdminPage() {
         <div className="page-head admin-head">
           <h1>管理员控制台</h1>
         </div>
-        {!connected && githubBindingState(bootstrap) === 'unbound' ? (
+        {hostMaintenance ? (
+          <MaintenanceRecoveryCard
+            connected={connected}
+            onSetToken={setToken}
+            onRecover={async () => {
+              await commands.setMaintenance(client, false);
+              await refreshBootstrap();
+              refreshHealth();
+            }}
+          />
+        ) : !connected && githubBindingState(bootstrap) === 'unbound' ? (
           <section className="card admin-gate" role="status">
             <h2>待绑定成员身份</h2>
             <p>已登录 GitHub。请到个人中心完成绑定，管理功能还需管理员权限。</p>
@@ -137,7 +166,24 @@ export function AdminPage() {
 
   const overview = overviewQuery.data;
   const pendingGithubCount = overview?.github?.requests?.length ?? 0;
-  const maintenanceOn = Boolean(overview?.maintenance?.enabled);
+  const maintenanceGated = hostMaintenance || isMaintenanceError(overviewQuery.error);
+  const maintenanceOn = Boolean(overview?.maintenance?.enabled) || maintenanceGated;
+
+  const exitMaintenance = async () => {
+    if (exitingMaintenance) return;
+    setExitingMaintenance(true);
+    try {
+      await commands.setMaintenance(client, false);
+      toast.show('维护模式已关闭，正在刷新控制台…', { tone: 'success' });
+      await refreshBootstrap();
+      refreshHealth();
+      overviewQuery.refresh();
+    } catch (err) {
+      toast.show(`关闭维护模式失败：${errorMessage(err)}`, { tone: 'error' });
+    } finally {
+      setExitingMaintenance(false);
+    }
+  };
 
   const tabs: Array<SubTab<AdminTabId>> = [
     { id: 'overview', label: '总览与运维' },
@@ -183,6 +229,23 @@ export function AdminPage() {
         />
       </div>
 
+      {maintenanceGated ? (
+        <section className="card admin-callout" role="status" aria-label="维护模式恢复">
+          <div className="admin-callout-body">
+            <strong>Host 当前处于维护模式（503 host_maintenance）</strong>
+            <span className="hint">除维护开关外其余接口均暂停响应。可直接关闭维护模式以恢复正常服务。</span>
+          </div>
+          <button
+            type="button"
+            className="button button-primary button-small"
+            disabled={exitingMaintenance}
+            onClick={() => void exitMaintenance()}
+          >
+            {exitingMaintenance ? '正在关闭…' : '关闭维护模式'}
+          </button>
+        </section>
+      ) : null}
+
       <div {...subTabPanelProps('admin', activeTab)}>
         <ErrorBoundary key={activeTab} label="管理员控制台内容">
           <Suspense fallback={<TabFallback label="正在加载管理员页签…" />}>
@@ -222,6 +285,92 @@ export function AdminPage() {
         </ErrorBoundary>
       </div>
     </div>
+  );
+}
+
+/* ------------------------ Maintenance Recovery Card ------------------------ */
+
+function MaintenanceRecoveryCard({
+  connected,
+  onSetToken,
+  onRecover,
+}: {
+  connected: boolean;
+  onSetToken: (value: string) => void;
+  onRecover: () => Promise<void>;
+}) {
+  const toast = useToast();
+  const [tokenDraft, setTokenDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleDisable = async (event?: FormEvent<HTMLFormElement>) => {
+    event?.preventDefault();
+    if (busy) return;
+    const trimmed = tokenDraft.trim();
+    if (trimmed) {
+      onSetToken(trimmed);
+      setTokenDraft('');
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await onRecover();
+      toast.show('维护模式已关闭，正在恢复控制台…', { tone: 'success' });
+    } catch (caught) {
+      const msg = errorMessage(caught);
+      setError(msg);
+      toast.show(`关闭维护模式失败：${msg}`, { tone: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card admin-gate" aria-labelledby="admin-maintenance-recovery-title">
+      <div className="cluster">
+        <Badge tone="pit">503 · 维护模式</Badge>
+      </div>
+      <h2 id="admin-maintenance-recovery-title">维护模式恢复</h2>
+      <p className="hint">
+        当前 Host 已开启维护模式（<code>host_maintenance</code>），除维护开关外的所有接口均返回 503，无法预检管理员身份。
+        {connected
+          ? '请直接点击下方按钮使用当前管理员会话或令牌关闭维护模式。'
+          : '如果你当前浏览器保留了管理员登录态（Cookie）可直接关闭，或输入管理员 Bearer 令牌后关闭。'}
+      </p>
+
+      <form className="admin-gate-form" autoComplete="off" onSubmit={(event) => void handleDisable(event)}>
+        {!connected ? (
+          <label className="field">
+            <span className="field-label">管理员令牌（可选，已有 GitHub 管理员会话可留空）</span>
+            <input
+              type="password"
+              className="input"
+              autoComplete="off"
+              placeholder="输入管理员 Bearer 令牌"
+              disabled={busy}
+              value={tokenDraft}
+              onChange={(event) => setTokenDraft(event.target.value)}
+            />
+          </label>
+        ) : null}
+        <button type="submit" className="button button-primary button-small" disabled={busy}>
+          {busy ? '正在关闭…' : '关闭维护模式'}
+        </button>
+      </form>
+
+      {error ? (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="actions">
+        <Link className="button button-small" to="/">
+          返回首页
+        </Link>
+      </div>
+    </section>
   );
 }
 

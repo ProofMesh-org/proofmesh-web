@@ -40,6 +40,16 @@ export function hasVerifierPool(bootstrap: BootstrapResponse): boolean {
   return bootstrap.capabilities?.includes('verifiers') ?? true;
 }
 
+/** Result patrol routes are retired on v4 native Hosts without `patrol` capability. */
+export function hasPatrol(bootstrap: BootstrapResponse): boolean {
+  return bootstrap.capabilities?.includes('patrol') ?? true;
+}
+
+/** Verified-lemma toolkit search is retired on v4 native Hosts without `toolkit` capability. */
+export function hasToolkit(bootstrap: BootstrapResponse): boolean {
+  return bootstrap.capabilities?.includes('toolkit') ?? true;
+}
+
 /** Base for REST calls. Empty string means "same origin". */
 export function apiBase(): string {
   return (injectedConfig().api_base || import.meta.env.VITE_API_BASE || '').replace(/\/$/, '');

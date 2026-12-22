@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import { hasVerifierPool } from '@/api/config';
-import { errorMessage } from '@/api/client';
+import { ApiError, errorMessage } from '@/api/client';
 import { reads } from '@/api/endpoints';
 import type {
   CreditMember,
@@ -244,12 +244,16 @@ export function VerificationsCreditsTab({ task, onJumpNode }: VerificationsCredi
           </div>
 
           {verificationsQuery.error && runs.length === 0 ? (
-            <div className="empty-state" role="alert">
-              <p>读取验证记录失败：{errorMessage(verificationsQuery.error)}</p>
-              <button type="button" className="button button-small" onClick={verificationsQuery.refresh}>
-                重试
-              </button>
-            </div>
+            verificationsQuery.error instanceof ApiError && verificationsQuery.error.status === 404 ? (
+              <p className="hint">当前 Host 已停用历史验证运行明细接口，请查看下方任务贡献明细。</p>
+            ) : (
+              <div className="empty-state" role="alert">
+                <p>读取验证记录失败：{errorMessage(verificationsQuery.error)}</p>
+                <button type="button" className="button button-small" onClick={verificationsQuery.refresh}>
+                  重试
+                </button>
+              </div>
+            )
           ) : (
             <DataTable
               rows={runs}

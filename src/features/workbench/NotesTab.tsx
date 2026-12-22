@@ -1,8 +1,8 @@
 /* Sub-tab 3: Task notes & planner broadcasts timeline + composer. */
 
 import { useState, type FormEvent } from 'react';
-import { errorMessage } from '@/api/client';
-import { commands } from '@/api/endpoints';
+import { ApiError, errorMessage } from '@/api/client';
+import { commands, mcpToolResult } from '@/api/endpoints';
 import type { TaskDetail, TaskNote } from '@/api/types';
 import { Badge, useToast } from '@/components/ui';
 import { MarkdownBody, MarkdownEditor } from '@/components/MarkdownPreview';
@@ -49,11 +49,25 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProp
     setBusy(true);
     setFormError('');
     try {
-      await commands.postNote(client, task.task_id, {
-        kind,
-        node_id: nodeId || null,
-        content: trimmed,
-      });
+      try {
+        await commands.postNote(client, task.task_id, {
+          kind,
+          node_id: nodeId || null,
+          content: trimmed,
+        });
+      } catch (postError) {
+        if (!(postError instanceof ApiError) || ![404, 405].includes(postError.status)) {
+          throw postError;
+        }
+        const reply = await commands.callMcpTool(client, 'task_notes', {
+          action: 'post',
+          task_id: task.task_id,
+          kind,
+          content: trimmed,
+          ...(nodeId ? { node_id: nodeId } : {}),
+        });
+        mcpToolResult(reply);
+      }
       setContent('');
       setEditorRevision((value) => value + 1);
       setNodeId('');

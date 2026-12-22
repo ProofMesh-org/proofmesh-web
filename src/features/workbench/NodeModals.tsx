@@ -1,7 +1,7 @@
 /* Planner/Admin node-level action modals: guidance, routing, dispatch, replan, counterexample review. */
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { errorMessage } from '@/api/client';
+import { ApiError, errorMessage } from '@/api/client';
 import { commands, mcpToolResult } from '@/api/endpoints';
 import type {
   CountCounterexample,
@@ -571,13 +571,25 @@ export function ReplanModal({
 
     setBusy(true);
     try {
-      await commands.nodeCommand(
-        client,
-        taskId,
-        node.node_id,
-        'replan',
-        payload as unknown as NodeActionBodies['replan'],
-      );
+      try {
+        await commands.nodeCommand(
+          client,
+          taskId,
+          node.node_id,
+          'replan',
+          payload as unknown as NodeActionBodies['replan'],
+        );
+      } catch (replanError) {
+        if (!(replanError instanceof ApiError) || ![404, 405].includes(replanError.status)) {
+          throw replanError;
+        }
+        const reply = await commands.callMcpTool(client, 'replan_node', {
+          action: 'execute',
+          node_id: node.node_id,
+          ...payload,
+        });
+        mcpToolResult(reply);
+      }
       toast.show(`节点 ${node.node_id} 重规划已提交`, { tone: 'success' });
       onSaved();
       onClose();
@@ -759,11 +771,24 @@ export function CounterexampleModal({
     setBusy(true);
     setError('');
     try {
-      await commands.nodeCommand(client, taskId, node.node_id, 'review-count-counterexample', {
-        failure_id: evidence.failure_id,
-        decision,
-        review_note: reviewNote.trim(),
-      });
+      try {
+        await commands.nodeCommand(client, taskId, node.node_id, 'review-count-counterexample', {
+          failure_id: evidence.failure_id,
+          decision,
+          review_note: reviewNote.trim(),
+        });
+      } catch (reviewError) {
+        if (!(reviewError instanceof ApiError) || ![404, 405].includes(reviewError.status)) {
+          throw reviewError;
+        }
+        const reply = await commands.callMcpTool(client, 'review_count_counterexample', {
+          node_id: node.node_id,
+          failure_id: evidence.failure_id,
+          decision,
+          review_note: reviewNote.trim(),
+        });
+        mcpToolResult(reply);
+      }
       toast.show(
         decision === 'confirm'
           ? `已确认反例 #${evidence.failure_id}，节点转为待重规划`

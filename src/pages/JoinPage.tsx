@@ -23,7 +23,8 @@ export function JoinPage() {
     key: bootstrapReady && !channel.external ? 'join-client-bundle' : null,
     fetcher: (signal) => reads.clientBundle(client, signal),
   });
-  const v3 = bootstrapReady && (channel.external || bundle.data?.client_version?.startsWith('3.') === true);
+  const clientMajor = Number.parseInt(bundle.data?.client_version ?? '', 10);
+  const v3 = bootstrapReady && (channel.external || (Number.isFinite(clientMajor) && clientMajor >= 3));
   const canInstallVerifier = v3 && bootstrap.remote_verifier !== false && channel.scripts.startsWith('https://');
 
   useEffect(() => {
