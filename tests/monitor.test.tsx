@@ -432,6 +432,7 @@ describe('monitor tasks tab', () => {
     expect(
       await screen.findByText('当前快照未包含任务明细，且此 Host 要求登录后查看任务目录。'),
     ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '前往接入页' })).toHaveAttribute('href', '/join');
   });
 });
 
@@ -467,6 +468,7 @@ describe('monitor models & dispatch tab', () => {
     const { container } = renderMonitorIsolated('/monitor?tab=models');
     expect(await screen.findByText('gpt-6.2-astra')).toBeInTheDocument();
     expect(screen.getByText('登录后可按指定模型查看实时调度队列与档位阻塞情况。')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '使用邀请码接入' })).toHaveAttribute('href', '/join');
     expect(
       screen.getByText('未登录公共视图仅展示集群聚合计数。登录后可查看各验证节点的健康状态、真实节点 ID 与负载分布。'),
     ).toBeInTheDocument();
@@ -849,6 +851,63 @@ describe('monitor models & dispatch tab', () => {
 });
 
 describe('monitor leaderboard tab', () => {
+  function leaderboardFixture(count: number, onlineAt: (index: number) => boolean | undefined) {
+    const members = Array.from({ length: count }, (_, index) => ({
+      member: `member-${String(index + 1).padStart(2, '0')}`,
+      total_score: ((index + 1) * 37) % 101,
+      share_pct: Math.round(10000 / (index + 1)) / 100,
+      verified_leaves: index + 1,
+      accepted_decompositions: index % 4,
+      assisted_handoffs: index % 3,
+      research_events: index % 5,
+      active_minutes: 30 + index,
+      verify_calls: 3,
+      research_self_reported_tokens: 0,
+      self_reported_tokens: 1000 + index,
+    }));
+    const snap = sampleSnapshot();
+    (snap as Record<string, unknown>).leaderboards = {
+      ...(sampleSnapshot().leaderboards as Record<string, unknown>),
+      members: members.map((item, index) => {
+        const online = onlineAt(index);
+        return online === undefined ? { member: item.member } : { member: item.member, online };
+      }),
+    };
+    const host = authenticatedHost(
+      { body: snap },
+      {
+        '/api/leaderboard': {
+          body: {
+            tasks_total: 42,
+            tasks_merged: 5,
+            scoring_formula: 'score = verified_leaves',
+            members,
+          },
+        },
+      },
+    );
+    return { host, members };
+  }
+
+  function leaderboardCard() {
+    return screen.getByRole('heading', { name: '贡献者排行榜' }).closest('section') as HTMLElement;
+  }
+
+  function memberRows(card: HTMLElement) {
+    const table = within(card).getByRole('region', { name: '贡献者排行榜' });
+    return within(table)
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => {
+        const cells = within(row).getAllByRole('cell');
+        return {
+          rank: cells[0].textContent,
+          member: cells[1].textContent,
+          status: cells[1].querySelector('.status-id')?.getAttribute('data-status') ?? null,
+        };
+      });
+  }
+
   it('handles 401 from /api/leaderboard gracefully without crashing or leaking secret markers', async () => {
     const snap = sampleSnapshot();
     (snap as Record<string, unknown>).leaderboards = {
@@ -869,6 +928,7 @@ describe('monitor leaderboard tab', () => {
 
     const { container } = renderMonitorIsolated('/monitor?tab=leaderboard');
     expect(await screen.findByText('当前 Host 要求登录后查看贡献者排行榜。')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '前往接入页' })).toHaveAttribute('href', '/join');
     expect(screen.getByText('gpt-6.2-astra')).toBeInTheDocument();
     expect(screen.getByText('codex')).toBeInTheDocument();
     expect(screen.getByText('2.59 亿')).toBeInTheDocument();
@@ -975,6 +1035,160 @@ describe('monitor leaderboard tab', () => {
     expect(container.querySelectorAll('.status-id')).toHaveLength(2);
     expect(screen.getByText('charlie')).toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: '状态' })).toBeNull();
+  });
+
+  it('shows the online legend, counts true presence, and filters without renumbering or keeping the old page', async () => {
+    const { host } = leaderboardFixture(24, (index) => index % 2 === 0);
+    mockHost(host);
+    renderMonitorIsolated('/monitor?tab=leaderboard');
+
+    expect(await screen.findByText('member-01')).toBeInTheDocument();
+    const card = leaderboardCard();
+    const legend = within(card).getByRole('list', { name: '在线状态图例' });
+    expect(within(legend).getByText('绿色 = 在线')).toHaveAttribute('data-status', 'online');
+    expect(within(legend).getByText('红色 = 离线')).toHaveAttribute('data-status', 'offline');
+    expect(within(legend).getByText('当前在线 12 人')).toBeInTheDocument();
+    expect(card.querySelector('.pager-status')).toHaveTextContent('第 1 / 3 页 · 共 24 条');
+    expect(memberRows(card).map((row) => row.rank)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+    expect(memberRows(card).slice(0, 2).map((row) => row.status)).toEqual(['online', 'offline']);
+
+    fireEvent.click(within(card).getByRole('button', { name: '下一页' }));
+    expect(card.querySelector('.pager-status')).toHaveTextContent('第 2 / 3 页');
+
+    const onlyOnline = within(card).getByRole('button', { name: '只看在线' });
+    expect(onlyOnline).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(onlyOnline);
+    expect(onlyOnline).toHaveAttribute('aria-pressed', 'true');
+    expect(card.querySelector('.pager-status')).toHaveTextContent('第 1 / 2 页 · 共 12 条');
+    expect(memberRows(card).map((row) => row.rank)).toEqual(['1', '3', '5', '7', '9', '11', '13', '15', '17', '19']);
+    expect(memberRows(card).every((row) => row.status === 'online')).toBe(true);
+
+    fireEvent.click(within(card).getByRole('button', { name: '下一页' }));
+    expect(memberRows(card).map((row) => row.rank)).toEqual(['21', '23']);
+
+    fireEvent.click(onlyOnline);
+    expect(onlyOnline).toHaveAttribute('aria-pressed', 'false');
+    expect(card.querySelector('.pager-status')).toHaveTextContent('第 1 / 3 页 · 共 24 条');
+    expect(memberRows(card).map((row) => row.rank)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+  });
+
+  it('combines the online filter with keyword search and sorting, and shows a filtered empty state', async () => {
+    const { host, members } = leaderboardFixture(24, (index) => index % 2 === 0);
+    mockHost(host);
+    renderMonitorIsolated('/monitor?tab=leaderboard');
+
+    expect(await screen.findByText('member-01')).toBeInTheDocument();
+    const card = leaderboardCard();
+    fireEvent.click(within(card).getByRole('button', { name: '只看在线' }));
+    const search = within(card).getByRole('searchbox', { name: '搜索成员…' });
+
+    fireEvent.change(search, { target: { value: 'member-2' } });
+    expect(card.querySelector('.pager-status')).toHaveTextContent('第 1 / 1 页 · 共 2 条');
+    expect(memberRows(card).map((row) => [row.rank, row.member])).toEqual([
+      ['21', 'member-21'],
+      ['23', 'member-23'],
+    ]);
+
+    fireEvent.change(search, { target: { value: 'nobody' } });
+    expect(within(card).getByText('未找到符合条件的在线成员')).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: '' } });
+    const scoreButton = within(card).getByRole('button', { name: /得分/ });
+    const onlineByRank = members
+      .map((item, index) => ({ ...item, rank: index + 1 }))
+      .filter((_, index) => index % 2 === 0);
+    const ascending = [...onlineByRank].sort((a, b) => a.total_score - b.total_score);
+    const descending = [...onlineByRank].sort((a, b) => b.total_score - a.total_score);
+    fireEvent.click(scoreButton);
+    expect(scoreButton.closest('th')).toHaveAttribute('aria-sort', 'ascending');
+    expect(memberRows(card).slice(0, 3).map((row) => [row.rank, row.member])).toEqual(
+      ascending.slice(0, 3).map((item) => [String(item.rank), item.member]),
+    );
+    expect(memberRows(card).every((row) => row.status === 'online')).toBe(true);
+    fireEvent.click(scoreButton);
+    expect(memberRows(card)[0]).toMatchObject({ rank: String(descending[0].rank), member: descending[0].member });
+    expect(memberRows(card)[0].rank).not.toBe('1');
+  });
+
+  it('disables the online filter when no online booleans exist and never paints unknown members offline', async () => {
+    const { host } = leaderboardFixture(3, () => undefined);
+    mockHost(host);
+    renderMonitorIsolated('/monitor?tab=leaderboard');
+
+    expect(await screen.findByText('member-01')).toBeInTheDocument();
+    const card = leaderboardCard();
+    const onlyOnline = within(card).getByRole('button', { name: '只看在线' });
+    expect(onlyOnline).toBeDisabled();
+    expect(onlyOnline).toHaveAttribute('aria-pressed', 'false');
+    expect(onlyOnline).toHaveAttribute('title', '实时在线状态暂不可用');
+    expect(within(card).queryByText(/当前在线/)).toBeNull();
+    expect(within(card).getByText('实时在线状态暂不可用')).toBeInTheDocument();
+    expect(memberRows(card).map((row) => row.rank)).toEqual(['1', '2', '3']);
+    expect(memberRows(card).every((row) => row.status === null)).toBe(true);
+    fireEvent.click(onlyOnline);
+    expect(memberRows(card)).toHaveLength(3);
+    expect(onlyOnline).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('hides the online-status-unavailable note until the leaderboard finishes loading', async () => {
+    const { host } = leaderboardFixture(2, () => undefined);
+    const { fetchMock } = mockHost(host);
+    let releaseLeaderboard = () => {};
+    const leaderboardGate = new Promise<void>((resolve) => {
+      releaseLeaderboard = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).endsWith('/api/leaderboard')) await leaderboardGate;
+        return fetchMock(input, init);
+      }),
+    );
+
+    renderMonitorIsolated('/monitor?tab=leaderboard');
+    const card = await screen.findByRole('heading', { name: '贡献者排行榜' }).then((heading) => heading.closest('section') as HTMLElement);
+    expect(card.querySelector('.data-table-skeleton')).not.toBeNull();
+    expect(within(card).queryByText('实时在线状态暂不可用')).toBeNull();
+
+    await act(async () => {
+      releaseLeaderboard();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(await screen.findByText('member-01')).toBeInTheDocument();
+    expect(within(card).getByText('实时在线状态暂不可用')).toBeInTheDocument();
+  });
+
+  it('counts only true booleans and keeps undefined presence unknown in a mixed snapshot', async () => {
+    const { host } = leaderboardFixture(4, (index) => [true, false, undefined, true][index]);
+    mockHost(host);
+    renderMonitorIsolated('/monitor?tab=leaderboard');
+
+    expect(await screen.findByText('member-01')).toBeInTheDocument();
+    const card = leaderboardCard();
+    expect(within(card).getByText('当前在线 2 人')).toBeInTheDocument();
+    expect(memberRows(card).map((row) => row.status)).toEqual(['online', 'offline', null, 'online']);
+    fireEvent.click(within(card).getByRole('button', { name: '只看在线' }));
+    expect(memberRows(card).map((row) => [row.rank, row.member, row.status])).toEqual([
+      ['1', 'member-01', 'online'],
+      ['4', 'member-04', 'online'],
+    ]);
+  });
+
+  it('shows a clear empty state when no leaderboard member is online', async () => {
+    const { host } = leaderboardFixture(3, () => false);
+    mockHost(host);
+    renderMonitorIsolated('/monitor?tab=leaderboard');
+
+    expect(await screen.findByText('member-01')).toBeInTheDocument();
+    const card = leaderboardCard();
+    expect(within(card).getByText('当前在线 0 人')).toBeInTheDocument();
+    const onlyOnline = within(card).getByRole('button', { name: '只看在线' });
+    expect(onlyOnline).toBeEnabled();
+    fireEvent.click(onlyOnline);
+    expect(within(card).getByText('当前暂无在线成员')).toBeInTheDocument();
+    expect(card.querySelector('.pager')).toBeNull();
+    fireEvent.click(onlyOnline);
+    expect(memberRows(card)).toHaveLength(3);
   });
 });
 

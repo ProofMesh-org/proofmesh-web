@@ -200,7 +200,7 @@ export function TasksTab({
                 </a>
               ) : null}
               {!githubUnbound ? (
-                <Link className="button button-small" to="/join#invite">
+                <Link className="button button-small" to="/join">
                   前往接入页
                 </Link>
               ) : null}

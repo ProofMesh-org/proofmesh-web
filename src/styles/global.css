@@ -1146,6 +1146,28 @@ main:focus {
   vertical-align: 2px;
 }
 
+/* Leaderboard legend: reuse the StatusId online/offline colour tokens. */
+.leaderboard-legend li[data-status='online'] {
+  color: var(--status-online);
+}
+
+.leaderboard-legend li[data-status='offline'] {
+  color: var(--status-offline);
+}
+
+.leaderboard-legend li[data-status='online']::before {
+  background: var(--status-online);
+}
+
+.leaderboard-legend li[data-status='offline']::before {
+  background: var(--status-offline);
+}
+
+.leaderboard-legend .leaderboard-legend-count::before,
+.leaderboard-legend .leaderboard-legend-note::before {
+  display: none;
+}
+
 .verifier-detail {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

@@ -380,7 +380,7 @@ function DispatchQueueSection() {
               </a>
             ) : null}
             {!githubUnbound ? (
-              <Link className="button button-small" to="/join#invite">
+              <Link className="button button-small" to="/join">
                 使用邀请码接入
               </Link>
             ) : null}

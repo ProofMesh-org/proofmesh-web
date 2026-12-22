@@ -6,7 +6,7 @@
  *     raw `worker_id`, or unauthenticated `node_id` from verifications)
  */
 
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { paths, reads } from '@/api/endpoints';
@@ -34,6 +34,7 @@ export function LeaderboardTab({ snapshot }: { snapshot: LiveSnapshot | null }) 
   });
 
   const unauthorized = leaderboardQuery.error instanceof ApiError && leaderboardQuery.error.unauthorized;
+  const leaderboardLoading = leaderboardQuery.loading && !leaderboardQuery.data;
 
   const tokens = useMemo(() => {
     const snap = snapshot?.tokens;
@@ -62,6 +63,26 @@ export function LeaderboardTab({ snapshot }: { snapshot: LiveSnapshot | null }) 
         online: presenceByMember.get(item.member),
       })),
     [leaderboardQuery.data, presenceByMember],
+  );
+
+  const hasOnlinePresence = useMemo(
+    () => rankedMembers.some((row) => typeof row.online === 'boolean'),
+    [rankedMembers],
+  );
+  const onlineCount = useMemo(
+    () => rankedMembers.filter((row) => row.online === true).length,
+    [rankedMembers],
+  );
+  const [onlineOnly, setOnlineOnly] = useState(false);
+
+  useEffect(() => {
+    if (!hasOnlinePresence) setOnlineOnly(false);
+  }, [hasOnlinePresence]);
+
+  const onlineFilterActive = onlineOnly && hasOnlinePresence;
+  const visibleMembers = useMemo(
+    () => (onlineFilterActive ? rankedMembers.filter((row) => row.online === true) : rankedMembers),
+    [rankedMembers, onlineFilterActive],
   );
 
   const memberColumns = useMemo<Array<DataColumn<RankedMember>>>(
@@ -323,6 +344,17 @@ export function LeaderboardTab({ snapshot }: { snapshot: LiveSnapshot | null }) 
           <div>
             <h2 id="member-leaderboard-heading">贡献者排行榜</h2>
             <p className="section-intro">基于已验证叶子、采纳拆解与协助交接计算的规范成员贡献。</p>
+            {!unauthorized && !leaderboardQuery.error ? (
+              <ul className="legend leaderboard-legend" aria-label="在线状态图例">
+                <li data-status="online">绿色 = 在线</li>
+                <li data-status="offline">红色 = 离线</li>
+                {hasOnlinePresence ? (
+                  <li className="leaderboard-legend-count">当前在线 {formatInteger(onlineCount)} 人</li>
+                ) : !leaderboardLoading ? (
+                  <li className="leaderboard-legend-note">实时在线状态暂不可用</li>
+                ) : null}
+              </ul>
+            ) : null}
           </div>
           {leaderboardQuery.data ? (
             <span className="card-meta">
@@ -349,7 +381,7 @@ export function LeaderboardTab({ snapshot }: { snapshot: LiveSnapshot | null }) 
                 </a>
               ) : null}
               {!githubUnbound ? (
-                <Link className="button button-small" to="/join#invite">
+                <Link className="button button-small" to="/join">
                   前往接入页
                 </Link>
               ) : null}
@@ -365,15 +397,34 @@ export function LeaderboardTab({ snapshot }: { snapshot: LiveSnapshot | null }) 
         ) : (
           <>
             <DataTable
-              rows={rankedMembers}
+              rows={visibleMembers}
               columns={memberColumns}
               rowKey={(row) => row.member}
               label="贡献者排行榜"
               searchable
               searchPlaceholder="搜索成员…"
-              loading={leaderboardQuery.loading && !leaderboardQuery.data}
+              loading={leaderboardLoading}
               pageSize={10}
-              empty="暂无成员排行数据"
+              filterKey={onlineFilterActive ? 'online' : 'all'}
+              empty={
+                onlineFilterActive
+                  ? onlineCount === 0
+                    ? '当前暂无在线成员'
+                    : '未找到符合条件的在线成员'
+                  : '暂无成员排行数据'
+              }
+              toolbar={
+                <button
+                  type="button"
+                  className="filter-pill"
+                  aria-pressed={onlineFilterActive}
+                  disabled={!hasOnlinePresence}
+                  title={hasOnlinePresence ? undefined : '实时在线状态暂不可用'}
+                  onClick={() => setOnlineOnly((current) => !current)}
+                >
+                  只看在线
+                </button>
+              }
             />
             {leaderboardQuery.data?.scoring_formula ? (
               <details className="formula-details">
