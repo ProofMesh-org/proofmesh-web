@@ -1,6 +1,6 @@
 {
   "name": "proofmesh-web",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "private": true,
   "type": "module",
   "description": "ProofMesh web front end: landing page, one-click onboarding and cluster monitor",
