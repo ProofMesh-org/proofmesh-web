@@ -9,7 +9,7 @@
  * Write panels are only rendered for bound non-verifier members; anonymous and
  * unbound visitors stay strictly read-only. */
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
@@ -380,6 +380,9 @@ export function WorkActionControls({
   const [inputFingerprint, setInputFingerprint] = useState('');
   const [evidenceLevel, setEvidenceLevel] = useState('numerical');
   const [content, setContent] = useState('');
+  const autoFilledConfigRef = useRef(false);
+  const autoFilledFingerprintRef = useRef(false);
+  const autoFilledEvidenceRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<SubmitProjectDeliveryResult | null>(null);
@@ -413,17 +416,39 @@ export function WorkActionControls({
 
   const handleContentChange = (next: string) => {
     setContent(next);
+    let extracted = false;
     try {
       const parsed = JSON.parse(next) as Record<string, unknown>;
       if (parsed && typeof parsed === 'object' && typeof parsed.config_sha256 === 'string' && SHA256_RE.test(parsed.config_sha256)) {
         setConfigSha(parsed.config_sha256);
         setInputFingerprint(`sha256:${parsed.config_sha256}`);
+        extracted = true;
+        autoFilledConfigRef.current = true;
+        autoFilledFingerprintRef.current = true;
         if (typeof parsed.proof_status === 'string' && parsed.proof_status.trim()) {
           setEvidenceLevel(parsed.proof_status.trim());
+          autoFilledEvidenceRef.current = true;
+        } else if (autoFilledEvidenceRef.current) {
+          setEvidenceLevel('numerical');
+          autoFilledEvidenceRef.current = false;
         }
       }
     } catch {
       /* Allow arbitrary UTF-8 report text or partial JSON while typing. */
+    }
+    if (!extracted) {
+      if (autoFilledConfigRef.current) {
+        setConfigSha('');
+        autoFilledConfigRef.current = false;
+      }
+      if (autoFilledFingerprintRef.current) {
+        setInputFingerprint('');
+        autoFilledFingerprintRef.current = false;
+      }
+      if (autoFilledEvidenceRef.current) {
+        setEvidenceLevel('numerical');
+        autoFilledEvidenceRef.current = false;
+      }
     }
   };
 
@@ -516,7 +541,7 @@ export function WorkActionControls({
           {submitError ? <p role="alert" className="notice">{submitError}</p> : null}
           <div className="field">
             <label className="field-label" htmlFor="delivery-content">
-              报告正文（粘贴 pm-parity-lab 11 键 JSON 摘要时会自动提取 config_sha256 与 input_fingerprint）
+              报告正文（粘贴 pm-parity-lab 11 键 JSON 摘要时会自动提取配置摘要、输入指纹和证据等级；正文修改后请复核这些值）
             </label>
             <textarea
               id="delivery-content"
@@ -548,7 +573,10 @@ export function WorkActionControls({
                 id="delivery-evidence"
                 className="input"
                 value={evidenceLevel}
-                onChange={(event) => setEvidenceLevel(event.target.value)}
+                onChange={(event) => {
+                  autoFilledEvidenceRef.current = false;
+                  setEvidenceLevel(event.target.value);
+                }}
                 required
               />
             </div>
@@ -568,7 +596,10 @@ export function WorkActionControls({
                 id="delivery-config-sha"
                 className="input"
                 value={configSha}
-                onChange={(event) => setConfigSha(event.target.value)}
+                onChange={(event) => {
+                  autoFilledConfigRef.current = false;
+                  setConfigSha(event.target.value);
+                }}
                 required
               />
             </div>
@@ -579,7 +610,10 @@ export function WorkActionControls({
               id="delivery-fingerprint"
               className="input"
               value={inputFingerprint}
-              onChange={(event) => setInputFingerprint(event.target.value)}
+              onChange={(event) => {
+                autoFilledFingerprintRef.current = false;
+                setInputFingerprint(event.target.value);
+              }}
               placeholder="sha256:<config_sha256>"
               required
             />
@@ -606,9 +640,11 @@ export function DeliveryReviewControls({
 }) {
   const session = useSession();
   const [note, setNote] = useState('');
+  const [acceptanceConfirmed, setAcceptanceConfirmed] = useState(false);
   const [busyDecision, setBusyDecision] = useState<ProjectDeliveryReviewDecision | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const approvalNote = note.trim() || '已核对报告摘要与参数，允许下游引用。';
 
   if (!isBoundMember(session) || delivery.review_status !== 'pending') return null;
 
@@ -627,6 +663,14 @@ export function DeliveryReviewControls({
 
   const decide = async (decision: ProjectDeliveryReviewDecision) => {
     if (busyDecision) return;
+    if (decision === 'accepted' && !acceptanceConfirmed) {
+      setError('请先确认已查看报告原文，并确认下面显示的通过声明。');
+      return;
+    }
+    if (decision === 'needs_revision' && !note.trim()) {
+      setError('退修时请填写具体原因。');
+      return;
+    }
     setBusyDecision(decision);
     setError(null);
     setNotice(null);
@@ -638,7 +682,7 @@ export function DeliveryReviewControls({
         {
           version: delivery.version,
           decision,
-          note: note.trim() || (decision === 'accepted' ? '已核对报告摘要与参数，允许下游引用。' : '需要补充或修订后重新提交。'),
+          note: decision === 'accepted' ? approvalNote : note.trim(),
         },
       );
       setNotice(`复核已记录：${result.review_status}（复核者 ${result.reviewer_id}）。`);
@@ -666,15 +710,29 @@ export function DeliveryReviewControls({
           className="input"
           rows={3}
           value={note}
-          onChange={(event) => setNote(event.target.value)}
-          placeholder="记录三摘要核对结论或退修原因…"
+          onChange={(event) => {
+            setNote(event.target.value);
+            setAcceptanceConfirmed(false);
+          }}
+          placeholder="通过时可补充核对结论；退修时必须填写具体原因。"
         />
       </div>
+      <label className="field">
+        <span className="cluster">
+          <input
+            type="checkbox"
+            checked={acceptanceConfirmed}
+            onChange={(event) => setAcceptanceConfirmed(event.target.checked)}
+          />
+          我已查看上方报告原文，并确认提交以下通过声明
+        </span>
+      </label>
+      <p className="hint">通过声明：{approvalNote}</p>
       <div className="cluster">
         <button
           type="button"
           className="button button-small button-primary"
-          disabled={busyDecision !== null}
+          disabled={busyDecision !== null || !acceptanceConfirmed}
           onClick={() => void decide('accepted')}
         >
           {busyDecision === 'accepted' ? '提交中…' : '通过（accepted）'}
@@ -682,7 +740,7 @@ export function DeliveryReviewControls({
         <button
           type="button"
           className="button button-small"
-          disabled={busyDecision !== null}
+          disabled={busyDecision !== null || !note.trim()}
           onClick={() => void decide('needs_revision')}
         >
           {busyDecision === 'needs_revision' ? '提交中…' : '退修（needs_revision）'}

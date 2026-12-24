@@ -521,11 +521,11 @@ export function DeliveryDetailView({ projectId, deliveryId }: { projectId: strin
         <dd><code>{data.config_sha256}</code></dd>
       </dl>
       <VerificationGuide />
-      <DeliveryReviewControls delivery={data} onReviewed={refresh} />
       <section className="stack project-detail-section" data-gap="xs">
         <h3>报告原文</h3>
         <pre className="project-delivery-content">{data.content}</pre>
       </section>
+      <DeliveryReviewControls key={JSON.stringify([data.delivery_id, data.version, data.content_sha256])} delivery={data} onReviewed={refresh} />
     </article>
   );
 }

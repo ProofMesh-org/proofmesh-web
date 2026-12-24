@@ -8,7 +8,7 @@
  * a one-click GitHub login / member binding guide instead. */
 
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { projectApi } from '@/api/config';
 import { paths } from '@/api/endpoints';
@@ -363,6 +363,7 @@ function ProjectResourceDetail({
   workId?: string;
   deliveryId?: string;
 }) {
+  const { state } = useLocation();
   const session = useSession();
   const parityLab = isParityLabProject(projectId);
   const projectQuery = useQuery<ProjectDetail>({
@@ -384,14 +385,14 @@ function ProjectResourceDetail({
           <h1>{parityLab ? PARITY_LAB_NAV_LABEL : '研究项目'}</h1>
           {project ? (
             <p className="hint">
-              <Link to={`/projects/${encodeURIComponent(project.project_id)}`}>{project.title}</Link>
+              <Link state={state} to={`/projects/${encodeURIComponent(project.project_id)}`}>{project.title}</Link>
               {' '}<VisibilityBadge visibility={project.visibility} />
             </p>
           ) : null}
         </div>
         <div className="cluster">
           <Link className="button button-small" to="/projects">全部项目</Link>
-          <Link className="button button-small" to={`/projects/${encodeURIComponent(projectId)}`}>
+          <Link className="button button-small" state={state} to={`/projects/${encodeURIComponent(projectId)}`}>
             {parityLab ? `返回 ${PARITY_LAB_NAV_LABEL}` : '返回项目'}
           </Link>
         </div>
