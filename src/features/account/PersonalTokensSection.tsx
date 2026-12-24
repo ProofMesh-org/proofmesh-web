@@ -111,6 +111,11 @@ export function PersonalTokensSection({
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (creating) return;
+    if (createdPat) {
+      setFormError('请先确认已保存当前令牌明文，再签发下一枚令牌。');
+      return;
+    }
     const trimmedLabel = label.trim();
     if (utf8ByteLength(trimmedLabel) > MAX_LABEL_BYTES) {
       setFormError(`备注长度不能超过 ${MAX_LABEL_BYTES} 字节。`);
@@ -160,7 +165,7 @@ export function PersonalTokensSection({
       const descriptor = pat.label ? `「${pat.label}」（${pat.token_hint}）` : pat.token_hint;
       const ok = await confirm({
         title: '吊销个人访问令牌',
-        body: `确定吊销令牌 ${descriptor} 吗？吊销后使用该令牌的 CLI / 脚本 / 节点将立即失效；你当前的网页登录会话不受影响。`,
+        body: `确定吊销令牌 ${descriptor}（ID ${pat.token_id}，最近使用：${pat.last_used_at ? formatTimestamp(pat.last_used_at) : '尚未使用'}）吗？吊销后使用该令牌的 CLI / 脚本 / 节点将立即失效；你当前的网页登录会话不受影响。`,
         confirmLabel: '确认吊销',
         cancelLabel: '取消',
         tone: 'danger',
@@ -195,18 +200,29 @@ export function PersonalTokensSection({
           <div className="account-device-name">
             <span className="mono">{row.token_hint}</span>
             <span className="account-device-id">{row.token_id}</span>
+            <span className="account-mobile-detail">
+              {row.label ? `${row.label} · ` : ''}{(row.roles.length ? row.roles : [row.role]).join('、')}
+            </span>
+            <span className="account-mobile-detail">最近使用：{row.last_used_at ? formatTimestamp(row.last_used_at) : '尚未使用'}</span>
+            <details className="account-mobile-detail">
+              <summary>时间详情</summary>
+              <div>创建于 {formatTimestamp(row.created_at)}</div>
+              <div>{row.expires_at ? `到期于 ${formatTimestamp(row.expires_at)}` : '永不过期'}</div>
+            </details>
           </div>
         ),
       },
       {
         key: 'label',
         header: '备注',
+        hideOnMobile: true,
         sortValue: (row) => row.label,
         render: (row) => (row.label ? row.label : <span className="muted">—</span>),
       },
       {
         key: 'roles',
         header: '角色',
+        hideOnMobile: true,
         render: (row) => (
           <div className="account-status-badges">
             {(row.roles.length > 0 ? row.roles : [row.role]).map((role) => (
@@ -382,7 +398,7 @@ export function PersonalTokensSection({
             ) : null}
 
             <div className="account-pat-form-actions">
-              <button type="submit" className="button button-primary" disabled={creating}>
+              <button type="submit" className="button button-primary" disabled={creating || createdPat !== null}>
                 {creating ? '签发中…' : '签发个人令牌'}
               </button>
             </div>

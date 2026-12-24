@@ -477,6 +477,10 @@
   font-size: 11.5px;
 }
 
+.account-mobile-detail {
+  display: none;
+}
+
 /* Onboarding (Invite Join + Legacy Token Bind) & Disclosure. */
 
 .account-onboarding-card {
@@ -623,6 +627,16 @@
 /* Responsive adjustments. */
 
 @media (max-width: 560px) {
+  .account-device-name {
+    overflow-wrap: anywhere;
+  }
+
+  .account-mobile-detail {
+    display: block;
+    color: var(--subtle);
+    font-size: 0.82rem;
+    margin-top: 2px;
+  }
   .account-disclosure-summary {
     padding: 16px 20px;
   }

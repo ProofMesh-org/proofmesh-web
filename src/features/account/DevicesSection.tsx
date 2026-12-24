@@ -23,7 +23,7 @@ export function DevicesSection({ devices, onAccountUpdated, onRefresh }: Devices
     async (device: AccountDevice) => {
       const ok = await confirm({
         title: '撤销设备授权',
-        body: `确定撤销设备「${device.name}」（角色：${device.role}）的授权吗？撤销后该设备将立即失去访问权限，需要重新授权。`,
+        body: `确定撤销设备「${device.name}」（ID ${device.id}，角色：${device.role}，最近活跃：${formatTimestamp(device.last_used_at)}）的授权吗？撤销后该设备将立即失去访问权限，需要重新授权。`,
         confirmLabel: '确认撤销',
         cancelLabel: '取消',
         tone: 'danger',
@@ -55,6 +55,8 @@ export function DevicesSection({ devices, onAccountUpdated, onRefresh }: Devices
           <div className="account-device-name">
             <span>{row.name}</span>
             <span className="account-device-id">ID {row.id}</span>
+            <span className="account-mobile-detail">最近活跃：{formatTimestamp(row.last_used_at)}</span>
+            <span className="account-mobile-detail">授权时间：{formatTimestamp(row.created_at)}</span>
           </div>
         ),
       },
