@@ -324,7 +324,7 @@ describe('monitor page', () => {
     });
   });
 
-  it('keeps a visited tab mounted so its child query is not restarted on return', async () => {
+  it('keeps a visited tab mounted and revalidates its leaderboard on return', async () => {
     const host = mockHost(
       authenticatedHost(
         { body: sampleSnapshot() },
@@ -339,19 +339,17 @@ describe('monitor page', () => {
     await screen.findByText('2,251');
 
     fireEvent.click(screen.getByRole('tab', { name: '排行榜与动态' }));
-    await screen.findByRole('heading', { name: '贡献者排行榜' });
+    const heading = await screen.findByRole('heading', { name: '贡献者排行榜' });
     await waitFor(() =>
       expect(host.calls.filter((call) => call.path === '/api/leaderboard')).toHaveLength(1),
     );
 
     fireEvent.click(screen.getByRole('tab', { name: '集群总览' }));
     fireEvent.click(screen.getByRole('tab', { name: '排行榜与动态' }));
-    expect(screen.getByRole('heading', { name: '贡献者排行榜' })).toBeInTheDocument();
-    expect(host.calls.filter((call) => call.path === '/api/leaderboard')).toHaveLength(1);
-
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    expect(screen.getByRole('heading', { name: '贡献者排行榜' })).toBe(heading);
+    await waitFor(() =>
+      expect(host.calls.filter((call) => call.path === '/api/leaderboard')).toHaveLength(2),
+    );
   });
 });
 

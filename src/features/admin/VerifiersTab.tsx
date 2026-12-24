@@ -212,6 +212,11 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
     setCooldownError('');
   };
 
+  const cooldownTarget = cooldownScope === 'member'
+    ? `成员 ${modalWorker?.member_id} 的所有节点`
+    : `节点 ${modalWorker?.worker_id ?? ''}`;
+  const cooldownAction = modalWorker && isCooling(modalWorker) ? '解除冷静期' : '设置冷静期';
+
   const submitCooldown = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!modalWorker || cooldownBusy) return;
@@ -241,8 +246,8 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
       });
       toast.show(
         cooling
-          ? `已解除 ${modalWorker.worker_id} 的冷静期`
-          : `已为 ${modalWorker.worker_id} 设置 ${durationSeconds} 秒冷静期`,
+          ? `已解除冷静期 · ${cooldownTarget}`
+          : `已设置 ${durationSeconds} 秒冷静期 · ${cooldownTarget}`,
         { tone: 'success' },
       );
       setModalWorker(null);
@@ -583,7 +588,7 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
       <Modal
         open={Boolean(modalWorker)}
         onClose={closeCooldownModal}
-        title={modalWorker && isCooling(modalWorker) ? `解除冷静期 · ${modalWorker.worker_id}` : `设置冷静期 · ${modalWorker?.worker_id ?? ''}`}
+        title={<span className="admin-cooldown-label">{cooldownAction} · {cooldownTarget}</span>}
         size="sm"
         footer={
           <>
@@ -593,10 +598,10 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
             <button
               type="submit"
               form="admin-cooldown-form"
-              className={`button button-small ${modalWorker && isCooling(modalWorker) ? 'button-primary' : 'button-danger'}`}
+              className={`button button-small admin-cooldown-label ${modalWorker && isCooling(modalWorker) ? 'button-primary' : 'button-danger'}`}
               disabled={cooldownBusy}
             >
-              {cooldownBusy ? '提交中…' : modalWorker && isCooling(modalWorker) ? '确认解除' : '确认设置冷静期'}
+              {cooldownBusy ? '提交中…' : `确认${cooldownAction} · ${cooldownTarget}`}
             </button>
           </>
         }
@@ -629,7 +634,7 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
                 onChange={(event) => setCooldownScope(event.target.value as 'worker' | 'member')}
               >
                 <option value="worker">worker（仅此验证节点）</option>
-                <option value="member">member（该成员名下所有节点）</option>
+                <option value="member" disabled={!modalWorker.member_id}>member（该成员名下所有节点）</option>
               </select>
             </label>
 

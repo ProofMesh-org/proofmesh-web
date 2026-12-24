@@ -9,13 +9,14 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
-import { hasVerifierPool } from '@/api/config';
+import { hasVerifierPool, POLL_INTERVAL_MS } from '@/api/config';
 import { paths, reads } from '@/api/endpoints';
 import type { LiveSnapshot } from '@/api/live';
 import type { DispatchQueue, ModelCatalog, PoolWorker, QueueItem, VerifierPool } from '@/api/types';
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { formatInteger, formatMillis, formatSolvabilityTag } from '@/core/format';
 import { EMPTY_VERIFIER_POOL_HINT, verifierPoolStats } from '@/core/verifierPool';
+import { QueryTime } from './QueryTime';
 import { useQuery } from '@/core/hooks';
 import { githubBindingState, useSession } from '@/core/session';
 import { hardwareSummary, solvabilityTagTone, tierTone } from './types';
@@ -58,20 +59,20 @@ function QueueDependencyStatus({ row }: { row: QueueItem }) {
   );
 }
 
-export function ModelsTab({ snapshot }: { snapshot: LiveSnapshot | null }) {
+export function ModelsTab({ snapshot, active }: { snapshot: LiveSnapshot | null; active: boolean }) {
   const { bootstrap, bootstrapReady } = useSession();
   return (
     <div className="tab-section">
-      <ModelTiersSection snapshot={snapshot} />
-      <DispatchQueueSection />
-      {bootstrapReady && hasVerifierPool(bootstrap) && <VerifierHealthSection snapshot={snapshot} />}
+      <ModelTiersSection snapshot={snapshot} active={active} />
+      <DispatchQueueSection active={active} />
+      {bootstrapReady && hasVerifierPool(bootstrap) && <VerifierHealthSection snapshot={snapshot} active={active} />}
     </div>
   );
 }
 
 /* ----------------------------- 1. model tiers ----------------------------- */
 
-function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
+function ModelTiersSection({ snapshot, active }: { snapshot: LiveSnapshot | null; active: boolean }) {
   const { client, authEpoch } = useSession();
   const [modelInput, setModelInput] = useState('');
   const [lookupResult, setLookupResult] = useState<ModelCatalog['classification'] | null>(null);
@@ -80,6 +81,7 @@ function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
 
   const catalogQuery = useQuery<ModelCatalog>({
     key: `monitor-model-tiers:${authEpoch}`,
+    enabled: active,
     fetcher: (signal) => reads.modelTiers(client, undefined, signal),
   });
 
@@ -147,6 +149,7 @@ function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
       <div className="section-head">
         <div>
           <h2 id="model-tiers-heading">模型分级指南</h2>
+          <QueryTime updatedAt={catalogQuery.updatedAt} />
           <p className="section-intro">按模型数学能力划分档位，用于节点路由与骨架补全调度。</p>
         </div>
         {tiersView.sources.length ? (
@@ -266,7 +269,7 @@ function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
 
 /* ---------------------------- 2. dispatch queue --------------------------- */
 
-function DispatchQueueSection() {
+function DispatchQueueSection({ active }: { active: boolean }) {
   const { client, connected, authEpoch, bootstrap } = useSession();
   const navigate = useNavigate();
   const [draftModel, setDraftModel] = useState('');
@@ -278,7 +281,8 @@ function DispatchQueueSection() {
 
   const queueQuery = useQuery<DispatchQueue>({
     key: `monitor-dispatch:${authEpoch}:${appliedModel}:${readyOnly ? '1' : '0'}`,
-    enabled: canQuery,
+    enabled: active && canQuery,
+    interval: POLL_INTERVAL_MS,
     fetcher: (signal) =>
       reads.dispatchQueue(
         client,
@@ -353,6 +357,7 @@ function DispatchQueueSection() {
       <div className="section-head">
         <div>
           <h2 id="dispatch-queue-heading">调度队列</h2>
+          <QueryTime updatedAt={queueQuery.updatedAt} />
           <p className="section-intro">按调用方模型档位与依赖就绪状态预览当前可认领节点。</p>
         </div>
         {queueQuery.data ? (
@@ -498,12 +503,13 @@ function orderWorkersByDefault(workers: PoolWorker[]): PoolWorker[] {
     .map(({ worker }) => worker);
 }
 
-function VerifierHealthSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
+function VerifierHealthSection({ snapshot, active }: { snapshot: LiveSnapshot | null; active: boolean }) {
   const { client, connected, authEpoch } = useSession();
 
   const poolQuery = useQuery<VerifierPool>({
     key: `monitor-verifiers:${authEpoch}:${connected ? 'auth' : 'anon'}`,
-    enabled: connected,
+    enabled: active && connected,
+    interval: POLL_INTERVAL_MS,
     fetcher: (signal) => reads.verifiers(client, signal),
   });
 
@@ -600,6 +606,7 @@ function VerifierHealthSection({ snapshot }: { snapshot: LiveSnapshot | null }) 
       <div className="section-head">
         <div>
           <h2 id="verifier-health-heading">验证集群健康摘要</h2>
+          <QueryTime updatedAt={poolQuery.updatedAt} />
           <p className="section-intro">
             展示验证节点池的聚合吞吐与节点健康状态；未登录公共视图不公开节点原始标识符。
           </p>

@@ -10,7 +10,7 @@ export interface SubTab<T extends string> {
 export interface SubTabsProps<T extends string> {
   tabs: Array<SubTab<T>>;
   value: T;
-  onChange: (id: T) => void;
+  onChange: (id: T, replace?: boolean) => void;
   /** Accessible name of the tablist. */
   label: string;
   /** Pass the same prefix to `subTabPanelProps` to link tabs and panels (sets aria-controls). */
@@ -68,7 +68,7 @@ export function SubTabs<T extends string>({
     }
     event.preventDefault();
     buttons.current[next]?.focus();
-    if (tabs[next].id !== value) onChange(tabs[next].id);
+    if (tabs[next].id !== value) onChange(tabs[next].id, true);
   };
 
   return (

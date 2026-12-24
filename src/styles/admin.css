@@ -37,6 +37,17 @@
   min-width: 0;
 }
 
+.admin-cooldown-label {
+  overflow-wrap: anywhere;
+}
+
+.button.admin-cooldown-label {
+  white-space: normal;
+  height: auto;
+  min-height: 34px;
+  padding-block: 6px;
+}
+
 /* Permission / 403 gate */
 
 .admin-gate {

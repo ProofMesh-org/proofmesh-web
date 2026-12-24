@@ -25,6 +25,7 @@ import type {
 import { Badge, DataTable, useConfirm, useToast, type DataColumn } from '@/components/ui';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
+import { useSettingDraft, useUnsavedDraft } from './configDrafts';
 import {
   formatSettingValue,
   formatTimestamp,
@@ -161,6 +162,7 @@ function isConfigSnapshot(data: AdminSettingsResponse | null | undefined): boole
 }
 
 export interface ConfigTabProps {
+  active?: boolean;
   overview: AdminOverview | null;
   /** True once the overview request has settled (data or error). */
   overviewReady: boolean;
@@ -168,7 +170,7 @@ export interface ConfigTabProps {
   onRefreshOverview: () => void;
 }
 
-export function ConfigTab({ overview, overviewReady, overviewError, onRefreshOverview }: ConfigTabProps) {
+export function ConfigTab({ active = true, overview, overviewReady, overviewError, onRefreshOverview }: ConfigTabProps) {
   const { client, authEpoch } = useSession();
 
   /* Track which authEpoch a payload was fetched for. `useQuery` keeps the previous
@@ -179,6 +181,7 @@ export function ConfigTab({ overview, overviewReady, overviewError, onRefreshOve
 
   const siteNoticesQuery = useQuery<SiteNoticesResponse>({
     key: `admin-site-notices:${authEpoch}`,
+    enabled: active,
     fetcher: (signal) => {
       siteDataEpochRef.current = authEpoch;
       return reads.siteNotices(client, signal);
@@ -187,6 +190,7 @@ export function ConfigTab({ overview, overviewReady, overviewError, onRefreshOve
 
   const settingsQuery = useQuery<AdminSettingsResponse>({
     key: `admin-settings:${authEpoch}`,
+    enabled: active,
     fetcher: (signal) => reads.adminSettings(client, signal),
   });
 
@@ -392,6 +396,11 @@ function NoticesSection({
   const [revokingId, setRevokingId] = useState<number | null>(null);
   const requestKeyRef = useRef('');
 
+  useUnsavedDraft(Boolean(
+    body || taskId || startsAt || expiresAt || deadline || isPublic ||
+    audience !== 'human' || level !== 'info' || action !== 'inform'
+  ));
+
   const scheduling = action !== 'inform';
 
   useEffect(() => {
@@ -431,6 +440,10 @@ function NoticesSection({
         body: trimmedBody,
         request_key: requestKeyRef.current,
       });
+      toast.show('站点公告已发布', { tone: 'success' });
+      onChanged();
+      // Editing during the request invalidates its key. Keep the newer draft.
+      if (!requestKeyRef.current) return;
       requestKeyRef.current = '';
       setAudience('human');
       setIsPublic(false);
@@ -441,8 +454,6 @@ function NoticesSection({
       setExpiresAt('');
       setDeadline('');
       setBody('');
-      toast.show('站点公告已发布', { tone: 'success' });
-      onChanged();
     } catch (err) {
       const msg = errorMessage(err);
       setFormError(msg);
@@ -787,25 +798,15 @@ function VersionedSettingCardBody({
   const formatDraft = (val: unknown): string | boolean =>
     isBool ? Boolean(val) : isJson ? JSON.stringify(val, null, 2) : String(val ?? '');
 
-  const baselineKey = `${entry.version ?? ''}:${JSON.stringify(entry.value)}`;
-  const [syncedKey, setSyncedKey] = useState(baselineKey);
-  const [draft, setDraft] = useState<string | boolean>(() => formatDraft(entry.value));
-  const [dirty, setDirty] = useState(false);
+  const { draft, expected, setDraft, resetDraft } = useSettingDraft(
+    formatDraft(entry.value),
+    typeof entry.version === 'number' ? entry.version : entry.value,
+  );
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  if (baselineKey !== syncedKey) {
-    setSyncedKey(baselineKey);
-    if (!dirty && !busy) {
-      setDraft(formatDraft(entry.value));
-      setConflict(null);
-    }
-  }
-
   const meta = SETTING_LABELS[settingKey];
-  const expected = typeof entry.version === 'number' ? entry.version : entry.value;
-
   const writeValue = async (value: unknown) => {
     if (busy) return;
     setBusy(true);
@@ -813,7 +814,7 @@ function VersionedSettingCardBody({
     setConflict(null);
     try {
       await commands.updateSetting(client, { key: settingKey, expected, value });
-      setDirty(false);
+      resetDraft();
       toast.show(`${meta?.label ?? settingKey} 已更新`, { tone: 'success' });
       onSaved();
     } catch (err) {
@@ -856,8 +857,7 @@ function VersionedSettingCardBody({
   };
 
   const handleReload = () => {
-    setDirty(false);
-    setDraft(formatDraft(entry.value));
+    resetDraft();
     setConflict(null);
     setLocalError(null);
     onReload();
@@ -901,10 +901,7 @@ function VersionedSettingCardBody({
               className="switch"
               disabled={busy}
               checked={Boolean(draft)}
-              onChange={(event) => {
-                setDirty(true);
-                setDraft(event.target.checked);
-              }}
+              onChange={(event) => setDraft(event.target.checked)}
             />
             <span>{Boolean(draft) ? '开启' : '关闭'}</span>
           </label>
@@ -915,10 +912,7 @@ function VersionedSettingCardBody({
             rows={4}
             disabled={busy}
             value={String(draft)}
-            onChange={(event) => {
-              setDirty(true);
-              setDraft(event.target.value);
-            }}
+            onChange={(event) => setDraft(event.target.value)}
           />
         ) : (
           <input
@@ -927,10 +921,7 @@ function VersionedSettingCardBody({
             className="input"
             disabled={busy}
             value={String(draft)}
-            onChange={(event) => {
-              setDirty(true);
-              setDraft(event.target.value);
-            }}
+            onChange={(event) => setDraft(event.target.value)}
           />
         )}
 
@@ -948,10 +939,7 @@ function VersionedSettingCardBody({
             type="button"
             className="button button-small button-quiet"
             disabled={busy || !entry.overridden}
-            onClick={() => {
-              setDirty(false);
-              void writeValue(null);
-            }}
+            onClick={() => void writeValue(null)}
           >
             恢复启动值
           </button>
@@ -978,24 +966,13 @@ function ControlSettingCard({
   const formatDraft = (val: unknown): string | boolean =>
     control.boolean ? Boolean(val) : control.json ? JSON.stringify(val, null, 2) : String(val ?? '');
 
-  const expectedToken = control.version ?? control.value;
-  const baselineKey = JSON.stringify([control.value, control.version ?? null]);
-  const [syncedKey, setSyncedKey] = useState(baselineKey);
-  const [expected, setExpected] = useState<unknown>(expectedToken);
-  const [draft, setDraft] = useState<string | boolean>(() => formatDraft(control.value));
-  const [dirty, setDirty] = useState(false);
+  const { draft, expected, setDraft, resetDraft } = useSettingDraft(
+    formatDraft(control.value),
+    control.version ?? control.value,
+  );
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
-
-  if (baselineKey !== syncedKey) {
-    setSyncedKey(baselineKey);
-    if (!dirty && !busy) {
-      setExpected(expectedToken);
-      setDraft(formatDraft(control.value));
-      setConflict(null);
-    }
-  }
 
   const writeValue = async (value: unknown) => {
     if (busy) return;
@@ -1004,7 +981,7 @@ function ControlSettingCard({
     setConflict(null);
     try {
       await commands.updateSetting(client, { key: control.key, expected, value });
-      setDirty(false);
+      resetDraft();
       toast.show(`${control.label} 已更新`, { tone: 'success' });
       onSaved();
     } catch (err) {
@@ -1042,9 +1019,7 @@ function ControlSettingCard({
   };
 
   const handleReload = () => {
-    setDirty(false);
-    setExpected(control.value);
-    setDraft(formatDraft(control.value));
+    resetDraft();
     setConflict(null);
     setLocalError(null);
     onReload();
@@ -1082,10 +1057,7 @@ function ControlSettingCard({
             className="select"
             disabled={busy}
             value={String(draft)}
-            onChange={(event) => {
-              setDirty(true);
-              setDraft(event.target.value);
-            }}
+            onChange={(event) => setDraft(event.target.value)}
           >
             {Object.entries(control.choices).map(([val, title]) => (
               <option key={val} value={val} disabled={(control.disabled_choices ?? []).includes(val)}>
@@ -1102,10 +1074,7 @@ function ControlSettingCard({
               className="switch"
               disabled={busy}
               checked={Boolean(draft)}
-              onChange={(event) => {
-                setDirty(true);
-                setDraft(event.target.checked);
-              }}
+              onChange={(event) => setDraft(event.target.checked)}
             />
             <span>{Boolean(draft) ? '开启' : '关闭'}</span>
           </label>
@@ -1116,10 +1085,7 @@ function ControlSettingCard({
             rows={4}
             disabled={busy}
             value={String(draft)}
-            onChange={(event) => {
-              setDirty(true);
-              setDraft(event.target.value);
-            }}
+            onChange={(event) => setDraft(event.target.value)}
           />
         ) : (
           <input
@@ -1132,10 +1098,7 @@ function ControlSettingCard({
             step={control.integer ? 1 : 'any'}
             required={!control.text}
             value={String(draft)}
-            onChange={(event) => {
-              setDirty(true);
-              setDraft(event.target.value);
-            }}
+            onChange={(event) => setDraft(event.target.value)}
           />
         )}
 
@@ -1153,10 +1116,7 @@ function ControlSettingCard({
             type="button"
             className="button button-small button-quiet"
             disabled={busy || !control.overridden}
-            onClick={() => {
-              setDirty(false);
-              void writeValue(null);
-            }}
+            onClick={() => void writeValue(null)}
           >
             恢复启动值
           </button>

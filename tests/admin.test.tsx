@@ -713,7 +713,6 @@ describe('Tab 2: Invites & tokens (web#78)', () => {
 describe('Tab 3: Notices & settings (409 conflict, contract-only payloads)', () => {
   it('publishes and revokes notices, handles versioned setting 409 conflict, and never posts the retired override payload', async () => {
     let settingState = { value: true, startup: true, overridden: false, version: 0 };
-    let rejectWith409 = true;
 
     const { calls } = mockHost(
       adminBaseRoutes({
@@ -733,9 +732,7 @@ describe('Tab 3: Notices & settings (409 conflict, contract-only payloads)', () 
         'POST /api/admin/settings': (init) => {
           const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
           if (body.key === 'planner_can_create_tasks') {
-            if (rejectWith409) {
-              rejectWith409 = false;
-              settingState = { value: false, startup: true, overridden: true, version: 1 };
+            if (body.expected !== settingState.version) {
               return { status: 409, body: { error: 'setting changed; reload and retry' } };
             }
             settingState = {
@@ -780,6 +777,13 @@ describe('Tab 3: Notices & settings (409 conflict, contract-only payloads)', () 
     const settingCard = screen.getByText('planner_can_create_tasks').closest('article')!;
     const toggle = within(settingCard).getByRole('switch');
     fireEvent.click(toggle);
+    fireEvent.change(screen.getByLabelText('公告正文'), { target: { value: '未发布的通知' } });
+    fireEvent.click(screen.getByRole('tab', { name: /GitHub 团队/ }));
+    expect(await screen.findByText(/2 项未保存/)).toBeVisible();
+    settingState = { value: false, startup: true, overridden: true, version: 1 };
+    fireEvent.click(screen.getByRole('tab', { name: '公告与设置' }));
+    expect(await within(settingCard).findByText('v1')).toBeVisible();
+    expect(screen.getByLabelText('公告正文')).toHaveValue('未发布的通知');
     fireEvent.click(within(settingCard).getByRole('button', { name: '保存设置' }));
 
     await waitFor(() => {
@@ -1568,7 +1572,10 @@ describe('Tab 4: Verifiers & health events', () => {
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('冷静时长（秒）'), { target: { value: '300' } });
     fireEvent.change(within(dialog).getByLabelText('操作原因'), { target: { value: '排查 OOM' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: '确认设置冷静期' }));
+    fireEvent.change(within(dialog).getByLabelText('作用范围'), { target: { value: 'member' } });
+    expect(dialog).toHaveAccessibleName('设置冷静期 · 成员 vera 的所有节点');
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认设置冷静期 · 成员 vera 的所有节点' }));
+    expect(await screen.findByText('已设置 300 秒冷静期 · 成员 vera 的所有节点')).toBeVisible();
 
     await waitFor(() => {
       const cdCall = calls.find((c) => c.method === 'POST' && c.path === '/api/admin/verifiers/cooldown');
@@ -1576,7 +1583,7 @@ describe('Tab 4: Verifiers & health events', () => {
         worker_id: 'worker-01',
         duration_seconds: 300,
         reason: '排查 OOM',
-        scope: 'worker',
+        scope: 'member',
       });
     });
 
@@ -1584,7 +1591,7 @@ describe('Tab 4: Verifiers & health events', () => {
     const row2 = within(workersTable).getByText('worker-02').closest('tr')!;
     fireEvent.click(within(row2).getByRole('button', { name: '解除冷静期' }));
     const liftDialog = await screen.findByRole('dialog');
-    fireEvent.click(within(liftDialog).getByRole('button', { name: '确认解除' }));
+    fireEvent.click(within(liftDialog).getByRole('button', { name: '确认解除冷静期 · 节点 worker-02' }));
 
     await waitFor(() => {
       const liftCall = calls

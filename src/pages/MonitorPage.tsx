@@ -59,11 +59,11 @@ export function MonitorPage() {
     document.title = '集群监控 · ProofMesh';
   }, []);
 
-  const handleTabChange = (next: MonitorTab) => {
+  const handleTabChange = (next: MonitorTab, replace = false) => {
     const params = new URLSearchParams(searchParams);
     if (next === 'overview') params.delete('tab');
     else params.set('tab', next);
-    setSearchParams(params, { replace: true });
+    setSearchParams(params, { replace });
   };
 
   const countSnapshot = tasksQuery.data ?? summaryQuery.data ?? rankingsQuery.data;
@@ -132,9 +132,9 @@ export function MonitorPage() {
                 snapshotLoading={!tasksQuery.data && !tasksQuery.error}
               />
             ) : tab.id === 'models' ? (
-              <ModelsTab snapshot={summaryQuery.data} />
+              <ModelsTab active={isActive} snapshot={summaryQuery.data} />
             ) : (
-              <LeaderboardTab snapshot={rankingsQuery.data} />
+              <LeaderboardTab active={isActive} snapshot={rankingsQuery.data} />
             )}
           </div>
         );
@@ -163,7 +163,7 @@ function SyncStatus({
   return (
     <p className="sync-status" data-state={failed ? 'stale' : 'live'} role="status">
       <span className="pulse" aria-hidden="true" />
-      {failed ? '刷新失败，显示上次数据' : '实时'}
+      {failed ? '快照刷新失败，显示上次数据' : '集群快照'}
       <span className="dot-sep" aria-hidden="true">·</span>
       <span>更新于 {formatClock(snapshot.runtime?.server_time, true)}</span>
       <span className="dot-sep" aria-hidden="true">·</span>每 {POLL_INTERVAL_MS / 1000} 秒刷新

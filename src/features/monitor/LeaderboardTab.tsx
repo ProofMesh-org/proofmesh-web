@@ -9,12 +9,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
+import { POLL_INTERVAL_MS } from '@/api/config';
 import { paths, reads } from '@/api/endpoints';
 import type { LiveEfficiencyRow, LiveSnapshot } from '@/api/live';
 import type { CreditMember, Leaderboard } from '@/api/types';
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { StatusId } from '@/components/StatusId';
 import { formatClock, formatCompact, formatInteger, formatMillis, formatPercent } from '@/core/format';
+import { QueryTime } from './QueryTime';
 import { useQuery } from '@/core/hooks';
 import { githubBindingState, useSession } from '@/core/session';
 import { tierTone } from './types';
@@ -24,13 +26,15 @@ interface RankedMember extends CreditMember {
   online?: boolean;
 }
 
-export function LeaderboardTab({ snapshot }: { snapshot: LiveSnapshot | null }) {
+export function LeaderboardTab({ snapshot, active }: { snapshot: LiveSnapshot | null; active: boolean }) {
   const { client, authEpoch, bootstrap, bootstrapReady, canOpenWorkbench } = useSession();
   const canReadBoard = bootstrapReady && canOpenWorkbench;
   const githubUnbound = githubBindingState(bootstrap) === 'unbound';
 
   const leaderboardQuery = useQuery<Leaderboard>({
     key: canReadBoard ? `monitor-leaderboard:${authEpoch}` : null,
+    enabled: active,
+    interval: POLL_INTERVAL_MS,
     fetcher: (signal) => reads.leaderboard(client, signal),
   });
 
@@ -346,6 +350,7 @@ export function LeaderboardTab({ snapshot }: { snapshot: LiveSnapshot | null }) 
         <div className="section-head">
           <div>
             <h2 id="member-leaderboard-heading">贡献者排行榜</h2>
+            <QueryTime updatedAt={leaderboardQuery.updatedAt} />
             <p className="section-intro">基于已验证叶子、采纳拆解与协助交接计算的规范成员贡献。</p>
             {!unauthorized && !leaderboardQuery.error ? (
               <ul className="legend leaderboard-legend" aria-label="在线状态图例">
