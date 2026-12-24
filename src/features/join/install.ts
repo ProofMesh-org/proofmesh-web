@@ -81,10 +81,36 @@ export function installerChannel(advertised: string | null, devicePat = false) {
   };
 }
 
-export function installCommand(platform: Platform, origin: string): string {
-  return platform === 'windows'
-    ? `irm ${origin}${paths.installPs1()} | iex`
-    : `curl -fsSL ${quotePosixUrl(`${origin}${paths.installSh()}`)} | sh`;
+export type AutoUpgradeFlag = 'enable' | 'disable';
+
+export interface InstallCommandOptions {
+  autoUpgrade?: AutoUpgradeFlag;
+}
+
+export function installCommand(
+  platform: Platform,
+  origin: string,
+  options?: InstallCommandOptions,
+): string {
+  const autoUpgrade = options?.autoUpgrade;
+  if (platform === 'windows') {
+    const scriptUrl = `${origin}${paths.installPs1()}`;
+    if (autoUpgrade === 'enable') {
+      return `& ([scriptblock]::Create((irm ${scriptUrl}))) -AutoUpgrade`;
+    }
+    if (autoUpgrade === 'disable') {
+      return `& ([scriptblock]::Create((irm ${scriptUrl}))) -NoAutoUpgrade`;
+    }
+    return `irm ${scriptUrl} | iex`;
+  }
+  const scriptUrl = quotePosixUrl(`${origin}${paths.installSh()}`);
+  if (autoUpgrade === 'enable') {
+    return `curl -fsSL ${scriptUrl} | sh -s -- --auto-upgrade`;
+  }
+  if (autoUpgrade === 'disable') {
+    return `curl -fsSL ${scriptUrl} | sh -s -- --no-auto-upgrade`;
+  }
+  return `curl -fsSL ${scriptUrl} | sh`;
 }
 
 export interface BundleArtifactInfo {

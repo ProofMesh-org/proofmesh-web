@@ -49,7 +49,7 @@ export function JoinPage() {
       </div>
 
       <QuickStartSection channel={channel} bundleQuery={bundle} v3={v3} canInstallVerifier={canInstallVerifier} />
-      <VerifierEnrollSection canInstall={canInstallVerifier} />
+      <VerifierEnrollSection canInstall={canInstallVerifier} dev={channel.dev} />
       {!bootstrap.github_device_pat && <InviteRedeemSection />}
       <CommunityHelpSection />
     </div>

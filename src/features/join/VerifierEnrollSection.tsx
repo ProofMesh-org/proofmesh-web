@@ -2,7 +2,12 @@ import { useId } from 'react';
 
 const VERIFIER_GUIDE = 'https://github.com/ProofMesh-org/proofmesh-client#独立验证节点verifier';
 
-export function VerifierEnrollSection({ canInstall }: { canInstall: boolean }) {
+interface VerifierEnrollProps {
+  canInstall: boolean;
+  dev?: boolean;
+}
+
+export function VerifierEnrollSection({ canInstall, dev = false }: VerifierEnrollProps) {
   const baseId = useId();
   return (
     <section id="verifier" className="card join-section" aria-labelledby={`${baseId}-title`}>
@@ -36,6 +41,25 @@ export function VerifierEnrollSection({ canInstall }: { canInstall: boolean }) {
             完成 GitHub 设备授权后，安装器会复用或申请个人 <code className="code-inline">draft_verifier</code> 凭据，
             自动启动参与者容器并等待 Lean 自检。无需手动复制或粘贴令牌。
           </p>
+        </li>
+        <li className="step-item">
+          <h3 className="step-title"><span className="step-num">3</span>自动更新（可选）</h3>
+          {dev ? (
+            <p>
+              当前预发通道仅支持固定镜像版本，不支持启用 Watchtower 自动更新；更新时重新运行上方安装命令即可。
+            </p>
+          ) : (
+            <p>
+              默认使用固定不可变镜像标签（手动重跑安装命令升级）。如需无人值守更新，可在上方一键接入中勾选
+              「开启验证节点自动更新」，或在运行安装器时传入{' '}
+              <code className="code-inline">--auto-upgrade</code>（Windows PowerShell 为{' '}
+              <code className="code-inline">-AutoUpgrade</code>）。启用后会额外启动受限的 Watchtower 容器并挂载{' '}
+              <code className="code-inline">/var/run/docker.sock</code>，按项目作用域每小时检查{' '}
+              <code className="code-inline">participant-v3</code> 稳定标签并配合 <strong>780s</strong> 优雅排空升级，不会擅自拉起已手动停止的容器。
+              随时可传入 <code className="code-inline">--no-auto-upgrade</code>（Windows 为{' '}
+              <code className="code-inline">-NoAutoUpgrade</code>）移除 Watchtower 并切回固定版本。
+            </p>
+          )}
         </li>
       </ol>
     </section>

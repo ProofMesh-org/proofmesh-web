@@ -233,6 +233,11 @@ describe('join page — Verifier node onboarding', () => {
     expect(section).not.toHaveTextContent(/worker enroll|token\.txt|PM_VERIFY_WORKER_TOKEN|docker compose up -d|deploy\/verifier|集群监控/);
     if (isV3) {
       expect(section).toHaveTextContent('选择 4');
+      expect(section).toHaveTextContent('自动更新（可选）');
+      expect(section).toHaveTextContent('--auto-upgrade');
+      expect(section).toHaveTextContent('-AutoUpgrade');
+      expect(section).toHaveTextContent('--no-auto-upgrade');
+      expect(section).toHaveTextContent('participant-v3');
     } else {
       expect(section).toHaveTextContent('v3 安装器和独立草稿服务');
       expect(within(section).getByRole('link', { name: '查看官方独立验证节点说明' })).toHaveAttribute(
@@ -240,6 +245,70 @@ describe('join page — Verifier node onboarding', () => {
       );
       expect(section).not.toHaveTextContent('选择 4');
     }
+  });
+
+  it('toggles Verifier auto-upgrade command, security notice, and AI prompt on stable v3 channels', async () => {
+    const production = 'https://proofmesh.goldbach.tech';
+    vi.stubEnv('VITE_API_BASE', production);
+    vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', 'v3-dist');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    mockHost(defaultHost({
+      'GET /api/web/bootstrap': { body: { github_enabled: true, installer_origin: production, remote_verifier: true } },
+    }));
+
+    renderJoin('/join');
+    const wizard = screen.getByRole('region', { name: '一键接入向导' });
+    const toggle = await within(wizard).findByRole('switch', { name: /开启验证节点自动更新/ });
+    expect(toggle).not.toBeChecked();
+    expect(within(wizard).queryByText(/\/var\/run\/docker\.sock/)).not.toBeInTheDocument();
+
+    fireEvent.click(within(wizard).getByRole('tab', { name: 'Linux / WSL' }));
+    expect(document.querySelector('.install-command')).toHaveTextContent(
+      'curl -fsSL https://proofmesh.goldbach.tech/client/v3/install.sh | sh',
+    );
+
+    // Enable auto-upgrade -> POSIX command appends --auto-upgrade and shows Watchtower notice
+    fireEvent.click(toggle);
+    expect(toggle).toBeChecked();
+    const posixAuto = 'curl -fsSL https://proofmesh.goldbach.tech/client/v3/install.sh | sh -s -- --auto-upgrade';
+    expect(document.querySelector('.install-command')).toHaveTextContent(posixAuto);
+    expect(within(wizard).getByRole('note')).toHaveTextContent('/var/run/docker.sock');
+    expect(within(wizard).getByRole('note')).toHaveTextContent('--no-auto-upgrade');
+    await act(async () => {
+      fireEvent.click(within(wizard).getByRole('button', { name: '复制安装命令' }));
+    });
+    expect(writeText).toHaveBeenCalledWith(posixAuto);
+
+    // Switch to Windows -> PowerShell command uses scriptblock + -AutoUpgrade
+    fireEvent.click(within(wizard).getByRole('tab', { name: 'Windows' }));
+    const winAuto = '& ([scriptblock]::Create((irm https://proofmesh.goldbach.tech/client/v3/install.ps1))) -AutoUpgrade';
+    expect(document.querySelector('.install-command')).toHaveTextContent(winAuto);
+    expect(within(wizard).getByRole('note')).toHaveTextContent('-NoAutoUpgrade');
+
+    // Select Verifier role -> AI prompt reflects auto-upgrade command & acknowledgement
+    fireEvent.click(within(wizard).getByRole('checkbox', { name: /^Verifier/ }));
+    expect(within(wizard).getByText(/我已确认开启 Verifier 自动更新/)).toHaveTextContent(winAuto);
+
+    // Uncheck -> restores default fixed-version command
+    fireEvent.click(toggle);
+    expect(document.querySelector('.install-command')).toHaveTextContent(
+      'irm https://proofmesh.goldbach.tech/client/v3/install.ps1 | iex',
+    );
+    expect(within(wizard).queryByRole('note')).not.toBeInTheDocument();
+  });
+
+  it('hides the Verifier auto-upgrade toggle on DEV staging channels and notes fixed-image policy', async () => {
+    mockHost(defaultHost({
+      'GET /api/web/bootstrap': {
+        body: { github_enabled: true, github_device_pat: true, installer_origin: 'https://proofmesh.dwknowledge.cloud', remote_verifier: true },
+      },
+    }));
+
+    renderJoin('/join');
+    await screen.findByText(/DEV 测试版/);
+    expect(screen.queryByRole('switch', { name: /开启验证节点自动更新/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '独立 Verifier 节点' })).toHaveTextContent('当前预发通道仅支持固定镜像版本');
   });
 });
 
@@ -501,6 +570,21 @@ describe('join pure helpers', () => {
     expect(safeInstallerOrigin('https://host.example/x; rm -rf ~')).toBeNull();
     expect(installCommand('windows', 'https://h.example')).toBe('irm https://h.example/install.ps1 | iex');
     expect(installCommand('linux', 'https://h.example')).toBe('curl -fsSL https://h.example/install.sh | sh');
+    expect(installCommand('windows', 'https://h.example', { autoUpgrade: 'enable' })).toBe(
+      '& ([scriptblock]::Create((irm https://h.example/install.ps1))) -AutoUpgrade',
+    );
+    expect(installCommand('linux', 'https://h.example', { autoUpgrade: 'enable' })).toBe(
+      'curl -fsSL https://h.example/install.sh | sh -s -- --auto-upgrade',
+    );
+    expect(installCommand('macos', 'http://[::1]:8788', { autoUpgrade: 'enable' })).toBe(
+      "curl -fsSL 'http://[::1]:8788/install.sh' | sh -s -- --auto-upgrade",
+    );
+    expect(installCommand('windows', 'https://h.example', { autoUpgrade: 'disable' })).toBe(
+      '& ([scriptblock]::Create((irm https://h.example/install.ps1))) -NoAutoUpgrade',
+    );
+    expect(installCommand('linux', 'https://h.example', { autoUpgrade: 'disable' })).toBe(
+      'curl -fsSL https://h.example/install.sh | sh -s -- --no-auto-upgrade',
+    );
     expect(extractBundleInfo(BUNDLE_MANIFEST)).toEqual({
       version: '2.15.0',
       sha256: BUNDLE_MANIFEST.files['client.pyz'].sha256,

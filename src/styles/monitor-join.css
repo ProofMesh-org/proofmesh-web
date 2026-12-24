@@ -590,6 +590,16 @@
   line-height: 1.65;
 }
 
+.auto-upgrade-box {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.auto-upgrade-notice {
+  margin: 0;
+}
+
 .step-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
