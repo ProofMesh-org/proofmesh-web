@@ -6,7 +6,7 @@
  *      public or overview monitor views).
  */
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { hasVerifierPool } from '@/api/config';
@@ -59,11 +59,21 @@ function QueueDependencyStatus({ row }: { row: QueueItem }) {
 }
 
 export function ModelsTab({ snapshot }: { snapshot: LiveSnapshot | null }) {
-  const { bootstrap, bootstrapReady } = useSession();
+  const { bootstrap, bootstrapReady, client } = useSession();
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('proofmesh-model-tiers');
+    channel.onmessage = () => {
+      client.invalidate();
+      setRevision((value) => value + 1);
+    };
+    return () => channel.close();
+  }, [client]);
   return (
     <div className="tab-section">
-      <ModelTiersSection snapshot={snapshot} />
-      <DispatchQueueSection />
+      <ModelTiersSection snapshot={snapshot} revision={revision} />
+      <DispatchQueueSection revision={revision} />
       {bootstrapReady && hasVerifierPool(bootstrap) && <VerifierHealthSection snapshot={snapshot} />}
     </div>
   );
@@ -71,15 +81,19 @@ export function ModelsTab({ snapshot }: { snapshot: LiveSnapshot | null }) {
 
 /* ----------------------------- 1. model tiers ----------------------------- */
 
-function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
+function ModelTiersSection({ snapshot, revision }: { snapshot: LiveSnapshot | null; revision: number }) {
   const { client, authEpoch } = useSession();
   const [modelInput, setModelInput] = useState('');
-  const [lookupResult, setLookupResult] = useState<ModelCatalog['classification'] | null>(null);
-  const [lookupError, setLookupError] = useState('');
-  const [lookupBusy, setLookupBusy] = useState(false);
-
+  const [lookupId, setLookupId] = useState<string | null>(null);
+  const lookup = useQuery({
+    key: lookupId ? `lookup:${authEpoch}:${revision}:${lookupId}` : null,
+    fetcher: (signal) => reads.modelTiers(client, lookupId ?? undefined, signal),
+  });
+  const lookupBusy = lookup.loading;
+  const lookupResult = lookup.data?.classification;
+  const lookupError = lookupId === '' ? '请输入要查询的 model_id' : lookup.error ? errorMessage(lookup.error) : '';
   const catalogQuery = useQuery<ModelCatalog>({
-    key: `monitor-model-tiers:${authEpoch}`,
+    key: `monitor-model-tiers:${authEpoch}:${revision}`,
     fetcher: (signal) => reads.modelTiers(client, undefined, signal),
   });
 
@@ -121,25 +135,11 @@ function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
     return { keys, tierMap, labels, sources };
   }, [catalogQuery.data, snapshot]);
 
-  const handleLookup = async (event: FormEvent<HTMLFormElement>) => {
+  const handleLookup = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = modelInput.trim();
-    if (!trimmed) {
-      setLookupResult(null);
-      setLookupError('请输入要查询的 model_id');
-      return;
-    }
-    setLookupError('');
-    setLookupBusy(true);
-    try {
-      const result = await reads.modelTiers(client, trimmed);
-      setLookupResult(result.classification ?? { model_id: trimmed, tier: 'U' });
-    } catch (error) {
-      setLookupResult(null);
-      setLookupError(errorMessage(error));
-    } finally {
-      setLookupBusy(false);
-    }
+    if (trimmed === lookupId) lookup.refresh();
+    else setLookupId(trimmed);
   };
 
   return (
@@ -147,7 +147,7 @@ function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
       <div className="section-head">
         <div>
           <h2 id="model-tiers-heading">模型分级指南</h2>
-          <p className="section-intro">按模型数学能力划分档位，用于节点路由与骨架补全调度。</p>
+          <p className="section-intro">试查和队列预览使用当前身份的有效档位，可能与管理员维护的全局目录不同。</p>
         </div>
         {tiersView.sources.length ? (
           <span className="card-meta">基准：{tiersView.sources.join(' · ')}</span>
@@ -189,8 +189,7 @@ function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
             className="button button-small button-quiet"
             onClick={() => {
               setModelInput('');
-              setLookupResult(null);
-              setLookupError('');
+              setLookupId(null);
             }}
           >
             清除
@@ -211,7 +210,12 @@ function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
             {lookupResult.tier} 档
             {tiersView.labels[lookupResult.tier] ? ` · ${tiersView.labels[lookupResult.tier]}` : ''}
           </Badge>
-          {lookupResult.source ? <span className="muted">匹配来源：{lookupResult.source}</span> : null}
+          {lookupResult.canonical_model && lookupResult.canonical_model !== lookupResult.model_id ? (
+            <span className="muted">规范 ID：{lookupResult.canonical_model}</span>
+          ) : null}
+          {lookupResult.matched_by || lookupResult.source ? (
+            <span className="muted">匹配来源：{lookupResult.matched_by ?? lookupResult.source}</span>
+          ) : null}
         </div>
       ) : null}
 
@@ -266,7 +270,7 @@ function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
 
 /* ---------------------------- 2. dispatch queue --------------------------- */
 
-function DispatchQueueSection() {
+function DispatchQueueSection({ revision }: { revision: number }) {
   const { client, connected, authEpoch, bootstrap } = useSession();
   const navigate = useNavigate();
   const [draftModel, setDraftModel] = useState('');
@@ -277,7 +281,7 @@ function DispatchQueueSection() {
   const canQuery = connected || Boolean(bootstrap.tokenless_workbench);
 
   const queueQuery = useQuery<DispatchQueue>({
-    key: `monitor-dispatch:${authEpoch}:${appliedModel}:${readyOnly ? '1' : '0'}`,
+    key: `monitor-dispatch:${authEpoch}:${revision}:${appliedModel}:${readyOnly ? '1' : '0'}`,
     enabled: canQuery,
     fetcher: (signal) =>
       reads.dispatchQueue(

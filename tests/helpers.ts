@@ -13,7 +13,7 @@ export function mockHost(routes: Record<string, Route>) {
     calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const route = routes[`${method} ${path}`] ?? (method === 'GET' ? routes[path] : undefined);
     const reply = typeof route === 'function' ? route(init) : route ?? { status: 404, body: { error: 'not found' } };
-    return new Response(JSON.stringify(reply.body ?? {}), {
+    return new Response(reply.status === 204 ? null : JSON.stringify(reply.body ?? {}), {
       status: reply.status ?? 200,
       headers: { 'Content-Type': 'application/json' },
     });

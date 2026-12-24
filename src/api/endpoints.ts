@@ -56,6 +56,9 @@ import type {
   MemberPatRecord,
   MergedProof,
   ModelCatalog,
+  AdminModelTiersResponse,
+  AdminModelTier,
+  AdminModelTierBody,
   NodeAction,
   NodeActionBodies,
   NodeActionResults,
@@ -240,6 +243,8 @@ export const paths = {
 
   /* admin console */
   adminOverview: () => '/api/admin/overview',
+  adminModelTiers: () => '/api/admin/model-tiers',
+  adminModelTier: (modelId: string) => `/api/admin/model-tiers/${enc(modelId)}`,
   adminMaintenance: () => '/api/admin/maintenance',
   adminReload: () => '/api/admin/reload',
   adminInvites: () => '/api/admin/invites',
@@ -277,6 +282,7 @@ export interface Writer {
 export interface PutWriter {
   put<T>(path: string, body?: unknown, options?: { signal?: AbortSignal; omitAuth?: boolean }): Promise<T>;
 }
+export interface DeleteWriter { delete<T>(path: string, options?: { signal?: AbortSignal }): Promise<T> }
 
 type Signal = AbortSignal | undefined;
 
@@ -353,6 +359,7 @@ export const reads = {
 
   /* admin console */
   adminOverview: (api: Reader, signal?: Signal) => api.get<AdminOverview>(paths.adminOverview(), { signal }),
+  adminModelTiers: (api: Reader, signal?: Signal) => api.get<AdminModelTiersResponse>(paths.adminModelTiers(), { signal }),
   invites: (api: Reader, signal?: Signal) => api.get<InviteRecord[]>(paths.adminInvites(), { signal }),
   tokens: (api: Reader, signal?: Signal) => api.get<TokenRecord[]>(paths.adminTokens(), { signal }),
   adminSettings: (api: Reader, signal?: Signal) => api.get<AdminSettingsResponse>(paths.adminSettings(), { signal }),
@@ -430,6 +437,9 @@ export const commands = {
 
   /* admin console */
   setMaintenance: (api: Writer, enabled: boolean) => api.post<MaintenanceState>(paths.adminMaintenance(), { enabled }),
+  saveAdminModelTier: (api: PutWriter, modelId: string, body: AdminModelTierBody) =>
+    api.put<AdminModelTier>(paths.adminModelTier(modelId), body),
+  deleteAdminModelTier: (api: DeleteWriter, modelId: string) => api.delete<void>(paths.adminModelTier(modelId)),
   reloadConfiguration: (api: Writer) => api.post<CommandResult>(paths.adminReload(), {}),
   createInvite: (api: Writer, body: CreateInviteBody) => api.post<CreateInviteResult>(paths.adminInvites(), body),
   revokeInvite: (api: Writer, inviteId: string) => api.post<CommandResult>(paths.adminInviteRevoke(inviteId), {}),

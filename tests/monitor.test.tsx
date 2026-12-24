@@ -79,6 +79,30 @@ afterEach(() => {
 });
 
 describe('monitor page', () => {
+  it('refreshes the catalog, current lookup and queue after an admin edit in another tab', async () => {
+    let refresh = () => {};
+    vi.stubGlobal('BroadcastChannel', class {
+      set onmessage(handler: () => void) { refresh = handler; }
+      close() {}
+    });
+    let tier = 'B';
+    mockHost(authenticatedHost({ body: sampleSnapshot() }, {
+      '/api/models/tiers': () => ({ body: { tiers: { [tier]: { models: [`model-${tier}`] } } } }),
+      '/api/models/tiers?model_id=probe': () => ({ body: { classification: { model_id: 'probe', tier } } }),
+      '/api/dispatch/queue?model_id=unknown': () => ({ body: { caller_tier: tier, queue: [] } }),
+    }));
+    renderMonitorIsolated('/monitor?tab=models');
+    expect(await screen.findByText('调用档位：B')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('按 model_id 试查分级'), { target: { value: 'probe' } });
+    fireEvent.click(screen.getByRole('button', { name: '查询分级' }));
+    expect(await screen.findByText('B 档 · 标准')).toBeInTheDocument();
+    tier = 'A';
+    act(refresh);
+    expect(await screen.findByText('A 档 · 强力')).toBeInTheDocument();
+    expect(await screen.findByText('调用档位：A')).toBeInTheDocument();
+    expect(await screen.findByText('model-A')).toBeInTheDocument();
+  });
+
   it('treats an empty verifier compatibility projection as unknown, not zero online', async () => {
     const snapshot = sampleSnapshot();
     snapshot.online!.verifiers = {

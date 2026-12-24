@@ -138,13 +138,17 @@ export class ApiClient {
     return this.send<T>('PUT', path, data, options);
   }
 
+  async delete<T>(path: string, options: RequestOptions = {}): Promise<T> {
+    return this.send<T>('DELETE', path, undefined, options);
+  }
+
   private async send<T>(
-    method: 'POST' | 'PUT',
+    method: 'POST' | 'PUT' | 'DELETE',
     path: string,
     data: unknown = {},
     options: RequestOptions = {},
   ): Promise<T> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const headers: Record<string, string> = method === 'DELETE' ? {} : { 'Content-Type': 'application/json' };
     const requestGeneration = this.generation;
     const cache = this.cache;
     const token = options.omitAuth ? '' : this.readToken();
@@ -152,7 +156,7 @@ export class ApiClient {
     const response = await fetch(this.base() + path, {
       method,
       headers,
-      body: JSON.stringify(data ?? {}),
+      body: method === 'DELETE' ? undefined : JSON.stringify(data ?? {}),
       redirect: 'error',
       signal: options.signal,
     });
@@ -168,7 +172,7 @@ export class ApiClient {
     if (!parsed.ok) {
       throw new ApiError(NON_JSON_MESSAGE, { status: response.status, path });
     }
-    return parsed.value as T;
+    return (response.status === 204 ? undefined : parsed.value) as T;
   }
 }
 

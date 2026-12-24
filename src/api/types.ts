@@ -67,8 +67,12 @@ export interface ModelCatalog {
   labels?: Record<string, string>;
   descriptions?: Record<string, string>;
   /** Present when `model_id` was given. */
-  classification?: { model_id: string; tier: string; source?: string };
+  classification?: { model_id: string; canonical_model?: string; tier: string; source?: string; matched_by?: string };
 }
+
+export interface AdminModelTier { model_id: string; tier: string; aliases: string[] }
+export interface AdminModelTiersResponse { models: AdminModelTier[] }
+export interface AdminModelTierBody { tier: string; aliases: string[] }
 
 /** Deployment facts, from `GET /api/web/bootstrap` or derived by `resolveBootstrap()`. */
 export interface BootstrapResponse {

@@ -94,6 +94,26 @@ it('reports a mock child exiting before it publishes its port', async (t) => {
   assert.equal(proc.exitCode, 23);
 });
 
+describe('admin model tier catalog contract', () => {
+  it('requires admin and supports list, alias lookup, conflict, update and delete', async () => {
+    assert.equal((await get('/api/admin/model-tiers', 'dev-prover')).status, 403);
+    const listing = await get('/api/admin/model-tiers');
+    assert.equal(listing.status, 200);
+    assert.ok(Array.isArray(listing.body.models));
+    const put = (id, tier, aliases) => fetch(base + '/api/admin/model-tiers/' + id, { method: 'PUT', headers: { Authorization: 'Bearer dev-admin', 'Content-Type': 'application/json' }, body: JSON.stringify({ tier, aliases }) });
+    const saved = await put('web-contract-model', 'B', ['web-contract-alias']);
+    assert.equal(saved.status, 200);
+    assert.deepEqual(await saved.json(), { model_id: 'web-contract-model', tier: 'B', aliases: ['web-contract-alias'] });
+    assert.equal((await get('/api/models/tiers?model_id=web-contract-alias', null)).body.classification.tier, 'B');
+    assert.equal((await put('other-web-model', 'A', ['web-contract-alias'])).status, 409);
+    assert.equal((await (await put('web-contract-model', 'S', ['web-contract-alias'])).json()).tier, 'S');
+    assert.equal((await get('/api/dispatch/queue?model_id=web-contract-alias')).body.caller_tier, 'S');
+    const deleted = await fetch(base + '/api/admin/model-tiers/web-contract-model', { method: 'DELETE', headers: { Authorization: 'Bearer dev-admin' } });
+    assert.equal(deleted.status, 204);
+    assert.equal((await get('/api/models/tiers?model_id=web-contract-alias', null)).body.classification.tier, 'U');
+  });
+});
+
 describe('bootstrap & public reads', () => {
   it('exposes the deployment flags the console needs', async () => {
     const { body } = await get('/api/web/bootstrap', null);
