@@ -1010,7 +1010,7 @@ export function ParityLabCliGuide({ projectId }: { projectId: string }) {
   const origin =
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
-      : 'https://proofmesh.dwknowledge.cloud';
+      : 'https://proofmesh.atan2.cc';
   const snippet = buildParityLabCliSnippet(origin, projectId);
   return (
     <section className="card" aria-label="725 算力机接入速查">

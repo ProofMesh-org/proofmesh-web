@@ -250,7 +250,7 @@ describe('landing page', () => {
 describe.each(['/', '/join'])('installer on %s', (path) => {
   it.each([
     ['https://proofmesh.goldbach.tech', 'https://proofmesh.goldbach.tech/client/v3'],
-    ['https://proofmesh.dwknowledge.cloud', 'https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist'],
+    ['https://proofmesh.atan2.cc', 'https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist'],
   ])('shows and copies the selected platform command for %s', async (host, scripts) => {
     vi.stubEnv('VITE_API_BASE', host);
     vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', 'v3-dist');

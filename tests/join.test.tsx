@@ -135,7 +135,7 @@ describe('join page — Verifier node onboarding', () => {
     expect(installerChannel('https://self-host.example/team/')).toEqual({
       scripts: 'https://self-host.example/team', dev: false, external: false,
     });
-    expect(installerChannel('https://proofmesh.dwknowledge.cloud').dev).toBe(true);
+    expect(installerChannel('https://proofmesh.atan2.cc').dev).toBe(true);
     const { calls } = mockHost(defaultHost({
       'GET /api/web/bootstrap': { body: { github_enabled: true, installer_origin: production } },
     }));
@@ -174,7 +174,7 @@ describe('join page — Verifier node onboarding', () => {
   it('uses the staging channel, hides legacy artifacts and supports a verifier-only prompt', async () => {
     const { calls } = mockHost(defaultHost({
       'GET /api/web/bootstrap': {
-        body: { github_enabled: true, github_bound: true, installer_origin: 'https://proofmesh.dwknowledge.cloud' },
+        body: { github_enabled: true, github_bound: true, installer_origin: 'https://proofmesh.atan2.cc' },
       },
       '/api/github/join': { body: { open_registration: true } },
     }));
@@ -330,7 +330,7 @@ describe('join page — Verifier node onboarding', () => {
   it('hides the Verifier auto-upgrade toggle on DEV staging channels and notes fixed-image policy', async () => {
     mockHost(defaultHost({
       'GET /api/web/bootstrap': {
-        body: { github_enabled: true, github_device_pat: true, installer_origin: 'https://proofmesh.dwknowledge.cloud', remote_verifier: true },
+        body: { github_enabled: true, github_device_pat: true, installer_origin: 'https://proofmesh.atan2.cc', remote_verifier: true },
       },
     }));
 
@@ -624,7 +624,7 @@ describe('join pure helpers', () => {
 });
 
 it('uses the local staging device installer without probing retired invitations', async () => {
-  vi.stubEnv('VITE_API_BASE', 'https://proofmesh.dwknowledge.cloud');
+  vi.stubEnv('VITE_API_BASE', 'https://proofmesh.atan2.cc');
   const { calls } = mockHost(defaultHost({
     'GET /api/web/bootstrap': {
       body: { github_enabled: true, github_device_pat: true, installer_origin: null },
@@ -634,7 +634,7 @@ it('uses the local staging device installer without probing retired invitations'
   await screen.findByText(/无需复制个人令牌/);
   fireEvent.click(screen.getByRole('tab', { name: 'Linux / WSL' }));
   expect(document.querySelector('.install-command')).toHaveTextContent(
-    'curl -fsSL https://proofmesh.dwknowledge.cloud/client/v3/install.sh | sh',
+    'curl -fsSL https://proofmesh.atan2.cc/client/v3/install.sh | sh',
   );
   expect(screen.queryByText('邀请码兑换')).not.toBeInTheDocument();
   expect(calls.some(({ path }) => path === '/api/github/join')).toBe(false);

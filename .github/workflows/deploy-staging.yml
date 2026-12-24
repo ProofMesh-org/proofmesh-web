@@ -48,11 +48,11 @@ jobs:
       - name: Check backend public rankings privacy before upload
         env:
           STAGING_URL: ${{ vars.STAGING_URL }}
-        run: npm run check:public-rankings -- "${STAGING_URL:-https://proofmesh.dwknowledge.cloud}"
+        run: npm run check:public-rankings -- "${STAGING_URL:-https://proofmesh.atan2.cc}"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ProofMesh-org/proofmesh-client
-          ref: c3f8c4c2c7634311c18f29d0d3996044d4e67958
+          ref: 7a5f01379085db687653664431fc03d395b4b392
           path: installer-source
           persist-credentials: false
       - name: Include same-origin DEV installer with the published verifier revision
@@ -101,7 +101,7 @@ jobs:
           STAGING_URL: ${{ vars.STAGING_URL }}
         run: |
           set -euo pipefail
-          base="${STAGING_URL:-https://proofmesh.dwknowledge.cloud}"
+          base="${STAGING_URL:-https://proofmesh.atan2.cc}"
           base="${base%/}"
           for file in install.sh{,.sha256} install.ps1{,.sha256} client.pyz{,.sha256} client-bundle.json{,.sha256}; do
             curl -fsS --compressed --max-time 30 "$base/client/v3/$file" | cmp - "dist/client/v3/$file"

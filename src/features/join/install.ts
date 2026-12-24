@@ -59,7 +59,7 @@ function quotePosixUrl(value: string): string {
   return /[[\]]/.test(value) ? `'${value}'` : value;
 }
 
-const STAGING = 'https://proofmesh.dwknowledge.cloud';
+const STAGING = 'https://proofmesh.atan2.cc';
 const DEV_CHANNEL = 'https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist';
 const RELEASE_CHANNEL = 'https://raw.githubusercontent.com/ProofMesh-org/proofmesh-client/v3-dist';
 const PRODUCTION_V3 = `${SITE.fallbackInstallerOrigin}${paths.v3InstallerBase()}`;
