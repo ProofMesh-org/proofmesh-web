@@ -916,7 +916,7 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     const notes = makeDeepTaskDetail().recent_notes!;
     const { calls } = mockHost(
       authRoutes('prover', {
-        'GET /api/tasks/L-deep-tree-069/notes?limit=50': () => ({ body: { notes } }),
+        'GET /api/tasks/L-deep-tree-069/notes?limit=50': () => ({ body: notes }),
         'POST /api/tasks/L-deep-tree-069/notes': () => {
           const note = {
             note_id: 'n2',

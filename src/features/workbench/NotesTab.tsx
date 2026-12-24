@@ -39,7 +39,7 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted, onBrowseHistor
   useEffect(() => {
     if (!historyMode || !data) return;
     const page = Array.isArray(data) ? data : data.notes;
-    const pageDelimiter = Array.isArray(data) ? task.untrusted_data_delimiter : data.untrusted_data_delimiter ?? task.untrusted_data_delimiter;
+    const pageDelimiter = Array.isArray(data) ? undefined : data.untrusted_data_delimiter;
     setHistoryRows((current) => {
       const byId = new Map(current.map((note) => [String(note.note_id), note]));
       for (const note of page) {
@@ -48,10 +48,10 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted, onBrowseHistor
       }
       return [...byId.values()];
     });
-  }, [data, historyMode, task.task_id, task.untrusted_data_delimiter]);
+  }, [data, historyMode, task.task_id]);
   const notes = historyMode ? historyRows : fetchedNotes;
   useEffect(() => { onCountChange(notes.length); }, [notes.length, onCountChange]);
-  const delimiter = Array.isArray(data) ? task.untrusted_data_delimiter : data?.untrusted_data_delimiter ?? task.untrusted_data_delimiter;
+  const delimiter = !data ? task.untrusted_data_delimiter : Array.isArray(data) ? undefined : data.untrusted_data_delimiter;
   const canPost = connected && rolesReady && !isVerifierOnlyRoles(roles);
   const canBroadcast = isPlanner || isAdmin;
 
