@@ -7,7 +7,7 @@
  */
 
 import { useMemo, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { hasVerifierPool } from '@/api/config';
 import { paths, reads } from '@/api/endpoints';
@@ -269,9 +269,16 @@ function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
 function DispatchQueueSection() {
   const { client, connected, authEpoch, bootstrap } = useSession();
   const navigate = useNavigate();
-  const [draftModel, setDraftModel] = useState('');
-  const [appliedModel, setAppliedModel] = useState('');
-  const [readyOnly, setReadyOnly] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const appliedModel = params.get('queue_model') ?? '';
+  const readyOnly = params.get('queue_ready') === '1';
+  const [draftModel, setDraftModel] = useState(appliedModel);
+  const updateFilter = (name: string, value: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(name, value);
+    else next.delete(name);
+    setParams(next, { replace: true });
+  };
   const githubUnbound = githubBindingState(bootstrap) === 'unbound';
 
   const canQuery = connected || Boolean(bootstrap.tokenless_workbench);
@@ -345,7 +352,7 @@ function DispatchQueueSection() {
 
   const onApply = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setAppliedModel(draftModel.trim());
+    updateFilter('queue_model', draftModel.trim());
   };
 
   return (
@@ -409,7 +416,7 @@ function DispatchQueueSection() {
                 role="switch"
                 className="switch"
                 checked={readyOnly}
-                onChange={(event) => setReadyOnly(event.target.checked)}
+                onChange={(event) => updateFilter('queue_ready', event.target.checked ? '1' : '')}
               />
               <span>仅看依赖就绪</span>
             </label>
@@ -466,7 +473,7 @@ function DispatchQueueSection() {
                 rowKey={(row) => `${row.task_id}:${row.node_id}`}
                 label="调度队列列表"
                 loading={queueQuery.loading && !queueQuery.data}
-                onRowClick={(row) => navigate(`/workbench/${encodeURIComponent(row.task_id)}`)}
+                onRowClick={(row) => navigate(`/workbench/${encodeURIComponent(row.task_id)}?tab=tree&node=${encodeURIComponent(row.node_id)}`)}
                 empty="当前条件下暂无可派发节点"
               />
             </div>

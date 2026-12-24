@@ -552,6 +552,13 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
     expect(screen.queryByText('no_open_nodes')).toBeNull();
   });
 
+  it('opens the node selected in the dispatch queue', async () => {
+    writeStoredToken('tok-admin');
+    mockHost(authRoutes('admin'));
+    renderWorkbench('/workbench/L-deep-tree-069?tab=tree&node=deep-8');
+    expect(await screen.findByLabelText('节点详检 deep-8')).toBeVisible();
+  });
+
   it('caps visual indentation at level 4 for L-deep-tree-069 (depth 8), shows +N/L<depth> badges, and renders unknown FAILED status neutrally', async () => {
     writeStoredToken('tok-admin');
     mockHost(authRoutes('admin'));
