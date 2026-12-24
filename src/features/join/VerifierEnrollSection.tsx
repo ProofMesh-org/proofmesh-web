@@ -56,8 +56,10 @@ export function VerifierEnrollSection({ canInstall, dev = false }: VerifierEnrol
               <code className="code-inline">-AutoUpgrade</code>）。启用后会额外启动受限的 Watchtower 容器并挂载{' '}
               <code className="code-inline">/var/run/docker.sock</code>，按项目作用域每小时检查{' '}
               <code className="code-inline">participant-v3</code> 稳定标签并配合 <strong>780s</strong> 优雅排空升级，不会擅自拉起已手动停止的容器。
-              随时可传入 <code className="code-inline">--no-auto-upgrade</code>（Windows 为{' '}
-              <code className="code-inline">-NoAutoUpgrade</code>）移除 Watchtower 并切回固定版本。
+              随时可将启用参数 <code className="code-inline">--auto-upgrade</code> /{' '}
+              <code className="code-inline">-AutoUpgrade</code> 替换为关闭参数{' '}
+              <code className="code-inline">--no-auto-upgrade</code> /{' '}
+              <code className="code-inline">-NoAutoUpgrade</code> 移除 Watchtower 并切回固定版本（二者互斥，仅省略参数会保持已开启状态）。
             </p>
           )}
         </li>

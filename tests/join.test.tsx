@@ -271,30 +271,59 @@ describe('join page — Verifier node onboarding', () => {
     // Enable auto-upgrade -> POSIX command appends --auto-upgrade and shows Watchtower notice
     fireEvent.click(toggle);
     expect(toggle).toBeChecked();
+    const posixBase = 'curl -fsSL https://proofmesh.goldbach.tech/client/v3/install.sh | sh';
     const posixAuto = 'curl -fsSL https://proofmesh.goldbach.tech/client/v3/install.sh | sh -s -- --auto-upgrade';
     expect(document.querySelector('.install-command')).toHaveTextContent(posixAuto);
     expect(within(wizard).getByRole('note')).toHaveTextContent('/var/run/docker.sock');
+    expect(within(wizard).getByRole('note')).toHaveTextContent('替换为关闭参数');
     expect(within(wizard).getByRole('note')).toHaveTextContent('--no-auto-upgrade');
     await act(async () => {
       fireEvent.click(within(wizard).getByRole('button', { name: '复制安装命令' }));
     });
     expect(writeText).toHaveBeenCalledWith(posixAuto);
 
-    // Switch to Windows -> PowerShell command uses scriptblock + -AutoUpgrade
+    // Default role is Prover only -> AI prompt must NOT include --auto-upgrade
+    await act(async () => {
+      fireEvent.click(within(wizard).getByRole('button', { name: '复制开工提示词' }));
+    });
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining(`使用安装命令 ${posixBase}。`));
+    expect(writeText).not.toHaveBeenLastCalledWith(expect.stringContaining('--auto-upgrade'));
+    expect(within(wizard).queryByText(/我已确认开启 Verifier 自动更新/)).not.toBeInTheDocument();
+
+    // Switch to Windows -> manual command uses scriptblock + -AutoUpgrade, prompt stays base until Verifier is selected
     fireEvent.click(within(wizard).getByRole('tab', { name: 'Windows' }));
+    const winBase = 'irm https://proofmesh.goldbach.tech/client/v3/install.ps1 | iex';
     const winAuto = '& ([scriptblock]::Create((irm https://proofmesh.goldbach.tech/client/v3/install.ps1))) -AutoUpgrade';
     expect(document.querySelector('.install-command')).toHaveTextContent(winAuto);
     expect(within(wizard).getByRole('note')).toHaveTextContent('-NoAutoUpgrade');
+    await act(async () => {
+      fireEvent.click(within(wizard).getByRole('button', { name: '复制开工提示词' }));
+    });
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining(`使用安装命令 ${winBase}。`));
+    expect(writeText).not.toHaveBeenLastCalledWith(expect.stringContaining('-AutoUpgrade'));
 
     // Select Verifier role -> AI prompt reflects auto-upgrade command & acknowledgement
-    fireEvent.click(within(wizard).getByRole('checkbox', { name: /^Verifier/ }));
+    const verifierCheckbox = within(wizard).getByRole('checkbox', { name: /^Verifier/ });
+    fireEvent.click(verifierCheckbox);
     expect(within(wizard).getByText(/我已确认开启 Verifier 自动更新/)).toHaveTextContent(winAuto);
+    await act(async () => {
+      fireEvent.click(within(wizard).getByRole('button', { name: '复制开工提示词' }));
+    });
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining(`使用安装命令 ${winAuto}。`));
+
+    // Remove Verifier role while keeping toggle ON -> manual command stays -AutoUpgrade, copied prompt drops -AutoUpgrade
+    fireEvent.click(verifierCheckbox);
+    expect(document.querySelector('.install-command')).toHaveTextContent(winAuto);
+    expect(within(wizard).queryByText(/我已确认开启 Verifier 自动更新/)).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(within(wizard).getByRole('button', { name: '复制开工提示词' }));
+    });
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining(`使用安装命令 ${winBase}。`));
+    expect(writeText).not.toHaveBeenLastCalledWith(expect.stringContaining('-AutoUpgrade'));
 
     // Uncheck -> restores default fixed-version command
     fireEvent.click(toggle);
-    expect(document.querySelector('.install-command')).toHaveTextContent(
-      'irm https://proofmesh.goldbach.tech/client/v3/install.ps1 | iex',
-    );
+    expect(document.querySelector('.install-command')).toHaveTextContent(winBase);
     expect(within(wizard).queryByRole('note')).not.toBeInTheDocument();
   });
 
