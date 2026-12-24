@@ -1,9 +1,9 @@
 /* Sub-tab 3: Task notes & planner broadcasts timeline + composer. */
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, mcpToolResult } from '@/api/endpoints';
-import type { TaskDetail, TaskNote } from '@/api/types';
+import type { TaskDetail, TaskNotesResponse, TaskNote } from '@/api/types';
 import { Badge, useToast } from '@/components/ui';
 import { MarkdownBody, MarkdownEditor } from '@/components/MarkdownPreview';
 import type { QueryResult } from '@/core/hooks';
@@ -13,21 +13,45 @@ import {
   formatTimestamp,
   isVerifierOnlyRoles,
   noteKindMeta,
+  stripUntrustedDelimiter,
 } from './utils';
 
 export interface NotesTabProps {
   task: TaskDetail;
-  query: QueryResult<TaskNote[]>;
+  query: QueryResult<TaskNotesResponse | TaskNote[]>;
   onJumpNode: (nodeId: string) => void;
   onNotePosted: () => void;
+  onBrowseHistory: () => void;
+  onLatestRecords: () => void;
+  onLoadMoreHistory: (cursor: number) => void;
+  historyMode: boolean;
+  onCountChange: (count: number) => void;
 }
 
-export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProps) {
+export function NotesTab({ task, query, onJumpNode, onNotePosted, onBrowseHistory, onLatestRecords, onLoadMoreHistory, historyMode, onCountChange }: NotesTabProps) {
   const { client, connected, isPlanner, isAdmin, roles, rolesReady } = useSession();
   const toast = useToast();
 
   const { data, error, loading, refresh } = query;
-  const notes = data ?? task.recent_notes ?? [];
+  const fetchedNotes = (Array.isArray(data) ? data : data?.notes) ?? task.recent_notes ?? [];
+  const [historyRows, setHistoryRows] = useState<TaskNote[]>([]);
+  useEffect(() => { setHistoryRows([]); }, [task.task_id]);
+  useEffect(() => {
+    if (!historyMode || !data) return;
+    const page = Array.isArray(data) ? data : data.notes;
+    const pageDelimiter = Array.isArray(data) ? undefined : data.untrusted_data_delimiter;
+    setHistoryRows((current) => {
+      const byId = new Map(current.map((note) => [String(note.note_id), note]));
+      for (const note of page) {
+        // Delimiters are per-response random values, so unwrap each page before merging it.
+        byId.set(String(note.note_id), { ...note, content: stripUntrustedDelimiter(note.content, pageDelimiter) });
+      }
+      return [...byId.values()];
+    });
+  }, [data, historyMode, task.task_id]);
+  const notes = historyMode ? historyRows : fetchedNotes;
+  useEffect(() => { onCountChange(notes.length); }, [notes.length, onCountChange]);
+  const delimiter = !data ? task.untrusted_data_delimiter : Array.isArray(data) ? undefined : data.untrusted_data_delimiter;
   const canPost = connected && rolesReady && !isVerifierOnlyRoles(roles);
   const canBroadcast = isPlanner || isAdmin;
 
@@ -84,10 +108,15 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProp
     <div className="split" data-ratio="wide-start">
       <section className="card stack" aria-label="笔记与公告时间线">
         <div className="section-head">
-          <h2>{data ? `时间线（${data.length}）` : '时间线'}</h2>
+          <h2>{data ? `时间线（${notes.length}）` : '时间线'}</h2>
           <button type="button" className="button button-small button-quiet" onClick={refresh} disabled={loading}>
             {loading ? '刷新中…' : '刷新'}
           </button>
+          {historyMode ? (
+            <button type="button" className="button button-small button-quiet" onClick={onLatestRecords}>返回最新记录</button>
+          ) : (
+            <button type="button" className="button button-small button-quiet" onClick={() => { setHistoryRows([]); onBrowseHistory(); }}>从最早记录浏览</button>
+          )}
         </div>
 
         {error ? (
@@ -97,6 +126,14 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProp
               重试
             </button>
           </div>
+        ) : null}
+        {historyMode && fetchedNotes.length >= 50 && !error ? (
+          <button type="button" className="button button-small button-quiet" disabled={loading} onClick={() => {
+            const lastId = Number(historyRows[historyRows.length - 1]?.note_id);
+            if (Number.isSafeInteger(lastId) && lastId >= 0) onLoadMoreHistory(lastId);
+          }}>
+            {loading ? '读取中…' : '继续读取记录'}
+          </button>
         ) : null}
         {!data && notes.length > 0 ? <p className="hint">仅显示任务摘要中的近期笔记。</p> : null}
         {data && notes.length === 0 ? (
@@ -126,7 +163,7 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProp
                     </div>
                     <time className="hint wb-mono">{formatTimestamp(note.created_at)}</time>
                   </div>
-                  <MarkdownBody source={note.content} className="wb-note-body" />
+                  <MarkdownBody source={historyMode ? note.content : stripUntrustedDelimiter(note.content, delimiter)} className="wb-note-body" />
                 </li>
               );
             })}

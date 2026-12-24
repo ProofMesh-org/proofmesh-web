@@ -9,7 +9,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { hasToolkit, hasVerifierPool } from '@/api/config';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, mcpToolResult, reads } from '@/api/endpoints';
-import type { ProposalRow, TaskDetail, TaskListItem } from '@/api/types';
+import type { ProposalRow, TaskDetail, TaskListItem, TaskNotesResponse, TaskNote } from '@/api/types';
 import { CopyButton } from '@/components/CopyButton';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { HealthRecoveryCard } from '@/components/HealthRecoveryCard';
@@ -26,7 +26,6 @@ import {
   taskNodeCounts,
   taskProgress,
   taskStatusMeta,
-  unwrapNotes,
 } from '@/features/workbench/utils';
 import '@/styles/workbench.css';
 
@@ -126,6 +125,13 @@ export function WorkbenchPage() {
   const activeTab = hiddenTab ? 'tree' : selectedTab;
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [draftNodeId, setDraftNodeId] = useState<string | null>(null);
+  const [notesSinceId, setNotesSinceId] = useState<number | null>(null);
+  const [notesCount, setNotesCount] = useState<number | undefined>(undefined);
+
+  useEffect(() => {
+    setNotesSinceId(null);
+    setNotesCount(undefined);
+  }, [taskId, session.authEpoch]);
 
   useEffect(() => {
     document.title = taskId ? `${taskId} · 证明工作台 · ProofMesh` : '证明工作台 · ProofMesh';
@@ -155,10 +161,10 @@ export function WorkbenchPage() {
 
   // Keep the last loaded counts when switching tabs, but only fetch the visible list.
   const listKey = canLoadWorkbench && task ? `${task.task_id}:${session.authEpoch}` : null;
-  const notesQuery = useQuery({
-    key: listKey && `wb-notes:${listKey}`,
+  const notesQuery = useQuery<TaskNotesResponse | TaskNote[]>({
+    key: listKey && `wb-notes:${listKey}:${notesSinceId ?? 'latest'}`,
     enabled: activeTab === 'notes',
-    fetcher: async (signal) => unwrapNotes(await reads.taskNotes(session.client, taskId!, signal)),
+    fetcher: (signal) => reads.taskNotes(session.client, taskId!, signal, notesSinceId),
   });
   const explorationsQuery = useQuery({
     key: listKey && `wb-explorations:${listKey}`,
@@ -210,6 +216,7 @@ export function WorkbenchPage() {
   }, [navigate]);
 
   const jumpToNode = useCallback((nodeId: string) => {
+    setNotesSinceId(null);
     setSelectedNodeId(nodeId);
     setSelectedTab('tree');
   }, []);
@@ -227,10 +234,16 @@ export function WorkbenchPage() {
     if (activeTab === 'proposals') proposalsQuery.refresh();
   };
 
+  const refreshAfterNote = () => {
+    taskQuery.refresh();
+    if (notesSinceId === null) notesQuery.refresh();
+    else setNotesSinceId(null);
+  };
+
   const subTabs: Array<SubTab<WorkbenchTabId>> = [
     { id: 'tree', label: '证明树', count: task?.nodes?.length ?? 0 },
     { id: 'merged', label: '合并证明' },
-    { id: 'notes', label: '笔记与公告', count: notesQuery.data?.length },
+    { id: 'notes', label: '笔记与公告', count: notesSinceId !== null ? notesCount : (Array.isArray(notesQuery.data) ? notesQuery.data.length : notesQuery.data?.notes.length) },
     { id: 'proposals', label: '提案与策略', count: pendingProposals?.length },
   ];
   if (showExplorations) {
@@ -376,7 +389,10 @@ export function WorkbenchPage() {
                 <SubTabs
                   tabs={subTabs}
                   value={activeTab}
-                  onChange={setSelectedTab}
+                  onChange={(next) => {
+                    if (selectedTab === 'notes' && next !== 'notes') setNotesSinceId(null);
+                    setSelectedTab(next);
+                  }}
                   label="任务工作台子页"
                   idPrefix="wb-task"
                   onPrefetch={prefetchWorkbenchTab}
@@ -402,7 +418,10 @@ export function WorkbenchPage() {
                     {activeTab === 'merged' ? <MergedProofTab task={task} /> : null}
 
                     {activeTab === 'notes' ? (
-                      <NotesTab task={task} query={notesQuery} onJumpNode={jumpToNode} onNotePosted={refreshAll} />
+                      <NotesTab task={task} query={notesQuery} onJumpNode={jumpToNode} onNotePosted={refreshAfterNote}
+                        onBrowseHistory={() => setNotesSinceId(0)} onLatestRecords={() => setNotesSinceId(null)}
+                        onLoadMoreHistory={(cursor) => setNotesSinceId(cursor)} onCountChange={setNotesCount}
+                        historyMode={notesSinceId !== null} />
                     ) : null}
 
                     {activeTab === 'proposals' ? (

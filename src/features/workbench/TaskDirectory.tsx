@@ -38,6 +38,8 @@ export function TaskDirectory({
 }: TaskDirectoryProps) {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<StatusFilter>('ALL');
+  const [sort, setSort] = useState<'recent' | 'leased-desc' | 'leased-asc'>('recent');
+  const [leasedOnly, setLeasedOnly] = useState(false);
 
   const statusCounts = useMemo(() => {
     const counts: Record<StatusFilter, number> = {
@@ -58,8 +60,9 @@ export function TaskDirectory({
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return tasks.filter((task) => {
+    const rows = tasks.filter((task) => {
       if (status !== 'ALL' && task.status !== status) return false;
+      if (leasedOnly && !(typeof task.leased_nodes === 'number' && task.leased_nodes > 0)) return false;
       if (!needle) return true;
       const hay = [
         task.task_id,
@@ -72,7 +75,12 @@ export function TaskDirectory({
         .toLowerCase();
       return hay.includes(needle);
     });
-  }, [tasks, query, status]);
+    if (sort === 'recent') return rows;
+    return [...rows].sort((a, b) => {
+      const difference = (a.leased_nodes ?? 0) - (b.leased_nodes ?? 0);
+      return (sort === 'leased-desc' ? -difference : difference) || a.task_id.localeCompare(b.task_id);
+    });
+  }, [tasks, query, status, sort, leasedOnly]);
 
   const pager = usePagination(filtered.length, 20);
   const visible = filtered.slice(pager.start, pager.end);
@@ -109,6 +117,22 @@ export function TaskDirectory({
               pager.setPage(1);
             }}
           />
+          <label className="field" style={{ margin: 0 }}>
+            <span className="sr-only">任务排序</span>
+            <select
+              className="select select-small"
+              aria-label="任务排序"
+              value={sort}
+              onChange={(event) => {
+                setSort(event.target.value as typeof sort);
+                pager.setPage(1);
+              }}
+            >
+              <option value="recent">默认顺序</option>
+              <option value="leased-desc">证明中最多</option>
+              <option value="leased-asc">证明中最少</option>
+            </select>
+          </label>
           <div className="wb-pills" role="group" aria-label="按任务状态筛选">
             {STATUS_PILLS.map((pill) => {
               const active = status === pill.id;
@@ -129,6 +153,17 @@ export function TaskDirectory({
               );
             })}
           </div>
+          <label className="cluster" style={{ gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={leasedOnly}
+              onChange={(event) => {
+                setLeasedOnly(event.target.checked);
+                pager.setPage(1);
+              }}
+            />
+            仅显示证明中的任务
+          </label>
         </div>
       </section>
 

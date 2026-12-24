@@ -330,8 +330,8 @@ export const reads = {
     api.get<TaskCredits>(paths.taskCredits(taskId), { signal }),
   taskVerifications: (api: Reader, taskId: string, signal?: Signal) =>
     api.get<TaskVerifications>(paths.taskVerifications(taskId), { signal }),
-  taskNotes: (api: Reader, taskId: string, signal?: Signal) =>
-    api.get<TaskNotesResponse>(paths.taskNotes(taskId), { signal }),
+  taskNotes: (api: Reader, taskId: string, signal?: Signal, sinceId?: number | null) =>
+    api.get<TaskNotesResponse>(withQuery(paths.taskNotes(taskId), { limit: 50, since_id: sinceId }), { signal }),
   taskProposals: (api: Reader, taskId: string, status?: string, signal?: Signal) =>
     api.get<TaskProposalsResponse>(paths.taskProposals(taskId, status), { signal }),
   taskExplorations: (

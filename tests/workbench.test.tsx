@@ -861,8 +861,8 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     const { calls } = mockHost(authRoutes('prover', {
       ...overviewRoutes({ ...task, recent_notes: [] }),
       ...overviewRoutes(next),
-      'GET /api/tasks/L-deep-tree-069/notes': () => ({ body: { notes } }),
-      'GET /api/tasks/L-task-010/notes': { body: [] },
+      'GET /api/tasks/L-deep-tree-069/notes?limit=50': () => ({ body: { notes } }),
+      'GET /api/tasks/L-task-010/notes?limit=50': { body: [] },
     }));
 
     renderWorkbench('/workbench/L-deep-tree-069');
@@ -881,7 +881,7 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
     expect(await screen.findByText('时间线（18）')).toBeVisible();
     expect(tab).toHaveAccessibleName('笔记与公告 18');
-    expect(calls.filter(({ path }) => path.endsWith('/notes'))).toHaveLength(3);
+    expect(calls.filter(({ path }) => path.startsWith('/api/tasks/') && path.includes('/notes?limit=50'))).toHaveLength(3);
 
     fireEvent.change(screen.getByLabelText('快速切换任务'), { target: { value: next.task_id } });
     expect(await screen.findByRole('heading', { name: next.module_name })).toBeVisible();
@@ -898,7 +898,7 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
       'GET /api/web/bootstrap': { body: { github_enabled: false, tokenless_workbench: true } },
       'GET /api/tasks': { body: SAMPLE_TASKS },
       ...overviewRoutes({ ...task, pending_proposals: undefined }),
-      'GET /api/tasks/L-deep-tree-069/notes': { status: 503, body: { error: 'unavailable' } },
+      'GET /api/tasks/L-deep-tree-069/notes?limit=50': { status: 503, body: { error: 'unavailable' } },
     });
     renderWorkbench('/workbench/L-deep-tree-069');
     const notes = await screen.findByRole('tab', { name: '笔记与公告' });
@@ -916,7 +916,7 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     const notes = makeDeepTaskDetail().recent_notes!;
     const { calls } = mockHost(
       authRoutes('prover', {
-        'GET /api/tasks/L-deep-tree-069/notes': () => ({ body: notes }),
+        'GET /api/tasks/L-deep-tree-069/notes?limit=50': () => ({ body: notes }),
         'POST /api/tasks/L-deep-tree-069/notes': () => {
           const note = {
             note_id: 'n2',
@@ -964,7 +964,7 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     expect(screen.getByLabelText(/内容/)).toHaveValue('');
     expect(await screen.findByText('时间线（2）')).toBeVisible();
     expect(screen.getByRole('tab', { name: '笔记与公告 2' })).toBeVisible();
-    expect(calls.filter(({ method, path }) => method === 'GET' && path.endsWith('/notes'))).toHaveLength(2);
+    expect(calls.filter(({ method, path }) => method === 'GET' && path.startsWith('/api/tasks/L-deep-tree-069/notes?'))).toHaveLength(2);
   });
 
   it('loads only pending proposals on demand when the overview omits the queue', async () => {

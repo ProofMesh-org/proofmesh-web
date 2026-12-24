@@ -188,7 +188,6 @@ export const NOTE_KIND_OPTIONS = [
   { value: 'blocker', label: '阻塞反馈 (blocker)', plannerOnly: false },
   { value: 'mathlib_tip', label: 'Mathlib 提示 (mathlib_tip)', plannerOnly: false },
   { value: 'question', label: '提问 (question)', plannerOnly: false },
-  { value: 'handoff', label: '交接记录 (handoff)', plannerOnly: false },
   { value: 'planner_broadcast', label: '规划广播 (planner_broadcast)', plannerOnly: true },
 ] as const;
 

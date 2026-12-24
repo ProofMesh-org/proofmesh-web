@@ -554,6 +554,7 @@ export interface TaskDetail extends TaskListItem {
   shared_prelude?: string | null;
   pending_proposals?: ProposalRow[];
   recent_notes?: TaskNote[];
+  untrusted_data_delimiter?: string;
   exploration?: ExplorationSettings;
   /** Planner/admin only. */
   merged_source?: string | null;
@@ -617,6 +618,8 @@ export interface TaskVerifications {
 /** `GET /api/tasks/{id}/notes` */
 export interface TaskNotesResponse {
   notes: TaskNote[];
+  /** Exact Host wrapper identifier used to mark untrusted note text. */
+  untrusted_data_delimiter?: string;
 }
 
 /** `POST /api/tasks/{id}/notes` */
