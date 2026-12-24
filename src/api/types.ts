@@ -473,6 +473,7 @@ export interface NodeRow {
   pause_category?: DispatchPauseCategory | null;
   glue_check?: string | null;
   leaf_check?: string | null;
+  draft_lease_matches?: boolean;
   /** Agent holding the lease (null unless LEASED). */
   claimed_by?: string | null;
   contributor?: string | null;

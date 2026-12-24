@@ -1,9 +1,9 @@
 /* Sub-tab 7: Draft Lean proof verification via MCP `verify_draft`. */
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, mcpToolResult } from '@/api/endpoints';
-import type { Json, TaskDetail } from '@/api/types';
+import type { Json, NodeRow, TaskDetail } from '@/api/types';
 import { Badge, LeanCode, useToast } from '@/components/ui';
 import { formatMillis } from '@/core/format';
 import { useSession } from '@/core/session';
@@ -45,8 +45,19 @@ export interface DraftVerifyTabProps {
   onVerified?: () => void;
 }
 
+function leaseProblem(node: NodeRow, memberId: string | null) {
+  if (node.status !== 'LEASED') return '请先通过客户端认领节点，再刷新工作台。';
+  if (!(node.draft_lease_matches ?? (memberId && node.claimed_by === memberId))) {
+    return '租约属于其他成员或代理，请使用认领节点的身份验证草稿。';
+  }
+  if (!node.lease_expires_at || node.lease_expires_at * 1000 <= Date.now()) {
+    return '租约已到期或期限未知，请刷新工作台确认。';
+  }
+  return '';
+}
+
 export function DraftVerifyTab({ task, initialNodeId, onVerified }: DraftVerifyTabProps) {
-  const { client, connected, roles, rolesReady } = useSession();
+  const { client, connected, roles, rolesReady, memberId } = useSession();
   const toast = useToast();
   const nodes = task.nodes ?? [];
   const canVerify = connected && rolesReady && !isVerifierOnlyRoles(roles);
@@ -54,14 +65,13 @@ export function DraftVerifyTab({ task, initialNodeId, onVerified }: DraftVerifyT
   const defaultNodeId = useMemo(() => {
     if (initialNodeId && nodes.some((node) => node.node_id === initialNodeId)) return initialNodeId;
     return (
-      nodes.find((node) => node.status === 'OPEN' || node.status === 'LEASED' || node.status === 'NEEDS_REPLAN')
-        ?.node_id ??
+      nodes.find((node) => !leaseProblem(node, memberId))?.node_id ??
       nodes[0]?.node_id ??
       ''
     );
-  }, [initialNodeId, nodes]);
+  }, [initialNodeId, nodes, memberId]);
 
-  const [chosenNodeId, setChosenNodeId] = useState('');
+  const [chosenNodeId, setChosenNodeId] = useState(defaultNodeId);
   const nodeId = nodes.some((node) => node.node_id === chosenNodeId) ? chosenNodeId : defaultNodeId;
   const [proofBody, setProofBody] = useState('');
   const [helpers, setHelpers] = useState('');
@@ -76,11 +86,23 @@ export function DraftVerifyTab({ task, initialNodeId, onVerified }: DraftVerifyT
     [nodes, nodeId],
   );
 
+  // Re-render when this lease expires, without polling or changing the draft target.
+  const [, setExpiredAt] = useState(0);
+  const expiry = selectedNode?.lease_expires_at;
+  useEffect(() => {
+    if (!expiry) return;
+    const delay = expiry * 1000 - Date.now();
+    if (delay <= 0 || delay > 2147483647) return;
+    const timer = window.setTimeout(() => setExpiredAt(expiry), delay);
+    return () => window.clearTimeout(timer);
+  }, [expiry]);
+  const unavailable = selectedNode ? leaseProblem(selectedNode, memberId) : '请选择目标证明节点';
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!canVerify || busy || pendingJob) return;
-    if (!nodeId) {
-      setError('请选择目标证明节点');
+    if (!selectedNode || leaseProblem(selectedNode, memberId)) {
+      setError(selectedNode ? leaseProblem(selectedNode, memberId) : '请选择目标证明节点');
       return;
     }
     if (!proofBody.trim()) {
@@ -185,7 +207,7 @@ export function DraftVerifyTab({ task, initialNodeId, onVerified }: DraftVerifyT
                 >
                   {nodes.map((node) => (
                     <option key={node.node_id} value={node.node_id}>
-                      {node.node_id} · {node.status}
+                      {node.node_id} · {node.status}{leaseProblem(node, memberId) ? '' : ' · 可验证'}
                     </option>
                   ))}
                 </select>
@@ -206,6 +228,7 @@ export function DraftVerifyTab({ task, initialNodeId, onVerified }: DraftVerifyT
               </div>
             </div>
 
+            {!pendingJob && unavailable && <p role="status" className="hint">{unavailable}</p>}
             {selectedNode ? (
               <LeanCode
                 code={selectedNode.statement || ''}
@@ -276,7 +299,7 @@ export function DraftVerifyTab({ task, initialNodeId, onVerified }: DraftVerifyT
                   </button>
                 </>
               ) : (
-                <button type="submit" className="button button-small button-primary" disabled={busy}>
+                <button type="submit" className="button button-small button-primary" disabled={busy || Boolean(unavailable)}>
                   {busy ? '正在编译验证…' : '提交草稿验证'}
                 </button>
               )}
@@ -313,9 +336,14 @@ function DraftResultPanel({ result }: { result: DraftVerifyResult | string }) {
 
   const verdict = draftVerdict(result);
   const diagnostics = Array.isArray(result.diagnostics) ? result.diagnostics : [];
-  const rawOutput = [result.error, result.stderr, result.stdout, result.output]
+  const errors = Array.isArray(result.errors) ? result.errors : [];
+  const messages = [result.error, result.stderr, result.stdout, result.output, ...errors, result.diagnostic]
     .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
-    .join('\n\n');
+    .filter((part) => !diagnostics.some((diag) => diag.message === part));
+  if (!messages.length && !diagnostics.length && typeof result.lean_error_digest === 'string') {
+    messages.push(result.lean_error_digest);
+  }
+  const rawOutput = [...new Set(messages)].join('\n\n');
 
   return (
     <section className="card stack" aria-label="草稿验证结果">

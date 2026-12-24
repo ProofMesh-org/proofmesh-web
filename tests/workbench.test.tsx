@@ -1316,10 +1316,45 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     expect(screen.getByText(/# 贡献鸣谢/)).toBeInTheDocument();
   });
 
+  function draftRoutes(extra: Record<string, MockRoute>) {
+    const task = makeDeepTaskDetail();
+    const leased = task.nodes!.find(node => node.status === 'LEASED')!;
+    leased.claimed_by = 'bob';
+    return authRoutes('prover', {
+      'GET /api/tasks/L-deep-tree-069?include_proofs=0': { body: task },
+      ...extra,
+    });
+  }
+
+  it('keeps the editor available but refuses an unmatched agent lease on MCP-only remote hosts', async () => {
+    writeStoredToken('tok-prover');
+    const { calls } = mockHost(authRoutes('prover', {
+      'GET /api/web/bootstrap': { body: { github_enabled: false, capabilities: ['tasks', 'mcp'], remote_verifier: true } },
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069?tab=draft');
+    const select = await screen.findByLabelText(/目标节点/);
+    fireEvent.change(select, { target: { value: 'deep-8-alt' } });
+    expect(screen.getByText(/租约属于其他成员或代理/)).toBeVisible();
+    fireEvent.change(screen.getByLabelText(/草稿 Lean 代码/), { target: { value: 'by trivial' } });
+    expect(screen.getByRole('button', { name: '提交草稿验证' })).toBeDisabled();
+    expect(calls.some(c => c.path === '/mcp')).toBe(false);
+  });
+
+  it('shows the native compiler error once when both error fields carry it', async () => {
+    writeStoredToken('tok-prover');
+    const diagnostic = 'proof.lean:8:4: error: type mismatch';
+    const job = { status: 'DONE', result: { ok: false, execution_class: 'PROOF_REJECTED', errors: [diagnostic], diagnostic } };
+    mockHost(draftRoutes({ 'POST /mcp': { body: { result: { structuredContent: job } } } }));
+    renderWorkbench('/workbench/L-deep-tree-069?tab=draft');
+    fireEvent.change(await screen.findByLabelText(/草稿 Lean 代码/), { target: { value: 'by trivial' } });
+    fireEvent.click(screen.getByRole('button', { name: '提交草稿验证' }));
+    expect(await screen.findByText(diagnostic)).toBeVisible();
+  });
+
   it('checks a pending Host job by ID without enqueueing the draft twice', async () => {
     writeStoredToken('tok-prover');
     const requests: Array<{ name: string; arguments: Record<string, unknown> }> = [];
-    mockHost(authRoutes('prover', {
+    mockHost(draftRoutes({
       'POST /mcp': (init) => {
         const { params } = JSON.parse(String(init?.body));
         requests.push(params);
@@ -1349,7 +1384,7 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
   it('submits draft Lean code via MCP verify_draft and renders diagnostics', async () => {
     writeStoredToken('tok-prover');
     const { calls } = mockHost(
-      authRoutes('prover', {
+      draftRoutes({
         'POST /mcp': (init) => {
           const parsed = JSON.parse(String(init?.body ?? '{}')) as { params?: { arguments?: { proof_body?: string } } };
           const code = parsed.params?.arguments?.proof_body ?? '';
@@ -1403,7 +1438,7 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     'volunteer draft verifier submit failed with HTTP 503',
   ])('shows an external-service wait state for %s', async (message) => {
     writeStoredToken('tok-prover');
-    mockHost(authRoutes('prover', {
+    mockHost(draftRoutes({
       'POST /mcp': { body: { jsonrpc: '2.0', id: 1, result: { isError: true, content: [{ type: 'text', text: message }] } } },
     }));
     renderWorkbench('/workbench/L-deep-tree-069');
@@ -1420,7 +1455,7 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     [503, 'host_maintenance', false],
   ] as const)('distinguishes a gateway outage from explicit Host errors (%d %s)', async (status, error, waiting) => {
     writeStoredToken('tok-prover');
-    mockHost(authRoutes('prover', { 'POST /mcp': { status, body: { error } } }));
+    mockHost(draftRoutes({ 'POST /mcp': { status, body: { error } } }));
     renderWorkbench('/workbench/L-deep-tree-069');
     fireEvent.click(await screen.findByRole('tab', { name: /草稿验证/ }));
     fireEvent.change(await screen.findByLabelText(/草稿 Lean 代码/), { target: { value: 'by trivial' } });
@@ -1449,7 +1484,7 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
   ] as const)('matches the panel and toast for draft result %j', async (fields, label) => {
     writeStoredToken('tok-prover');
     const job = { status: 'completed', pending: false, result: { ok: false, ...fields } };
-    mockHost(authRoutes('prover', {
+    mockHost(draftRoutes({
       'POST /mcp': { body: { result: { structuredContent: job } } },
     }));
     renderWorkbench('/workbench/L-deep-tree-069');
@@ -1466,7 +1501,7 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
   it('searches toolkit catalog with only_importable, global scope, pagination, and handles available:false', async () => {
     writeStoredToken('tok-prover');
     mockHost(
-      authRoutes('prover', {
+      draftRoutes({
         'GET /api/toolkit/search?query=prime&limit=10&offset=0&only_importable=1&task_id=L-deep-tree-069': {
           body: {
             available: true,

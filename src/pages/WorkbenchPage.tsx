@@ -109,19 +109,21 @@ export function WorkbenchPage() {
   // Native route manifests do not expose the legacy exploration endpoints.
   const showExplorations = session.bootstrap.capabilities === undefined;
   const showVerification = hasVerifierPool(session.bootstrap);
+  const showDraft = showVerification ||
+    (session.bootstrap.remote_verifier === true && session.bootstrap.capabilities?.includes('mcp'));
   const showToolkit = hasToolkit(session.bootstrap);
   const requestedTab = parseWorkbenchTab(searchParams.get('tab'));
   const verifierOnly = session.connected && isVerifierOnlyRoles(session.roles);
   const canLoadWorkbench =
     session.bootstrapReady && session.canOpenWorkbench && session.rolesReady && !verifierOnly;
   const canCreateTask = session.isPlanner || session.isAdmin;
-  const canVerifyDraft = showVerification && session.connected && session.rolesReady && !verifierOnly;
+  const canVerifyDraft = Boolean(showDraft) && session.connected && session.rolesReady && !verifierOnly;
 
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedTab, setSelectedTab] = useState<WorkbenchTabId>(requestedTab);
   const hiddenTab =
     (selectedTab === 'explorations' && !showExplorations) ||
-    (selectedTab === 'draft' && !showVerification) ||
+    (selectedTab === 'draft' && !showDraft) ||
     (selectedTab === 'toolkit' && !showToolkit);
   const activeTab = hiddenTab ? 'tree' : selectedTab;
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -237,7 +239,7 @@ export function WorkbenchPage() {
     subTabs.push({ id: 'explorations', label: '探索工单', count: explorationsQuery.data?.orders?.length });
   }
   subTabs.push({ id: 'verifications', label: showVerification ? '验证与贡献' : '任务贡献' });
-  if (showVerification) subTabs.push({ id: 'draft', label: '草稿验证' });
+  if (showDraft) subTabs.push({ id: 'draft', label: '草稿验证' });
   if (showToolkit) subTabs.push({ id: 'toolkit', label: '工具库检索' });
 
   /* Wait for bootstrap before showing auth gate to avoid flashing (#66). */
