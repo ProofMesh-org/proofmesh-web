@@ -466,7 +466,7 @@ function DispatchQueueSection() {
                 rowKey={(row) => `${row.task_id}:${row.node_id}`}
                 label="调度队列列表"
                 loading={queueQuery.loading && !queueQuery.data}
-                onRowClick={(row) => navigate(`/workbench/${encodeURIComponent(row.task_id)}`)}
+                onRowClick={(row) => navigate(`/workbench/${encodeURIComponent(row.task_id)}?tab=tree&node=${encodeURIComponent(row.node_id)}`)}
                 empty="当前条件下暂无可派发节点"
               />
             </div>

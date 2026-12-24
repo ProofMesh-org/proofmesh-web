@@ -216,6 +216,7 @@ export function TasksTab({
         ) : (
           <DataTable
             rows={filteredTasks}
+            filterKey={statusFilter}
             columns={columns}
             rowKey={(row) => row.task_id}
             label="任务进度列表"

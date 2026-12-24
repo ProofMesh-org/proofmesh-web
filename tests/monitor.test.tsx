@@ -1056,6 +1056,17 @@ describe('monitor leaderboard tab', () => {
     expect(calls.some((call) => call.path === '/api/leaderboard')).toBe(true);
   });
 
+  it('keeps member results but does not show empty activity when the snapshot fails', async () => {
+    mockHost(authenticatedHost({ status: 503, body: { error: 'offline' } }, {
+      '/api/leaderboard': { body: { members: [{ member: 'independent' }] } },
+    }));
+    renderMonitorIsolated('/monitor?tab=leaderboard');
+    expect(await screen.findByRole('button', { name: '重试读取快照' })).toBeEnabled();
+    expect(await screen.findByText('independent')).toBeVisible();
+    expect(screen.queryByText('暂无模型效率统计')).toBeNull();
+    expect(screen.queryByText('暂无近期验证记录')).toBeNull();
+  });
+
   it('renders canonical leaderboard members, formula and efficiency tables when authorized', async () => {
     const snap = sampleSnapshot();
     (snap as Record<string, unknown>).tokens = {
@@ -1104,6 +1115,11 @@ describe('monitor leaderboard tab', () => {
     expect(container.innerHTML).not.toContain('DESKTOP-SECRET-4569e074');
     expect(container.innerHTML).not.toContain('secret-completion-frank');
     expect(container.innerHTML).not.toContain('secret-node-x');
+    const search = screen.getByRole('searchbox', { name: '搜索成员…' });
+    fireEvent.change(search, { target: { value: '610' } });
+    expect(screen.queryByText('ada')).toBeNull();
+    fireEvent.change(search, { target: { value: 'ADA' } });
+    expect(screen.getByText('ada')).toBeVisible();
   });
 
   it('merges snapshot presence into leaderboard member names with a text fallback', async () => {

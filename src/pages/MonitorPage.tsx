@@ -134,7 +134,7 @@ export function MonitorPage() {
             ) : tab.id === 'models' ? (
               <ModelsTab snapshot={summaryQuery.data} />
             ) : (
-              <LeaderboardTab snapshot={rankingsQuery.data} />
+              <LeaderboardTab snapshot={rankingsQuery.data} failed={Boolean(rankingsQuery.error)} retry={rankingsQuery.refresh} />
             )}
           </div>
         );

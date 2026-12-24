@@ -110,6 +110,7 @@ export function WorkbenchPage() {
   const showExplorations = session.bootstrap.capabilities === undefined;
   const showVerification = hasVerifierPool(session.bootstrap);
   const showToolkit = hasToolkit(session.bootstrap);
+  const requestedNode = searchParams.get('node');
   const requestedTab = parseWorkbenchTab(searchParams.get('tab'));
   const verifierOnly = session.connected && isVerifierOnlyRoles(session.roles);
   const canLoadWorkbench =
@@ -134,9 +135,9 @@ export function WorkbenchPage() {
   /* Reset per-task UI state when navigating between tasks. */
   useEffect(() => {
     setSelectedTab(requestedTab);
-    setSelectedNodeId(null);
+    setSelectedNodeId(requestedNode);
     setDraftNodeId(null);
-  }, [taskId, requestedTab]);
+  }, [taskId, requestedTab, requestedNode]);
 
   const tasksQuery = useQuery<TaskListItem[]>({
     key: canLoadWorkbench ? `wb-tasks:${session.authEpoch}` : null,
