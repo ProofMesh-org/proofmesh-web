@@ -36,11 +36,12 @@ function readFollowed(storageKey: string): Set<string> {
   }
 }
 
-function writeFollowed(storageKey: string, followed: Set<string>): void {
+function writeFollowed(storageKey: string, followed: Set<string>): boolean {
   try {
     window.localStorage.setItem(storageKey, JSON.stringify([...followed]));
+    return true;
   } catch {
-    /* Private mode can deny localStorage; following is best-effort only. */
+    return false;
   }
 }
 
@@ -52,11 +53,13 @@ function ProjectCard({
   project,
   followed,
   followDisabled = false,
+  unsaved,
   onToggleFollow,
 }: {
   project: ResearchProject;
   followed: boolean;
   followDisabled?: boolean;
+  unsaved: boolean;
   onToggleFollow: () => void;
 }) {
   const configured = project.binding_status === 'configured';
@@ -81,6 +84,7 @@ function ProjectCard({
         >
           {followed ? '取消关注' : '关注'}
         </button>
+        {unsaved && <span role="status" className="notice">浏览器未能保存关注设置，更改仅本次访问有效，刷新后会丢失。</span>}
       </div>
 
       <div className="stack project-section" data-gap="xs">
@@ -181,7 +185,7 @@ function LegacyProjectsPage() {
     () => (identityReady ? followKey(host, memberId) : null),
     [identityReady, host, memberId],
   );
-  const [followedState, setFollowedState] = useState<{ scopeKey: string; ids: Set<string> } | null>(() =>
+  const [followedState, setFollowedState] = useState<{ scopeKey: string; ids: Set<string>; unsaved?: string } | null>(() =>
     followStorageKey ? { scopeKey: followStorageKey, ids: readFollowed(followStorageKey) } : null,
   );
   useEffect(() => {
@@ -310,8 +314,8 @@ function LegacyProjectsPage() {
     const next = new Set(base);
     if (next.has(projectId)) next.delete(projectId);
     else next.add(projectId);
-    writeFollowed(followStorageKey, next);
-    setFollowedState({ scopeKey: followStorageKey, ids: next });
+    const saved = writeFollowed(followStorageKey, next);
+    setFollowedState({ scopeKey: followStorageKey, ids: next, unsaved: saved ? undefined : projectId });
   };
   return (
     <div className="section">
@@ -344,6 +348,7 @@ function LegacyProjectsPage() {
               project={project}
               followed={followed.has(project.project_id)}
               followDisabled={!followStorageKey}
+              unsaved={followedState?.scopeKey === followStorageKey && followedState.unsaved === project.project_id}
               onToggleFollow={() => toggle(project.project_id)}
             />
           ))}

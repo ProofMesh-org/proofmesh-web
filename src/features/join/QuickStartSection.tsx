@@ -1,6 +1,7 @@
 /* Section 1 — One-click quick-start wizard + client artifact manifest. */
 
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import { ApiError } from '@/api/client';
 import { paths } from '@/api/endpoints';
 import type { ClientBundleManifest } from '@/api/types';
 import { CopyButton } from '@/components/CopyButton';
@@ -47,10 +48,14 @@ export function QuickStartSection({ channel, bundleQuery, v3, canInstallVerifier
   const command = bootstrapReady && origin ? installCommand(platform, origin) : null;
   const current = PLATFORMS.find((item) => item.id === platform) ?? PLATFORMS[0];
   const bundle = extractBundleInfo(bundleQuery.data);
+  const authorization = bootstrap.github_enabled
+    ? '在 GitHub 输入终端显示的一次性设备码'
+    : '按安装器提示完成凭据配置';
+  const manifestStatus = bundleQuery.error instanceof ApiError ? bundleQuery.error.status : null;
   const prompt = [
     `请帮我接入 ProofMesh，身份为 ${selected.join('+')}，使用 Host 返回的成员 ID。`,
     `使用安装命令 ${command}。`,
-    bootstrap.github_enabled ? '由我本人在 GitHub 输入终端显示的一次性设备码。Planner 需要管理员授权。' : '由我本人完成凭据配置。',
+    `由我本人${authorization}。Planner 需要管理员授权。`,
     selected.includes('verifier') ? '请先确认站点已启用独立草稿服务，检查 Docker 和 Compose v2（至少 2.17）。安装后核对 Lean 内存预算至少为 8 GiB，并确认草稿自检通过。' : '',
     selected.some((role) => role !== 'verifier') ? '按安装器输出配置 MCP，保留现有服务。' : '仅选 Verifier 无需 MCP。',
     '请勿读取或输出令牌。验证连接后汇报结果，暂不领取任务。',
@@ -147,7 +152,8 @@ export function QuickStartSection({ channel, bundleQuery, v3, canInstallVerifier
       </div>
 
       <p className="hint" style={{ marginTop: 14 }}>
-        {current.hint}安装器会先校验客户端制品的 SHA-256，再引导你在 GitHub 输入终端显示的设备码。安装器会自动保存凭据，无需复制个人令牌。
+        {current.hint}安装器会先校验客户端制品的 SHA-256。校验通过后，请{authorization}。
+        {bootstrap.github_enabled && '安装器会自动保存凭据，无需复制个人令牌。'}
         {platform === 'windows'
           ? ' 若 PowerShell 拦截管道执行，可改用 & ([scriptblock]::Create((irm <脚本地址>)))。'
           : ''}
@@ -175,14 +181,20 @@ export function QuickStartSection({ channel, bundleQuery, v3, canInstallVerifier
       {!external && <div className="artifact-grid" aria-label="客户端制品状态与校验">
         <div className="cluster">
           <span className="field-label">客户端制品清单</span>
-          {bundleQuery.loading && !bundleQuery.data ? (
+          {!bundleQuery.data && (bundleQuery.loading || !bundleQuery.error) ? (
             <Badge tone="muted">读取中…</Badge>
           ) : bundleQuery.data ? (
             <Badge tone="flesh">
               {bundle.version ? `v${bundle.version}` : '已托管'}
             </Badge>
           ) : (
-            <Badge tone="muted">当前 Host 未托管制品清单</Badge>
+            <>
+              <Badge tone="muted">
+                {manifestStatus === 404 ? '当前 Host 未托管制品清单'
+                  : manifestStatus === 0 ? '制品清单读取超时' : '制品清单暂不可用'}
+              </Badge>
+              <button type="button" className="button button-small" onClick={bundleQuery.refresh}>重试</button>
+            </>
           )}
           {sizeText ? <span className="card-meta">{sizeText}</span> : null}
         </div>
