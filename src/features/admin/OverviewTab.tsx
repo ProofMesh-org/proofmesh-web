@@ -1,7 +1,7 @@
 /* Tab 1: 总览与运维 (overview)
  *
  * Reads GET /api/admin/overview: runtime status, verification queue & module builds,
- * outcome stats, system alerts, pending GitHub binding callout, maintenance mode toggle
+ * outcome stats, system alerts, maintenance mode toggle
  * (POST /api/admin/maintenance { enabled }), and hot config reload (POST /api/admin/reload).
  */
 
@@ -112,7 +112,6 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
   const alerts = overview.live?.alerts ?? [];
   const maintenanceEnabled = Boolean(overview.maintenance?.enabled);
   const maintenanceUpdatedAt = overview.maintenance?.updated_at;
-  const pendingGithub = overview.github?.requests?.length ?? 0;
   const reloadSupported =
     overview.config?.reload_supported === true &&
     overview.config?.reload_status !== 'unsupported' &&
@@ -215,22 +214,6 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
 
   return (
     <div className="admin-panel">
-      {pendingGithub > 0 ? (
-        <div className="admin-callout" data-tone="pit" role="status">
-          <div className="admin-callout-body">
-            <strong>待审批 GitHub 绑定申请（{formatInteger(pendingGithub)} 条）</strong>
-            <span className="hint">有成员提交了旧令牌到 GitHub 账号的绑定请求，请及时核准或拒绝。</span>
-          </div>
-          <button
-            type="button"
-            className="button button-small button-primary"
-            onClick={() => onSelectTab('github')}
-          >
-            前往审批
-          </button>
-        </div>
-      ) : null}
-
       <div className="admin-ops-grid">
         <section className="card" aria-labelledby="admin-maint-heading">
           <div className="card-head">

@@ -82,44 +82,10 @@ describe('routes', () => {
     await waitFor(() => expect(location.pathname).toBe('/workbench/L-deep-tree-069'));
   });
 
-  it('carries a legacy invite through GitHub login, retry and multi-role binding', async () => {
-    const firstHost = host();
-    const first = renderAt('/#invite?code=pmi_mockalpha01&scope=prover');
-    expect(await screen.findByRole('link', { name: '前往个人中心加入团队' })).toHaveAttribute('href', '/account');
-    await waitFor(() => expect(location.hash).toBe('#invite?scope=prover'));
-    expect(location.pathname).toBe('/join');
-    expect(screen.queryByRole('button', { name: '兑换个人令牌' })).not.toBeInTheDocument();
-    expect(sessionStorage.getItem('proofmesh_github_invite')).toBe('pmi_mockalpha01');
-    expect(firstHost.calls.some((call) => call.path === '/api/invites/redeem')).toBe(false);
-    first.unmount();
-
-    let attempts = 0;
-    const { calls } = host({
-      '/auth/github/session': { body: { login: 'octocat', bound: false } },
-      '/api/github/join': { body: {} },
-      'POST /auth/github/account': (init) => {
-        const body = JSON.parse(String(init?.body));
-        if (body.code && ++attempts === 1) return { status: 409, body: { error: '成员 ID 已占用' } };
-        return {
-          body: { login: 'octocat', member_id: attempts > 1 ? 'A.b' : null, roles: [], devices: [] },
-        };
-      },
-      '/api/me/agents?activity=1': { body: { agents: [] } },
-    });
-    renderAt('/auth/github/account#welcome');
-    expect(await screen.findByLabelText('邀请码')).toHaveValue('pmi_mockalpha01');
-    expect(screen.getByLabelText('planner（规划者）')).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('期望成员 ID'), { target: { value: 'A' } });
-    fireEvent.click(screen.getByLabelText('verifier（验证者）'));
-    fireEvent.click(screen.getByRole('button', { name: '凭邀请码加入' }));
-    await waitFor(() => expect(attempts).toBe(1));
-    expect(sessionStorage.getItem('proofmesh_github_invite')).toBe('pmi_mockalpha01');
-    fireEvent.change(screen.getByLabelText('期望成员 ID'), { target: { value: 'A.b' } });
-    fireEvent.click(screen.getByRole('button', { name: '凭邀请码加入' }));
-    await waitFor(() => expect(sessionStorage.getItem('proofmesh_github_invite')).toBeNull());
-    expect(calls.filter((call) => call.path === '/auth/github/account').map((call) => call.body))
-      .toContainEqual({ code: 'pmi_mockalpha01', member_id: 'A.b', roles: ['prover', 'verifier'] });
-    expect(calls.some((call) => call.path === '/api/invites/redeem')).toBe(false);
+  it('redirects legacy invite bookmarks to the current account entry', async () => {
+    host();
+    renderAt('/#invite?code=old');
+    await waitFor(() => expect(location.pathname).toBe('/account'));
   });
 
   it('redirects legacy /#admin bookmark to /admin', async () => {
@@ -253,7 +219,7 @@ describe('routes', () => {
 
   it('renders a footer that only carries the Host version badge (web#77 follow-up)', async () => {
     host();
-    renderAt('/join?code=pmi_secret_token_99#invite');
+    renderAt('/join');
     expect(await screen.findByRole('heading', { level: 1, name: '接入指南' })).toBeInTheDocument();
 
     const footer = screen.getByRole('contentinfo');
@@ -360,10 +326,8 @@ describe('resolveLegacyHash', () => {
     expect(resolveLegacyHash('#workbench', '')).toBe('/workbench');
     expect(resolveLegacyHash('#workbench/', '')).toBe('/workbench');
     expect(resolveLegacyHash('#workbench/L-deep-tree-069', '')).toBe('/workbench/L-deep-tree-069');
-    expect(resolveLegacyHash('#invite?code=pmi_abc&scope=planner', '')).toBe(
-      '/join#invite?code=pmi_abc&scope=planner',
-    );
-    expect(resolveLegacyHash('#invite', '?code=pmi_xyz')).toBe('/join?code=pmi_xyz#invite');
+    expect(resolveLegacyHash('#invite?code=old', '')).toBe('/account');
+    expect(resolveLegacyHash('#invite', '?code=old')).toBe('/account');
     expect(resolveLegacyHash('#admin', '')).toBe('/admin');
     expect(resolveLegacyHash('#admin?tab=access', '')).toBe('/admin?tab=access');
   });

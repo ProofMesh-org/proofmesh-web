@@ -204,7 +204,7 @@ describe('public read-only project browsing (#878)', () => {
     const notice = screen.getByLabelText('公开只读说明');
     expect(within(notice).getByRole('heading', { name: 'GitHub 已登录，尚未绑定 ProofMesh 成员身份' }))
       .toBeInTheDocument();
-    expect(within(notice).getByRole('link', { name: '完成加入团队' })).toHaveAttribute('href', '/account');
+    expect(within(notice).getByRole('link', { name: '联系管理员授权' })).toHaveAttribute('href', '/account');
     expect(document.querySelector('a[href="/auth/github/start"]')).toBeNull();
     expect(screen.queryByRole('link', { name: '使用 GitHub 登录' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: '可认领工作' })).not.toBeInTheDocument();

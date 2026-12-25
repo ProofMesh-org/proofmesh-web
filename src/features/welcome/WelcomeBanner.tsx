@@ -12,7 +12,7 @@ export function markSeen() {
   }
 }
 
-// Keep in-memory form state (especially a one-time invite) in its original tab.
+// Keep in-memory form state in its original tab.
 export function WelcomeLink({ banner = false }: { banner?: boolean }) {
   return (
     <a

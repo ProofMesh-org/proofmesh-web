@@ -20,7 +20,7 @@ afterEach(() => {
 describe('新手指南', () => {
   it('首次进入显示提示，关闭后重访保持隐藏，仍可从顶栏帮助打开指南', async () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
-    visit('/#invite?code=example');
+    visit('/');
     const banner = screen.getByRole('complementary', { name: '首次使用提示' });
     expect(within(banner).getByRole('link', { name: '查看新手指南' })).toHaveAttribute('href', '/welcome');
     fireEvent.click(within(banner).getByRole('button', { name: '关闭新手指南提示' }));
@@ -78,14 +78,13 @@ describe('新手指南', () => {
     }
   });
 
-  it('两个指南入口都在新标签页打开，不带走接入页暂存的邀请码或角色', async () => {
+  it('两个指南入口都在新标签页打开，不带走接入页状态', async () => {
     mockHost({
       '/api/web/bootstrap': { body: { github_enabled: false } },
       '/client-bundle.json': { status: 404, body: {} },
     });
-    visit('/join#invite?code=example&scope=planner');
-    await waitFor(() => expect(screen.getByLabelText('邀请码')).toHaveValue('example'));
-    expect(screen.getByLabelText(/Planner/)).toBeChecked();
+    visit('/join');
+    await waitFor(() => expect(screen.getByRole('heading', { name: '接入指南' })).toBeInTheDocument());
     for (const name of ['查看新手指南', '帮助：新手指南']) {
       const link = screen.getByRole('link', { name });
       expect(link).toHaveAttribute('href', '/welcome');

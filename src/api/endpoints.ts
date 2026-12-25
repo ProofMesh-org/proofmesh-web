@@ -27,8 +27,6 @@ import type {
   ContributorCorrectionBody,
   ContributorCorrectionResult,
   CooldownBody,
-  CreateInviteBody,
-  CreateInviteResult,
   CreateMemberPatBody,
   CreateMemberProjectBody,
   CreateMemberProjectResult,
@@ -52,7 +50,6 @@ import type {
   HealthEventsResponse,
   HostHealth,
   HostRuntime,
-  InviteRecord,
   Json,
   Leaderboard,
   MaintenanceState,
@@ -78,8 +75,6 @@ import type {
   ProposalReviewResult,
   PublishedNotice,
   PublishNoticeBody,
-  RedeemInviteBody,
-  RedeemResponse,
   ReviewProjectDeliveryBody,
   ReviewProjectDeliveryResult,
   RevokeAgentBody,
@@ -162,11 +157,8 @@ export const paths = {
   clientArchive: () => '/client.pyz',
   clientArchiveDigest: () => '/client.pyz.sha256',
   clientBundle: () => '/client-bundle.json',
-  invitesRedeem: () => '/api/invites/redeem',
-
   /* GitHub OAuth & account */
   githubSession: () => '/auth/github/session',
-  githubJoin: () => '/api/github/join',
   githubStart: () => `${apiBase()}/auth/github/start`,
   githubAccount: () => '/auth/github/account',
   githubLogout: () => '/auth/github/logout',
@@ -250,8 +242,6 @@ export const paths = {
   adminNodeContributor: (nodeId: string) => `/api/admin/nodes/${enc(nodeId)}/contributor`,
   adminMaintenance: () => '/api/admin/maintenance',
   adminReload: () => '/api/admin/reload',
-  adminInvites: () => '/api/admin/invites',
-  adminInviteRevoke: (inviteId: string) => `/api/admin/invites/${enc(inviteId)}/revoke`,
   adminTokens: () => '/api/admin/tokens',
   adminTokenRevoke: (tokenId: string) => `/api/admin/tokens/${enc(tokenId)}/revoke`,
   adminTokenTrust: (tokenId: string) => `/api/admin/tokens/${enc(tokenId)}/trust`,
@@ -293,8 +283,6 @@ export const reads = {
   runtime: (api: Reader) => api.get<HostRuntime>(paths.runtime()),
   health: (api: Reader, signal?: Signal, timeoutMs?: number) =>
     api.get<HostHealth>(paths.health(), { signal, timeoutMs }),
-  joinPolicy: (api: Reader, signal?: Signal) =>
-    api.get<{ open_registration: boolean }>(paths.githubJoin(), { signal }),
   githubSession: (api: Reader) => api.get<GithubSession>(paths.githubSession(), { omitAuth: true }),
 
   /* public & observability */
@@ -366,7 +354,6 @@ export const reads = {
   adminOverview: (api: Reader, signal?: Signal) => api.get<AdminOverview>(paths.adminOverview(), { signal }),
   adminNode: (api: Reader, nodeId: string, signal?: Signal) =>
     api.get<AdminNodeDetail>(paths.adminNode(nodeId), { signal, noCache: true }),
-  invites: (api: Reader, signal?: Signal) => api.get<InviteRecord[]>(paths.adminInvites(), { signal }),
   tokens: (api: Reader, signal?: Signal) => api.get<TokenRecord[]>(paths.adminTokens(), { signal }),
   adminSettings: (api: Reader, signal?: Signal) => api.get<AdminSettingsResponse>(paths.adminSettings(), { signal }),
   healthEvents: (api: Reader, after?: number, signal?: Signal) =>
@@ -381,16 +368,11 @@ export const reads = {
 let mcpRequestId = 0;
 
 export const commands = {
-  /* account (POST /auth/github/account accepts four command bodies) */
+  /* account */
   githubAccount: (api: Writer, signal?: Signal) =>
     api.post<GithubAccount>(paths.githubAccount(), {}, { signal }),
   githubAccountCommand: (api: Writer, body: GithubAccountCommand) =>
     api.post<GithubAccount>(paths.githubAccount(), body),
-  bindLegacyToken: (api: Writer, token: string) => commands.githubAccountCommand(api, { token }),
-  joinGithub: (api: Writer, body: { code: string; member_id: string; roles: string[] }) =>
-    api.post<unknown>(paths.githubJoin(), body),
-  joinWithInvite: (api: Writer, body: { code: string; member_id: string; roles: string[] }) =>
-    commands.githubAccountCommand(api, body),
   revokeDevice: (api: Writer, deviceId: string | number) =>
     commands.githubAccountCommand(api, { revoke_device: deviceId }),
   logoutGithub: (api: Writer) => api.post<unknown>(paths.githubLogout(), {}),
@@ -400,8 +382,6 @@ export const commands = {
     api.post<CreatedMemberPat>(paths.meTokens(), body),
   revokeMemberPat: (api: Writer, tokenId: string) =>
     api.post<MemberPatRecord>(paths.meTokenRevoke(tokenId), {}),
-  redeemInvite: (api: Writer, body: RedeemInviteBody) => api.post<RedeemResponse>(paths.invitesRedeem(), body),
-
   /* tasks & workbench */
   createMemberProject: (api: Writer, body: CreateMemberProjectBody) =>
     api.post<CreateMemberProjectResult>(paths.memberProjects(), body),
@@ -446,8 +426,6 @@ export const commands = {
   correctContributor: (api: Writer, nodeId: string, body: ContributorCorrectionBody) =>
     api.post<ContributorCorrectionResult>(paths.adminNodeContributor(nodeId), body),
   reloadConfiguration: (api: Writer) => api.post<CommandResult>(paths.adminReload(), {}),
-  createInvite: (api: Writer, body: CreateInviteBody) => api.post<CreateInviteResult>(paths.adminInvites(), body),
-  revokeInvite: (api: Writer, inviteId: string) => api.post<CommandResult>(paths.adminInviteRevoke(inviteId), {}),
   revokeToken: (api: Writer, tokenId: string) => api.post<TokenRecord>(paths.adminTokenRevoke(tokenId), {}),
   setTokenTrust: (api: Writer, tokenId: string, trusted: boolean) =>
     api.post<TokenRecord>(paths.adminTokenTrust(tokenId), { trusted }),

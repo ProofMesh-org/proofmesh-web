@@ -194,20 +194,14 @@ export interface GithubAccount {
   login: string;
   github_id?: number | string;
   member_id?: string | null;
-  /** Member id awaiting admin approval of a legacy-token binding. */
-  pending?: string | null;
   roles: string[];
   work?: { solved?: WorkGroup; active?: WorkGroup };
   devices?: AccountDevice[];
   credits?: { main_site?: MainSiteCredits | null; internal?: InternalCredits | null } | null;
 }
 
-/** The four request bodies accepted by `POST /auth/github/account`. */
-export type GithubAccountCommand =
-  | Record<string, never>
-  | { token: string }
-  | { code: string; member_id: string; roles: string[] }
-  | { revoke_device: string | number };
+/** `POST /auth/github/account` supports account reads and authorized-device revocation. */
+export type GithubAccountCommand = Record<string, never> | { revoke_device: string | number };
 
 /** `GET /api/me/agents(?activity=1)` — parallel Prover instances of the caller.
  *  `solved_hour`, `access_id` and `online_count` are only filled with `activity`. */
@@ -277,63 +271,6 @@ export interface CreatedMemberPat extends MemberPatRecord {
   notice?: string;
 }
 
-/* --------------------------------- invites --------------------------------- */
-
-/** `POST /api/invites/redeem` */
-export interface RedeemInviteBody {
-  code: string;
-  member_id: string;
-  roles?: string[];
-}
-
-/** 201 response of `POST /api/invites/redeem`. */
-export interface RedeemResponse {
-  ok?: boolean;
-  /** Member token, shown once to the redeemer. Never log or persist it elsewhere. */
-  token: string;
-  token_id?: string | null;
-  token_hint?: string;
-  member_id: string;
-  role: string;
-  roles: string[];
-  invite_id?: string | null;
-  trusted_verifier?: boolean;
-  notice?: string | null;
-}
-
-/** `GET /api/admin/invites` — the list never contains the secret code. */
-export interface InviteRecord {
-  invite_id: string;
-  code_hint?: string;
-  role: string;
-  roles: string[];
-  max_uses: number;
-  uses_count: number;
-  expires_at: UnixSeconds | null;
-  created_by?: string | null;
-  created_at?: UnixSeconds;
-  revoked_at?: UnixSeconds | null;
-  note?: string | null;
-  active: boolean;
-}
-
-/** `POST /api/admin/invites` */
-export interface CreateInviteBody {
-  role: string;
-  roles: string[];
-  max_uses: number;
-  expires_hours: number;
-  note: string;
-}
-
-/** 201: the new invite record plus the one-time `code` and its join `url`. */
-export interface CreateInviteResult extends InviteRecord {
-  /** Invite code, shown once. */
-  code: string;
-  /** `/join#invite?code=…&scope=<role>` (relative to the Host origin). */
-  url: string;
-}
-
 /** `GET /api/admin/tokens`. Static tokens have `token_id: null`; trust shows as the
  *  `trusted_verifier` role. Revoke/trust return the updated record. */
 export interface TokenRecord {
@@ -348,8 +285,6 @@ export interface TokenRecord {
   created_at?: UnixSeconds | null;
   revoked_at?: UnixSeconds | null;
   last_used_at?: UnixSeconds | null;
-  /** Invite the token was redeemed from (upstream #78). */
-  invite_id?: string | null;
 }
 
 /* ---------------------------------- tasks ---------------------------------- */
@@ -1052,10 +987,6 @@ export interface GithubBinding {
   roles: string | string[];
 }
 
-export interface GithubRequest extends GithubBinding {
-  request_id?: string | number;
-}
-
 export interface GithubMemberPage {
   members: GithubBinding[];
   total: number;
@@ -1064,20 +995,15 @@ export interface GithubMemberPage {
 
 export interface GithubReport {
   member_search?: boolean;
-  deadline?: UnixSeconds | null;
-  requests: GithubRequest[];
   members: GithubBinding[];
-  legacy: Array<{ source: string; member_id?: string | null; token_hint: string; last_used_at?: UnixSeconds | null; revoked_at?: UnixSeconds | null }>;
-  audit: Array<{ at: UnixSeconds; actor: string; action: string; github_id: number; member_id: string }>;
 }
 
-/** `POST /api/admin/github` — approve/reject binding requests, roles, remove, or start_migration. */
+/** `POST /api/admin/github` — adjust roles or remove a GitHub member. */
 export interface GithubAdminBody {
-  action: 'approve' | 'reject' | 'roles' | 'remove' | 'start_migration';
+  action: 'roles' | 'remove';
   github_id?: number;
   member_id?: string;
   roles?: string[];
-  request_id?: string | number;
   [key: string]: unknown;
 }
 

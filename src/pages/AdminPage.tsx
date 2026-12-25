@@ -168,7 +168,6 @@ export function AdminPage() {
   }
 
   const overview = overviewQuery.data;
-  const pendingGithubCount = overview?.github?.requests?.length ?? 0;
   const maintenanceGated = hostMaintenance || isMaintenanceError(overviewQuery.error);
   const maintenanceOn = Boolean(overview?.maintenance?.enabled) || maintenanceGated;
 
@@ -190,10 +189,10 @@ export function AdminPage() {
 
   const tabs: Array<SubTab<AdminTabId>> = [
     { id: 'overview', label: '总览与运维' },
-    { id: 'access', label: '邀请与令牌' },
+    { id: 'access', label: '成员令牌' },
     { id: 'config', label: '公告与设置' },
     { id: 'verifiers', label: '验证节点' },
-    { id: 'github', label: 'GitHub 团队', count: pendingGithubCount > 0 ? pendingGithubCount : undefined },
+    { id: 'github', label: 'GitHub 团队' },
     { id: 'goldbach', label: 'Goldbach 同步' },
     { id: 'attribution', label: '归属更正' },
   ];

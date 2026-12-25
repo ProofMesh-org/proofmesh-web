@@ -7,21 +7,17 @@
  *
  * Host contract note (verified against ProofMesh Host @bac0247, Rust-only):
  *
- * The mock still serves some routes that the current Host router does NOT mount
- * (or mounts only behind optional capability groups). Those fixtures are kept for
- * mock-regression coverage of legacy UI branches; they are NOT evidence of Host
- * compatibility:
- *   - retired 404 `route_retired`: POST /api/invites/redeem, GET|POST
- *     /api/github/join (rust/crates/pm-router/src/registration.rs; route_matrix.rs).
+ * The mock follows the current Host surface and intentionally leaves retired identity
+ * routes unmounted so local tests cannot mask a production 404:
  *   - retired/unmounted 404 `route_not_taken_over`: GET /api/toolkit/search,
  *     /api/patrol/*, POST /api/admin/verifiers/cooldown, GET
  *     /api/admin/verifiers/health-events (route_matrix.rs:791-798).
  *   - never mounted by the Rust router: GET /api/tasks/{id}/merged,
  *     /verifications, /explorations; POST /api/tasks/{id}/notes (only GET is
  *     registered); node /replan and /review-count-counterexample; POST
- *     /api/admin/explorations/.../adopt; /api/admin/invites*; /api/admin/reload
+ *     /api/admin/explorations/.../adopt; /api/admin/reload
  *     (registration.rs; routes/planner.rs; routes/projects.rs); /api/research/*
- *     (no Rust route; v4 projects replaced it); /api/github/join.
+ *     (no Rust route; v4 projects replaced it).
  *   - capability-gated: admin-control, agents, projects, planner and mcp are
  *     opt-in RouteGroups (pm-router/src/lib.rs RouteGroup constants) and the
  *     sample deploy uses `PROOFMESH_CAPABILITIES=core`; the mock always mounts
@@ -505,29 +501,7 @@ describe('admin surface', () => {
     assert.equal(result.body.value, 7);
   });
 
-  it('creates an invite and returns the redeem URL', async () => {
-    const created = await post('/api/admin/invites', {
-      role: 'prover',
-      roles: ['prover'],
-      max_uses: 5,
-      expires_hours: 24,
-      note: 'test',
-    });
-    // Host: 201 + CreatedInvite (InviteRecord flattened + one-time `code`) + `/join#invite` URL.
-    assert.equal(created.status, 201);
-    assert.ok(created.body.code);
-    assert.ok(created.body.url.startsWith('/join#invite?code='));
-    const invites = await get('/api/admin/invites');
-    assert.ok(invites.body.some((invite) => invite.invite_id === created.body.invite_id));
-  });
 
-  it('redeems an invite into a token with roles', async () => {
-    // Host: the secret invite code (not the invite_id) is redeemed, answering 201.
-    const redeemed = await post('/api/invites/redeem', { code: 'pmi_mockalpha01', member_id: 'zoe', roles: ['prover'] }, null);
-    assert.equal(redeemed.status, 201);
-    assert.ok(redeemed.body.token);
-    assert.deepEqual(redeemed.body.roles, ['prover']);
-  });
 
   it('manages parallel agents', async () => {
     const report = await post('/api/me/agents', { count: 3 }, 'dev-prover');
@@ -592,7 +566,7 @@ describe('itemized multi-role contract acceptance (#1)', () => {
     assert.equal(verifierMcp.body.error.code, -32003);
 
     // prover & planner cannot access admin endpoints (401 anonymous, 403 non-admin)
-    for (const adminPath of ['/api/admin/overview', '/api/admin/invites', '/api/admin/tokens']) {
+    for (const adminPath of ['/api/admin/overview', '/api/admin/tokens']) {
       assert.equal((await get(adminPath, null)).status, 401, `anonymous ${adminPath}`);
       assert.equal((await get(adminPath, 'dev-prover')).status, 403, `prover ${adminPath}`);
       assert.equal((await get(adminPath, 'dev-planner')).status, 403, `planner ${adminPath}`);
@@ -697,7 +671,7 @@ describe('itemized multi-role contract acceptance (#1)', () => {
     assert.equal(expAfterAdopt.orders.find((order) => order.work_id === 12).status, 'ADOPTED');
   });
 
-  it('verifies admin mutations (notice publish+revoke, invite/token revoke+trust, settings 409, reload, github actions)', async () => {
+  it('verifies admin mutations (notice publish+revoke, token revoke+trust, settings 409, reload, github roles)', async () => {
     // Publish & revoke notice
     const published = await post('/api/admin/notices', { audience: 'human', public: true, level: 'warning', action: 'inform', body: 'acceptance notice', request_key: 'rk-1' }, 'dev-admin');
     assert.equal(published.status, 200);
@@ -706,19 +680,13 @@ describe('itemized multi-role contract acceptance (#1)', () => {
     const siteNotices = (await get('/api/site-notices', null)).body;
     assert.equal(siteNotices.notices.some((item) => item.id === published.body.id), false);
 
-    // Token trust & revoke + invite revoke
+    // Token trust & revoke
     assert.equal((await post('/api/admin/tokens/tok_dyn2/trust', { trusted: true }, 'dev-admin')).status, 200);
     assert.equal((await post('/api/admin/tokens/tok_dyn2/revoke', {}, 'dev-admin')).status, 200);
     const tokens = (await get('/api/admin/tokens', 'dev-admin')).body;
     const tok = tokens.find((item) => item.token_id === 'tok_dyn2');
     assert.equal(tok.active, false);
     assert.ok(tok.roles.includes('trusted_verifier'));
-
-    assert.equal((await post('/api/admin/invites/inv_beta02/revoke', {}, 'dev-admin')).status, 200);
-    const invites = (await get('/api/admin/invites', 'dev-admin')).body;
-    const beta = invites.find((item) => item.invite_id === 'inv_beta02');
-    assert.equal(beta.active, false);
-    assert.ok(beta.revoked_at > 0);
 
     // Optimistic concurrency 409 on stale expected setting
     assert.equal((await post('/api/admin/settings', { key: 'max_concurrency', expected: 999, value: 8 }, 'dev-admin')).status, 409);
@@ -727,8 +695,6 @@ describe('itemized multi-role contract acceptance (#1)', () => {
     const reloadReply = await post('/api/admin/reload', {}, 'dev-admin');
     assert.equal(reloadReply.status, 501);
     assert.equal(reloadReply.body.error, 'reload_not_supported');
-    assert.equal((await post('/api/admin/github', { action: 'approve', github_id: 583231, request_id: 'req_7' }, 'dev-admin')).status, 200);
-    assert.equal((await post('/api/admin/github', { action: 'start_migration' }, 'dev-admin')).status, 200);
     const overviewAfter = (await get('/api/admin/overview', 'dev-admin')).body;
     // Host does not mount /api/admin/github/promote-verifier (route_matrix 404); mock matches it.
     const path = '/api/admin/github/promote-verifier';
@@ -736,15 +702,14 @@ describe('itemized multi-role contract acceptance (#1)', () => {
     assert.equal((await post(path, { github_id: 583231 }, 'dev-admin')).status, 404);
 
     const roles = ['prover', 'trusted_verifier'];
-    assert.equal((await post('/api/admin/github', { action: 'roles', github_id: 583231, roles }, 'dev-prover')).status, 403);
-    await post('/api/admin/github', { action: 'roles', github_id: 583231, roles }, 'dev-admin');
+    assert.equal((await post('/api/admin/github', { action: 'roles', github_id: 4410, roles }, 'dev-prover')).status, 403);
+    await post('/api/admin/github', { action: 'roles', github_id: 4410, roles }, 'dev-admin');
     // Real Hosts expose no GET /api/admin/github; the report comes from the admin overview.
     assert.equal((await get('/api/admin/github', 'dev-admin')).status, 404);
     const report = (await get('/api/admin/overview', 'dev-admin')).body.github;
-    const updated = report.members.find((item) => item.github_id === 583231);
+    const updated = report.members.find((item) => item.github_id === 4410);
     assert.deepEqual(JSON.parse(updated.roles), ['prover', 'trusted_verifier']);
-    assert.ok(overviewAfter.github.deadline > Math.floor(Date.now() / 1000));
-    assert.ok(overviewAfter.github.members.some((item) => item.github_id === 583231));
+    assert.ok(overviewAfter.github.members.some((item) => item.github_id === 4410));
   });
 
   it('verifies client installer scripts, zipapp archive, sha256 digest, and client-bundle.json alignment', async () => {
@@ -891,7 +856,6 @@ describe('v2 · auth & role matrix', () => {
       ['GET', '/api/admin/goldbach/L-task-003', null, adminOnly],
       ['GET', '/api/admin/overview', null, adminOnly],
       ['GET', '/api/admin/settings', null, adminOnly],
-      ['GET', '/api/admin/invites', null, adminOnly],
       ['GET', '/api/admin/tokens', null, adminOnly],
       ['GET', '/api/admin/verifiers/health-events', null, adminOnly],
       ['GET', '/api/admin/goldbach/catalogue', null, adminOnly],
@@ -1037,97 +1001,6 @@ describe('v2 · maintenance mode', () => {
   it('can start in maintenance via MOCK_MAINTENANCE=1', async (t) => {
     const other = client(await startMockServer({ MOCK_MAINTENANCE: '1' }, (stop) => t.after(stop)));
     assert.equal((await other.get('/api/cluster/live', null)).body.maintenance, true);
-  });
-});
-
-describe('v2 · invites, redeemed tokens and token trust', () => {
-  let api;
-  before(async () => {
-    api = await freshClient();
-  });
-
-  it('creates an invite, redeems it into a working token and revokes both', async () => {
-    const created = await api.post('/api/admin/invites', { role: 'prover', max_uses: 2, expires_hours: 1, note: 'wave 2' });
-    assert.equal(created.status, 201);
-    for (const key of ['invite_id', 'code', 'code_hint', 'role', 'roles', 'max_uses', 'uses_count', 'expires_at', 'created_by', 'created_at', 'revoked_at', 'note', 'active', 'url']) {
-      assert.ok(key in created.body, `created invite missing ${key}`);
-    }
-    assert.ok(created.body.url.startsWith(`/join#invite?code=${created.body.code}`));
-    const listed = (await api.get('/api/admin/invites')).body.find((invite) => invite.invite_id === created.body.invite_id);
-    assert.equal(listed.uses_count, 0);
-    assert.equal(listed.active, true);
-    assert.equal('code' in listed, false, 'the list never re-exposes the secret code');
-
-    const redeemed = await api.post('/api/invites/redeem', { code: created.body.code, member_id: 'wendy' }, null);
-    assert.equal(redeemed.status, 201);
-    for (const key of ['ok', 'token', 'token_id', 'token_hint', 'member_id', 'role', 'roles', 'invite_id', 'trusted_verifier', 'notice']) {
-      assert.ok(key in redeemed.body, `redeem response missing ${key}`);
-    }
-    assert.equal(redeemed.body.invite_id, created.body.invite_id);
-    const health = await api.get('/api/health', redeemed.body.token);
-    assert.equal(health.status, 200, 'a redeemed token authenticates');
-    assert.equal(health.body.member_id, 'wendy');
-    assert.deepEqual(health.body.roles, ['prover']);
-
-    const tokens = (await api.get('/api/admin/tokens')).body;
-    const minted = tokens.find((token) => token.token_id === redeemed.body.token_id);
-    assert.equal(minted.invite_id, created.body.invite_id, 'PR #78: token records carry invite_id');
-    assert.equal(minted.source, 'dynamic');
-    for (const token of tokens) assert.ok('invite_id' in token, 'every token record has invite_id (string|null)');
-    const statics = tokens.filter((token) => token.source === 'static');
-    assert.ok(statics.length >= 4 && statics.every((token) => token.token_id === null && token.invite_id === null));
-    assert.equal((await api.get('/api/admin/invites')).body.find((invite) => invite.invite_id === created.body.invite_id).uses_count, 1);
-
-    const revokedInvite = await api.post(`/api/admin/invites/${created.body.invite_id}/revoke`, {});
-    assert.equal(revokedInvite.body.active, false);
-    assert.ok(revokedInvite.body.revoked_at > 0);
-    assert.equal((await api.post('/api/invites/redeem', { code: created.body.code, member_id: 'wendy2' }, null)).status, 403);
-
-    const revokedToken = await api.post(`/api/admin/tokens/${redeemed.body.token_id}/revoke`, {});
-    assert.equal(revokedToken.body.active, false);
-    assert.ok(revokedToken.body.revoked_at > 0);
-    assert.equal((await api.get('/api/health', redeemed.body.token)).status, 401, 'revoked tokens stop authenticating');
-    assert.equal((await api.post('/api/admin/tokens/tok_nope/revoke', {})).status, 404);
-    assert.equal((await api.post('/api/admin/invites/inv_nope/revoke', {})).status, 404);
-  });
-
-  it('accepts an ordinary invite for Prover and draft verification without granting Planner', async () => {
-    const created = await api.post('/api/admin/invites', { role: 'prover', roles: ['prover'], max_uses: 2 });
-    assert.equal(created.status, 201);
-    const code = created.body.code;
-    const roles = ['prover', 'verifier'];
-    const rejected = await api.post('/api/invites/redeem', { code, member_id: 'A.b', roles: ['planner'] }, null);
-    assert.equal(rejected.status, 403);
-    const redeemed = await api.post('/api/invites/redeem', { code, member_id: 'A.b', roles }, null);
-    assert.equal(redeemed.status, 201);
-    assert.equal(redeemed.body.role, 'prover');
-    assert.deepEqual(redeemed.body.roles, ['draft_verifier', 'prover']);
-    const joined = await api.post('/auth/github/account', { code, member_id: 'Z', roles }, null);
-    assert.equal(joined.status, 200);
-    assert.deepEqual(joined.body.roles, ['draft_verifier', 'prover']);
-  });
-
-  it('persists trust changes and validates trust, invite and redeem bodies', async () => {
-    const trusted = await api.post('/api/admin/tokens/tok_dyn2/trust', { trusted: true });
-    assert.ok(trusted.body.roles.includes('trusted_verifier'));
-    assert.ok((await api.get('/api/admin/tokens')).body.find((token) => token.token_id === 'tok_dyn2').roles.includes('trusted_verifier'));
-    const untrusted = await api.post('/api/admin/tokens/tok_dyn2/trust', { trusted: false });
-    assert.ok(!untrusted.body.roles.includes('trusted_verifier'));
-    assert.equal((await api.post('/api/admin/tokens/tok_dyn1/trust', { trusted: true })).status, 400, 'only verifier tokens can be trusted');
-    assert.equal((await api.post('/api/admin/tokens/tok_dyn3/trust', { trusted: true })).status, 400, 'revoked token');
-    assert.equal((await api.post('/api/admin/tokens/tok_dyn2/trust', { trusted: 'yes' })).status, 400);
-    assert.equal((await api.post('/api/admin/tokens/tok_dyn2/trust', { trusted: true, note: 1 })).status, 400);
-    assert.equal((await api.post('/api/admin/tokens/tok_nope/trust', { trusted: true })).status, 404);
-
-    for (const body of [{ role: 'admin' }, { role: 'prover', roles: ['prover', 'planner'] }, { max_uses: 0 }, { expires_hours: 1000 }, { note: 'x'.repeat(241) }, { bogus: 1 }]) {
-      assert.equal((await api.post('/api/admin/invites', body)).status, 400, JSON.stringify(body));
-    }
-    assert.equal((await api.post('/api/invites/redeem', { code: 'pmi_mockalpha01', member_id: 'bob' }, null)).status, 409, 'reserved member');
-    assert.equal((await api.post('/api/invites/redeem', { code: 'pmi_mockalpha01', member_id: 'Bad Name' }, null)).status, 400);
-    assert.equal((await api.post('/api/invites/redeem', { code: 'pmi_unknown', member_id: 'zed' }, null)).status, 403);
-    assert.equal((await api.post('/api/invites/redeem', { code: 'pmi_mockalpha01', member_id: 'zed', roles: ['planner'] }, null)).status, 403);
-    assert.equal((await api.post('/api/invites/redeem', { code: 'pmi_mockgamma03', member_id: 'zed' }, null)).status, 403, 'used-up invite');
-    assert.equal((await api.post('/api/invites/redeem', { code: '', member_id: 'zed' }, null)).status, 400);
   });
 });
 
@@ -1490,43 +1363,6 @@ describe('v2 · prover agents', () => {
     assert.equal((await api.post('/api/me/agents/revoke', { agent_id: 'bob:nope', access_id: 'x' }, 'dev-prover')).status, 404);
     assert.equal((await api.post('/api/me/agents/revoke', { agent_id: slot2.agent_id }, 'dev-prover')).status, 400);
     assert.equal((await api.post('/api/me/agents/revoke', { agent_id: slot2.agent_id, access_id: 'x' }, 'dev-verifier')).status, 403);
-  });
-});
-
-describe('v2 · GitHub account bodies', () => {
-  let api;
-  before(async () => {
-    api = await freshClient();
-  });
-
-  it('answers every account body and keeps the binding stateful', async () => {
-    const summary = (await api.post('/auth/github/account', {}, null)).body;
-    assert.equal(summary.member_id, 'bob');
-    assert.equal(summary.credits.main_site.points, 1280);
-    assert.equal(typeof summary.credits.main_site.source, 'string');
-    assert.equal(typeof summary.credits.internal.score, 'number');
-    assert.equal(typeof summary.credits.internal.share_pct, 'number');
-
-    assert.equal((await api.post('/auth/github/account', { token: 'dev-planner' }, null)).body.pending, 'lin');
-    assert.equal((await api.post('/auth/github/account', { token: 'pm_unknown' }, null)).status, 403);
-
-    const devices = (await api.post('/auth/github/account', { revoke_device: 2 }, null)).body.devices;
-    assert.deepEqual(devices.map((device) => device.id), [1]);
-    assert.equal((await api.post('/auth/github/account', { revoke_device: 99 }, null)).status, 404);
-
-    const joined = (await api.post('/auth/github/account', { code: 'pmi_mockalpha01', member_id: 'bobby', roles: ['prover'] }, null)).body;
-    assert.equal(joined.member_id, 'bobby');
-    assert.deepEqual(joined.roles, ['prover']);
-    assert.equal(joined.pending, null);
-    assert.equal((await api.get('/api/health', null, { cookie: 'pm_github_mock=1' })).body.member_id, 'bobby', 'the cookie session follows the new binding');
-    assert.equal((await api.post('/auth/github/account', { code: 'pmi_bad', member_id: 'bobby2' }, null)).status, 403);
-    assert.equal((await api.post('/auth/github/account', { surprise: 1 }, null)).status, 400);
-    assert.equal((await api.get('/auth/github/account', null)).body.member_id, 'bobby');
-  });
-
-  it('omits credits for an older Host (MOCK_ACCOUNT_CREDITS=0)', async (t) => {
-    const other = client(await startMockServer({ MOCK_ACCOUNT_CREDITS: '0' }, (stop) => t.after(stop)));
-    assert.equal('credits' in (await other.post('/auth/github/account', {}, null)).body, false);
   });
 });
 

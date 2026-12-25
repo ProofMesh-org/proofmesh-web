@@ -3,7 +3,7 @@
  * Anonymous visitors and signed-in-but-unbound GitHub accounts can browse
  * public projects. Writes stay with named project members, so the notice
  * offers the one next step that actually applies to the caller's identity
- * (sign in, finish binding, or nothing further once bound). */
+ * (sign in, request a member role, or nothing further once authorized). */
 
 import { Link } from 'react-router-dom';
 import { paths } from '@/api/endpoints';
@@ -31,12 +31,12 @@ export function ProjectAccessNotice() {
         <div className="stack" data-gap="xs">
           <h2>GitHub 已登录，尚未绑定 ProofMesh 成员身份</h2>
           <p className="hint">
-            当前可以只读浏览公开项目、工单与交付记录。完成成员绑定后即可参与协作；新建工作、绑定研究台、认领、提交交付与复核仅限项目内具名成员。
+            当前可以只读浏览公开项目、工单与交付记录。请联系管理员授权成员角色后参与协作。新建工作、绑定研究台、认领、提交交付与复核仅限项目内具名成员。
           </p>
         </div>
         <div className="cluster">
           <Link className="button button-primary button-small" to="/account">
-            完成加入团队
+            联系管理员授权
           </Link>
         </div>
       </section>

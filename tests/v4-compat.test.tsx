@@ -279,7 +279,7 @@ describe('v4.0.0 compatibility fixes', () => {
     expect(await screen.findByRole('tab', { name: '总览与运维' })).toBeInTheDocument();
   });
 
-  it('skips retired admin invites, saves GitHub roles directly without promote-verifier, handles retired health-events, and sends control.version', async () => {
+  it('manages member roles directly, handles retired health-events, and sends control.version', async () => {
     writeStoredToken('tok-admin');
     const now = Math.floor(Date.now() / 1000);
     const bobMember = { login: 'proofsmith', github_id: 4410, member_id: 'bob', roles: ['prover', 'draft_verifier'] };
@@ -329,11 +329,7 @@ describe('v4.0.0 compatibility fixes', () => {
         leases: [],
       },
       github: {
-        deadline: null,
-        requests: [],
         members: [bobMember],
-        legacy: [],
-        audit: [],
       },
       maintenance: { enabled: false },
     };
@@ -367,18 +363,15 @@ describe('v4.0.0 compatibility fixes', () => {
     const { calls } = mockHost(routes);
     wrapApp('/admin?tab=access', <AdminPage />);
 
-    /* AccessTab skips GET /api/admin/invites when github_device_pat is true. */
-    expect(await screen.findByText(/GitHub 设备流与个人访问令牌（PAT）模式/)).toBeInTheDocument();
-    expect(calls.some((call) => call.path === '/api/admin/invites')).toBe(false);
+    expect(await screen.findByText('成员令牌管理')).toBeInTheDocument();
 
     /* VerifiersTab shows calm hint for retired health-events when /api/verifiers succeeds. */
     fireEvent.click(screen.getByRole('tab', { name: '验证节点' }));
     expect(await screen.findByText(/当前 Host 已停用节点健康事件流与冷静期接口/)).toBeInTheDocument();
 
-    /* GithubTab hides start_migration and writes roles directly without calling retired promote-verifier. */
+    /* GithubTab writes roles directly without calling retired promote-verifier. */
     fireEvent.click(screen.getByRole('tab', { name: 'GitHub 团队' }));
-    expect(await screen.findByText(/GitHub 设备流与个人访问令牌（PAT）模式/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '启动 30 天过渡期' })).not.toBeInTheDocument();
+    expect(await screen.findByText('GitHub 团队成员与角色')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '调整角色' }));
     const dialog = await screen.findByRole('dialog');

@@ -98,32 +98,6 @@
   font-weight: 600;
 }
 
-/* One-time secret reveal card (invite code + join link) */
-
-.admin-secret-card {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 20px 22px;
-  border: 1px solid color-mix(in srgb, var(--accent-text) 42%, transparent);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--accent-soft) 140%, var(--surface));
-}
-
-.admin-secret-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.admin-secret-head strong {
-  color: var(--text);
-  font-size: 14.5px;
-  font-weight: 600;
-}
-
 /* Operations controls row (maintenance + reload) */
 
 .admin-ops-grid {
@@ -184,18 +158,6 @@
   color: var(--muted);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
-}
-
-/* Role checkboxes group */
-
-.admin-role-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 18px;
-  padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--well);
 }
 
 /* Settings grid */
@@ -378,42 +340,6 @@
 
 .admin-details[open] summary {
   margin-bottom: 14px;
-}
-
-/* Pending request cards (GitHub tab) */
-
-.admin-request-list {
-  display: grid;
-  gap: 12px;
-}
-
-.admin-request-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 18px;
-  padding: 14px 16px;
-  border: 1px solid color-mix(in srgb, var(--pit) 38%, transparent);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--pit) 9%, var(--well));
-}
-
-.admin-request-info {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  flex: 1 1 240px;
-}
-
-.admin-request-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  color: var(--text);
-  font-size: 14px;
 }
 
 /* Responsive adjustments */

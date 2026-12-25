@@ -9,14 +9,14 @@
  *   /projects               research project entry (#725 1B)
  *   /projects/:projectId    research project workspace (#725 E2)
  *   /patrol                 result patrol queue (#642 slice 3)
- *   /join, /join/form       onboarding wizard, verifier enrollment & invite redeem
+ *   /join, /join/form       onboarding wizard & verifier enrollment
  *   /auth/github/account    account page (GitHub OAuth landing, `#welcome`)
  *   /account                same page under a short alias
  *   /account/tokens         personal access tokens section of account page
  *   /admin                  admin console (?tab=overview|access|config|verifiers|github|goldbach)
  *
  * Legacy path & hash bookmarks (/live, /status, /tasks, /#live…, /#workbench…,
- * /#invite…, /#admin) redirect seamlessly to their canonical routes.
+ * /#admin) redirect seamlessly to their canonical routes.
  */
 
 import { Suspense, lazy, useEffect, useLayoutEffect, useState } from 'react';
@@ -139,9 +139,9 @@ function SiteFooter() {
   );
 }
 
-/** Resolves legacy hash console bookmarks (`/#live…`, `/#workbench…`, `/#invite…`, `/#admin`)
- *  to their canonical path routes while preserving invite query parameters. */
-export function resolveLegacyHash(hash: string, search: string): string | null {
+/** Resolves legacy hash console bookmarks (`/#live…`, `/#workbench…`, `/#admin`)
+ *  to their canonical path routes. */
+export function resolveLegacyHash(hash: string, _search: string): string | null {
   if (!hash) return null;
   if (/^#live(\/|$|\?)/.test(hash)) return '/monitor';
 
@@ -159,7 +159,7 @@ export function resolveLegacyHash(hash: string, search: string): string | null {
   }
 
   if (/^#invite(\/|$|\?)/.test(hash)) {
-    return `/join${search}${hash}`;
+    return '/account';
   }
 
   const adminMatch = /^#admin(?:\/[^?]*)?(\?.*)?$/.exec(hash);

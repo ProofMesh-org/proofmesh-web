@@ -50,16 +50,12 @@ describe('commands', () => {
     return { writer, calls };
   }
 
-  it('sends the four account command bodies to POST /auth/github/account', async () => {
+  it('sends account reads and authorized-device revocation to POST /auth/github/account', async () => {
     const { writer, calls } = recordingWriter();
     await commands.githubAccount(writer);
-    await commands.bindLegacyToken(writer, 'legacy');
-    await commands.joinWithInvite(writer, { code: 'c', member_id: 'm', roles: ['prover'] });
     await commands.revokeDevice(writer, 4);
     expect(calls).toEqual([
       { path: '/auth/github/account', body: {} },
-      { path: '/auth/github/account', body: { token: 'legacy' } },
-      { path: '/auth/github/account', body: { code: 'c', member_id: 'm', roles: ['prover'] } },
       { path: '/auth/github/account', body: { revoke_device: 4 } },
     ]);
   });

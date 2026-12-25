@@ -4,18 +4,8 @@ import App from '../src/App';
 import { paths } from '../src/api/endpoints';
 import { SessionProvider, useSession } from '../src/core/session';
 import { normalizeBasePath, withBase } from '../src/core/base';
-import { inviteFullUrl } from '../src/features/admin/AccessTab';
 import { WelcomeLink } from '../src/features/welcome/WelcomeBanner';
 import { mockHost } from './helpers';
-
-function invite(over: Record<string, unknown> = {}) {
-  return {
-    code: 'pmi_x',
-    role: 'prover',
-    url: '/join#invite?code=pmi_x&scope=prover',
-    ...over,
-  } as unknown as Parameters<typeof inviteFullUrl>[0];
-}
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -53,7 +43,7 @@ describe('deployment base path', () => {
     expect(withBase('/team/join', '/team/')).toBe('/team/join');
     expect(withBase('/team2/join', '/team/')).toBe('/team/team2/join');
     expect(withBase('/team?x=1', '/team/')).toBe('/team?x=1');
-    expect(withBase('/team#invite', '/team/')).toBe('/team#invite');
+    expect(withBase('/team#fragment', '/team/')).toBe('/team#fragment');
     expect(withBase('//evil.com/x', '/')).toBe('/evil.com/x');
     expect(withBase('//evil.com/x', '/team/')).toBe('/team/evil.com/x');
     expect(withBase('/\\evil.com/x', '/')).toBe('/evil.com/x');
@@ -91,12 +81,8 @@ describe('deployment base path', () => {
     expect(await screen.findByRole('heading', { level: 1, name: '接入指南' })).toBeVisible();
     direct.unmount();
 
-    window.history.replaceState(null, '', '/team/#invite?code=pmi_base01');
-    render(<App />);
-    expect(await screen.findByRole('heading', { level: 1, name: '接入指南' })).toBeVisible();
-    await waitFor(() => expect(window.location.pathname).toBe('/team/join'));
-    expect(window.location.hash).toMatch(/^#invite/);
-    expect(await screen.findByLabelText('邀请码')).toHaveValue('pmi_base01');
+    expect(window.location.pathname).toBe('/team/join');
+    expect(screen.queryByText('邀请码兑换')).toBeNull();
     expect(screen.queryByRole('heading', { name: '新手指南' })).toBeNull();
   });
 
@@ -114,25 +100,6 @@ describe('deployment base path', () => {
     expect(window.location.search).toBe('?from=oauth');
     expect(window.location.hash).toBe('#welcome');
     expect(await screen.findByRole('heading', { level: 1, name: '个人中心' })).toBeVisible();
-  });
-
-  it('builds invite URLs under the base and rejects unsafe or double-prefixed forms', () => {
-    vi.stubEnv('BASE_URL', '/team/');
-    const origin = window.location.origin;
-    const fallback = `${origin}/team/join#invite?code=pmi_x&scope=prover`;
-    expect(inviteFullUrl(invite())).toBe(`${origin}/team/join#invite?code=pmi_x&scope=prover`);
-    expect(inviteFullUrl(invite({ url: '/team/join#invite?code=pmi_x' })))
-      .toBe(`${origin}/team/join#invite?code=pmi_x`);
-    expect(inviteFullUrl(invite({ url: 'https://host.example/join?x=1' })))
-      .toBe('https://host.example/join?x=1');
-    expect(inviteFullUrl(invite({ url: `${origin}/join#invite?code=pmi_x` })))
-      .toBe(`${origin}/team/join#invite?code=pmi_x`);
-    expect(inviteFullUrl(invite({ url: '//evil.example/join' }))).toBe(fallback);
-    expect(inviteFullUrl(invite({ url: '/\\evil.example/join' }))).toBe(fallback);
-    expect(inviteFullUrl(invite({ url: 'https://host.example/join\r\nInjected' }))).toBe(fallback);
-    expect(inviteFullUrl(invite({ url: 'javascript:alert(1)' }))).toBe(fallback);
-    expect(inviteFullUrl(invite({ url: 'https://user:pw@host.example/join' }))).toBe(fallback);
-    expect(inviteFullUrl(invite({ url: undefined }))).toBe(fallback);
   });
 
   it('redirects legacy aliases under the non-root base', async () => {

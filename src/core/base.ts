@@ -2,7 +2,7 @@
  *
  * The SPA can be served under a non-root prefix. Vite exposes that prefix as
  * `import.meta.env.BASE_URL`; the React Router basename, static links, logout
- * redirect and invite URLs must all use the same normalized prefix.
+ * redirect and in-app URLs must all use the same normalized prefix.
  */
 
 import { paths } from '@/api/endpoints';

@@ -60,7 +60,7 @@ export function agentStatusMeta(status: string): { label: string; tone: BadgeTon
   }
 }
 
-/** Ensures a submitted secret token or invite code is never echoed back in error output. */
+/** Ensures a submitted secret is never echoed back in error output. */
 export function sanitizeSecretError(message: string, secret: string): string {
   const trimmed = secret.trim();
   if (!trimmed || trimmed.length < 4) return message;

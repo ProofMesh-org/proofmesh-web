@@ -12,8 +12,6 @@ export interface AccountSummaryCardProps {
   welcome: boolean;
   onDismissWelcome: () => void;
   onRefresh: () => void;
-  onCheckBinding: () => void;
-  checkingBinding: boolean;
   onSignOut: () => void;
   refreshing?: boolean;
 }
@@ -24,17 +22,11 @@ export function AccountSummaryCard({
   welcome,
   onDismissWelcome,
   onRefresh,
-  onCheckBinding,
-  checkingBinding,
   onSignOut,
   refreshing = false,
 }: AccountSummaryCardProps) {
   const roles = account.roles ?? [];
-  const memberLabel = account.member_id
-    ? account.member_id
-    : account.pending
-      ? `${account.pending}（待管理员核准）`
-      : '尚未绑定';
+  const memberLabel = account.member_id ?? '未获成员角色';
 
   const githubIdText =
     account.github_id !== undefined && account.github_id !== null && String(account.github_id).trim() !== ''
@@ -43,9 +35,7 @@ export function AccountSummaryCard({
 
   const welcomeDetail = account.member_id
     ? `已关联团队成员 ${account.member_id}，可在此管理在线节点与${devicePat ? "个人访问令牌" : "已授权设备"}。`
-    : account.pending
-      ? `成员 ${account.pending} 的旧令牌绑定申请正在等待管理员审批。`
-      : devicePat ? '未找到可用的成员身份，请联系管理员。' : '请先在下方凭团队邀请码加入，或绑定已有成员令牌以开启完整权限。';
+    : 'GitHub 已登录，但当前账号尚未获得成员角色，请联系管理员授权。';
 
   return (
     <section className="card account-card" aria-label="GitHub 账号">
@@ -74,8 +64,6 @@ export function AccountSummaryCard({
               <h2>{account.login}</h2>
               {account.member_id ? (
                 <Badge tone="flesh">已绑定成员</Badge>
-              ) : account.pending ? (
-                <Badge tone="pit">待管理员审批</Badge>
               ) : (
                 <Badge tone="muted">尚未绑定</Badge>
               )}
@@ -123,25 +111,6 @@ export function AccountSummaryCard({
           </button>
         </div>
       </div>
-
-      {!account.member_id && account.pending ? (
-        <div className="account-pending-banner" role="status">
-          <div className="account-pending-copy">
-            <Badge tone="pit">等待审批</Badge>
-            <span>
-              已提交旧成员令牌绑定申请（成员 <strong>{account.pending}</strong>），等待管理员核准后生效。
-            </span>
-          </div>
-          <button
-            type="button"
-            className="button button-small"
-            onClick={onCheckBinding}
-            disabled={checkingBinding}
-          >
-            {checkingBinding ? '检查中…' : '检查绑定状态'}
-          </button>
-        </div>
-      ) : null}
 
       <dl className="stats">
         <div className="stat">

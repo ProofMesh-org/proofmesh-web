@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
-import type { AgentsReport, GithubAccount, ResearchProjectCatalog } from '../src/api/types';
+import type { AgentsReport, ResearchProjectCatalog } from '../src/api/types';
 import { readStoredToken, writeStoredToken } from '../src/core/session';
 import { mockHost, sampleSnapshot, type Route } from './helpers';
 
@@ -111,7 +111,7 @@ describe('GitHub identity state consistency', () => {
     const notice = await screen.findByLabelText('公开只读说明');
     expect(within(notice).getByRole('heading', { name: 'GitHub 已登录，尚未绑定 ProofMesh 成员身份' })).toBeInTheDocument();
     expect(notice).toHaveTextContent('当前可以只读浏览公开项目、工单与交付记录。');
-    expect(within(notice).getByRole('link', { name: '完成加入团队' })).toHaveAttribute('href', '/account');
+    expect(within(notice).getByRole('link', { name: '联系管理员授权' })).toHaveAttribute('href', '/account');
     expect(await screen.findByText('ProofMesh #725 · Parity-Lab 1218')).toBeInTheDocument();
 
     expect(screen.queryByRole('link', { name: '使用 GitHub 登录' })).not.toBeInTheDocument();
@@ -266,79 +266,4 @@ describe('GitHub identity state consistency', () => {
     expect(await screen.findByText('当前没有可见的研究项目')).toBeInTheDocument();
   });
 
-  it.each([false, true])('refreshes after joining with injected bootstrap=%s', async (injected) => {
-    if (injected) {
-      window.__PROOFMESH_CONFIG__ = {
-        bootstrap: { github_enabled: true, github_username: 'newuser', github_bound: false },
-      };
-    }
-    let bound = false;
-    let bootstrapCalls = 0;
-    const { calls } = mockHost(
-      baseRoutes({
-        'GET /api/web/bootstrap': () => {
-          bootstrapCalls += 1;
-          return {
-            body: {
-              github_enabled: true,
-              github_username: 'newuser',
-              github_bound: bound,
-              installer_origin: null,
-              tokenless_workbench: false,
-            },
-          };
-        },
-        '/api/github/join': { body: { open_registration: true } },
-        'POST /api/github/join': () => {
-          bound = true;
-          return { body: { ok: true } };
-        },
-        'POST /auth/github/account': () => {
-          const account: GithubAccount = bound
-            ? {
-                login: 'newuser',
-                github_id: 850,
-                member_id: 'newuser',
-                pending: null,
-                roles: ['prover'],
-                devices: [],
-              }
-            : {
-                login: 'newuser',
-                github_id: 850,
-                member_id: null,
-                pending: null,
-                roles: [],
-                devices: [],
-              };
-          return { body: account };
-        },
-        'GET /api/health': {
-          body: { ok: true, role: 'prover', roles: ['prover'], member_id: 'newuser', version: '3.3.0' },
-        },
-      }),
-    );
-
-    renderAt('/projects');
-
-    const notice = await screen.findByLabelText('公开只读说明');
-    fireEvent.click(within(notice).getByRole('link', { name: '完成加入团队' }));
-    expect(await screen.findByRole('heading', { name: '个人中心' })).toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: '选择成员身份' })).toBeInTheDocument();
-    expect((screen.getByLabelText('期望成员 ID') as HTMLInputElement).value).toBe('newuser');
-
-    fireEvent.click(screen.getByRole('button', { name: '加入团队' }));
-
-    expect(await screen.findByText('已加入团队，成员 ID：newuser')).toBeInTheDocument();
-    await waitFor(() => expect(bootstrapCalls).toBeGreaterThanOrEqual(injected ? 1 : 2));
-    await waitFor(() =>
-      expect(screen.getByRole('link', { name: 'newuser' })).toHaveAttribute('href', '/account'),
-    );
-    expect(screen.queryByText('待绑定身份')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('link', { name: '研究项目' }));
-    expect(await screen.findByText('ProofMesh #725 · Parity-Lab 1218')).toBeInTheDocument();
-    expect(calls.some((call) => ['/api/research/projects', '/api/v4/projects'].includes(call.path))).toBe(true);
-    expect(calls.some((call) => call.path === '/auth/github/start')).toBe(false);
-  });
 });

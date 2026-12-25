@@ -5,8 +5,9 @@ import type { ContributorChange, ContributorCorrectionBody, NodeAttribution } fr
 import { Badge, DataTable, Modal, type DataColumn } from '@/components/ui';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
-import { MEMBER_ID_PATTERN } from '@/features/join/invite';
 import { formatTimestamp } from './utils';
+
+const MEMBER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 
 const historyColumns: DataColumn<ContributorChange>[] = [
   { key: 'id', header: '审计 ID', mono: true, render: (row) => row.id },

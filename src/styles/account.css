@@ -52,29 +52,6 @@
   font-size: 13px;
 }
 
-.account-pending-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 16px;
-  padding: 14px 16px;
-  border: 1px solid color-mix(in srgb, var(--pit) 38%, transparent);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--pit) 11%, transparent);
-  font-size: 13.5px;
-  line-height: 1.6;
-}
-
-.account-pending-copy {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 10px;
-  min-width: 0;
-  color: var(--text);
-}
-
 /* Identity header & roles. */
 
 .account-identity-top {
@@ -484,118 +461,6 @@
   display: none;
 }
 
-/* Onboarding (Invite Join + Legacy Token Bind) & Disclosure. */
-
-.account-onboarding-card {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  height: 100%;
-}
-
-.account-onboarding-card h2 {
-  margin: 0;
-  color: var(--text);
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.account-role-fieldset {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  display: grid;
-  gap: 8px;
-}
-
-.account-role-fieldset legend {
-  padding: 0;
-  color: var(--text);
-  font-size: 13.5px;
-  font-weight: 500;
-}
-
-.account-role-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.account-role-option {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  background: var(--well);
-  color: var(--text);
-  font-size: 13px;
-  cursor: pointer;
-  transition: border-color var(--speed) var(--ease), background-color var(--speed) var(--ease);
-}
-
-.account-role-option:hover {
-  border-color: var(--muted);
-}
-
-.account-role-option[data-checked='true'] {
-  border-color: color-mix(in srgb, var(--accent-text) 48%, transparent);
-  background: var(--accent-soft);
-}
-
-.account-role-option input {
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--accent);
-}
-
-.account-disclosure {
-  padding: 0;
-}
-
-.account-disclosure-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 18px 26px;
-  color: var(--text);
-  font-size: 14.5px;
-  font-weight: 500;
-  list-style: none;
-  cursor: pointer;
-}
-
-.account-disclosure-summary:focus-visible {
-  outline: 2px solid var(--accent-text);
-  outline-offset: -2px;
-  border-radius: var(--radius-lg);
-}
-
-.account-disclosure-summary::-webkit-details-marker {
-  display: none;
-}
-
-.account-disclosure-summary::after {
-  content: '展开';
-  color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 400;
-}
-
-.account-disclosure[open] .account-disclosure-summary::after {
-  content: '收起';
-}
-
-.account-disclosure-body {
-  padding: 0 26px 24px;
-  border-top: 1px solid var(--line);
-  padding-top: 20px;
-}
-
 /* Signed-out / token-login cards. */
 
 .account-signin-card {
@@ -640,14 +505,6 @@
     font-size: 0.82rem;
     margin-top: 2px;
   }
-  .account-disclosure-summary {
-    padding: 16px 20px;
-  }
-
-  .account-disclosure-body {
-    padding: 16px 20px 20px;
-  }
-
   .account-agents-control {
     padding: 14px;
   }

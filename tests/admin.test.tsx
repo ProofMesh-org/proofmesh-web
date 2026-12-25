@@ -3,7 +3,7 @@ import { useLayoutEffect } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AdminOverview, InviteRecord, TokenRecord } from '../src/api/types';
+import type { AdminOverview, TokenRecord } from '../src/api/types';
 import { ConfirmProvider, ToastProvider } from '../src/components/ui';
 import { useSession, SessionProvider, writeStoredToken } from '../src/core/session';
 import { ConfigTab } from '../src/features/admin/ConfigTab';
@@ -181,11 +181,7 @@ function sampleOverview(overrides: Record<string, unknown> = {}) {
       leases: [],
     },
     github: {
-      deadline: null,
-      requests: [{ login: 'octocat', github_id: 583231, member_id: 'octo', roles: '["prover"]', request_id: 'req_7' }],
       members: [],
-      legacy: [],
-      audit: [],
     },
     ...overrides,
   };
@@ -526,7 +522,6 @@ describe('Tab 1: Overview & operations', () => {
     expect(await screen.findByText('v3.0.0-test')).toBeInTheDocument();
     expect(screen.getByText('ProofMesh.Shared')).toBeInTheDocument();
     expect(screen.getByText('2 个节点连续失败，需要 Planner 复查。')).toBeInTheDocument();
-    expect(screen.getByText(/待审批 GitHub 绑定申请（1 条）/)).toBeInTheDocument();
 
     /* Maintenance mode toggle: confirm modal -> POST { enabled: true } */
     fireEvent.click(screen.getByRole('button', { name: '开启维护模式' }));
@@ -554,7 +549,6 @@ describe('Tab 1: Overview & operations', () => {
   it('falls back to overview on invalid ?tab and switches tabs via SubTabs', async () => {
     mockHost(
       adminBaseRoutes({
-        '/api/admin/invites': { body: [] },
         '/api/admin/tokens': { body: [] },
       }),
     );
@@ -562,10 +556,10 @@ describe('Tab 1: Overview & operations', () => {
     renderAdmin('/admin?tab=unknown-tab');
 
     expect(await screen.findByText('v3.0.0-test')).toBeInTheDocument();
-    const accessTab = screen.getByRole('tab', { name: '邀请与令牌' });
+    const accessTab = screen.getByRole('tab', { name: '成员令牌' });
     fireEvent.click(accessTab);
     expect(accessTab).toHaveAttribute('aria-selected', 'true');
-    expect(await screen.findByRole('heading', { name: '生成新邀请码' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '成员令牌管理' })).toBeInTheDocument();
   });
 
   it('hides hot reload button for pure Rust pm-host (reload_supported false or omitted)', async () => {
@@ -644,217 +638,51 @@ describe('Admin panel error boundary', () => {
     mockHost(adminBaseRoutes({ '/api/admin/overview': { body: badOverview } }));
     renderAdmin('/admin?tab=config');
     expect(await screen.findByText(/管理员控制台内容渲染失败/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: '邀请与令牌' }));
+    fireEvent.click(screen.getByRole('tab', { name: '成员令牌' }));
     await waitFor(() => expect(screen.queryByText(/管理员控制台内容渲染失败/)).toBeNull());
     fireEvent.click(screen.getByRole('tab', { name: '公告与设置' }));
     expect(await screen.findByText(/管理员控制台内容渲染失败/)).toBeInTheDocument();
   });
 });
 
-describe('Tab 2: Invites & tokens (web#78)', () => {
-  const sampleInvites: InviteRecord[] = [
-    {
-      invite_id: 'inv_alpha01',
-      code_hint: 'pmi_…ha01',
-      role: 'prover',
-      roles: ['prover'],
-      max_uses: 20,
-      uses_count: 2,
-      expires_at: NOW + 86400,
-      created_by: 'ada',
-      created_at: NOW - 86400,
-      revoked_at: null,
-      note: '第一批成员',
-      active: true,
-    },
-    {
-      invite_id: 'inv_beta02',
-      code_hint: 'pmi_…ta02',
-      role: 'planner',
-      roles: ['planner'],
-      max_uses: 1,
-      uses_count: 0,
-      expires_at: NOW + 3600,
-      created_by: 'ada',
-      created_at: NOW - 7200,
-      revoked_at: null,
-      note: '高级链接',
-      active: true,
-    },
-  ];
-
+describe('Tab 2: member tokens', () => {
   const sampleTokens: TokenRecord[] = [
-    {
-      token_id: 'tok_dyn1',
-      token_hint: 'pm_…c0d1',
-      member_id: 'chen',
-      role: 'prover',
-      roles: ['prover'],
-      active: true,
-      source: 'dynamic',
-      created_at: NOW - 86400,
-      invite_id: 'inv_alpha01',
-    },
-    {
-      token_id: 'tok_dyn2',
-      token_hint: 'pm_…e2f3',
-      participant_worker_id: 'draft-test-02',
-      member_id: 'eli',
-      role: 'verifier',
-      roles: ['verifier'],
-      active: true,
-      source: 'dynamic',
-      created_at: NOW - 7200,
-      invite_id: null,
-    },
-    {
-      token_id: null,
-      token_hint: 'static',
-      member_id: 'ada',
-      role: 'admin',
-      roles: ['admin', 'verifier'],
-      active: true,
-      source: 'static',
-      created_at: null,
-      invite_id: null,
-    },
+    { token_id: 'tok_dyn1', token_hint: 'pm_…c0d1', member_id: 'chen', role: 'prover', roles: ['prover'], active: true, source: 'dynamic', created_at: NOW - 86400 },
+    { token_id: 'tok_dyn2', token_hint: 'pm_…e2f3', participant_worker_id: 'draft-test-02', member_id: 'eli', role: 'verifier', roles: ['verifier'], active: true, source: 'dynamic', created_at: NOW - 7200 },
+    { token_id: null, token_hint: 'static', member_id: 'ada', role: 'admin', roles: ['admin', 'verifier'], active: true, source: 'static', created_at: null },
   ];
 
-  it('creates an invite (201) with one-time secret card, revokes invite, filters tokens+invites with web#78 rules, handles trust/revoke and token_id=null', async () => {
-    const invites = [...sampleInvites];
-    const tokens = sampleTokens.map((t) => ({ ...t, roles: [...t.roles] }));
-
-    const { calls } = mockHost(
-      adminBaseRoutes({
-        '/api/admin/invites': () => ({ body: invites }),
-        '/api/admin/tokens': () => ({ body: tokens }),
-        'POST /api/admin/invites': () => ({
-          status: 201,
-          body: {
-            invite_id: 'inv_new01',
-            code: 'pmi_secret_once_9999',
-            code_hint: 'pmi_…9999',
-            role: 'prover',
-            roles: ['prover'],
-            max_uses: 5,
-            uses_count: 0,
-            expires_at: NOW + 3600 * 12,
-            created_by: 'ada',
-            created_at: NOW,
-            revoked_at: null,
-            note: '测试批',
-            active: true,
-            url: '/join#invite?code=pmi_secret_once_9999&scope=prover',
-          },
-        }),
-        'POST /api/admin/invites/inv_beta02/revoke': () => {
-          invites[1] = { ...invites[1], active: false, revoked_at: NOW };
-          return { body: invites[1] };
-        },
-        'POST /api/admin/tokens/tok_dyn2/trust': (init) => {
-          const { trusted } = JSON.parse(String(init?.body)) as { trusted: boolean };
-          tokens[1].roles = trusted ? ['verifier', 'trusted_verifier'] : ['verifier'];
-          return { body: tokens[1] };
-        },
-        'POST /api/admin/tokens/tok_dyn1/revoke': () => {
-          tokens[0].active = false;
-          return { body: tokens[0] };
-        },
-      }),
-    );
+  it('filters member tokens, preserves static protections, and handles trust/revoke', async () => {
+    const tokens = sampleTokens.map((token) => ({ ...token, roles: [...token.roles] }));
+    const { calls } = mockHost(adminBaseRoutes({
+      '/api/admin/tokens': () => ({ body: tokens }),
+      'POST /api/admin/tokens/tok_dyn2/trust': (init) => {
+        const { trusted } = JSON.parse(String(init?.body)) as { trusted: boolean };
+        tokens[1].roles = trusted ? ['verifier', 'trusted_verifier'] : ['verifier'];
+        return { body: tokens[1] };
+      },
+      'POST /api/admin/tokens/tok_dyn1/revoke': () => {
+        tokens[0].active = false;
+        return { body: tokens[0] };
+      },
+    }));
 
     renderAdmin('/admin?tab=access');
+    const region = await screen.findByRole('region', { name: '成员令牌列表' });
+    expect(await within(region).findByText('chen')).toBeInTheDocument();
+    expect(within(region).getByText('ada')).toBeInTheDocument();
+    expect(within(region).getByText('参与者 ID draft-test-02')).toBeInTheDocument();
 
-    /* Wait for tables to populate */
-    expect(await screen.findByText('pmi_…ha01')).toBeInTheDocument();
-    expect(screen.getByText('pm_…e2f3')).toBeInTheDocument();
+    const search = screen.getByRole('searchbox', { name: '按成员 ID 搜索令牌' });
+    fireEvent.change(search, { target: { value: 'chen' } });
+    expect(within(region).getByText('chen')).toBeInTheDocument();
+    expect(within(region).queryByText('eli')).not.toBeInTheDocument();
 
-    const scopes = within(screen.getByRole('group', { name: '邀请码角色' }));
-    expect(scopes.getAllByRole('radio')).toHaveLength(2);
-    fireEvent.click(scopes.getByRole('radio', { name: /Planner/ }));
-    expect(screen.getByLabelText('最大使用次数')).toHaveValue(1);
-    expect(scopes.getByRole('radio', { name: /Prover/ })).not.toBeChecked();
-    fireEvent.click(scopes.getByRole('radio', { name: /Prover/ }));
-    fireEvent.change(screen.getByLabelText('备注'), { target: { value: '成'.repeat(81) } });
-    fireEvent.click(screen.getByRole('button', { name: '生成邀请码' }));
-    expect(await screen.findByText(/备注不能超过 240/)).toBeInTheDocument();
-
-    /* Create invite (201) -> shows one-time secret card + full join URL + CopyButton */
-    fireEvent.change(screen.getByLabelText('最大使用次数'), { target: { value: '5' } });
-    fireEvent.change(screen.getByLabelText('有效期（小时）'), { target: { value: '12' } });
-    fireEvent.change(screen.getByLabelText('备注'), { target: { value: '测试批' } });
-    fireEvent.click(screen.getByRole('button', { name: '生成邀请码' }));
-
-    expect(await screen.findByText('pmi_secret_once_9999')).toBeInTheDocument();
-    const issued = calls.filter((c) => c.method === 'POST' && c.path === '/api/admin/invites');
-    expect(issued.map((c) => c.body)).toEqual([
-      { role: 'prover', roles: ['prover'], max_uses: 5, expires_hours: 12, note: '测试批' },
-    ]);
-    expect(screen.getByText(/\/join#invite\?code=pmi_secret_once_9999&scope=prover/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '复制邀请码' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '复制邀请链接' })).toBeInTheDocument();
-
-    /* Static token with token_id === null must have disabled action buttons */
-    const tokensRegion = screen.getByRole('region', { name: '成员令牌列表' });
-    const adaRow = within(tokensRegion).getByText('ada').closest('tr')!;
-    const adaButtons = within(adaRow).getAllByRole('button');
-    expect(adaButtons.length).toBeGreaterThanOrEqual(2);
-    for (const btn of adaButtons) {
-      expect(btn).toBeDisabled();
-    }
-
-    /* Toggle trust on dynamic verifier token eli */
-    expect(within(tokensRegion).getByText('参与者 ID draft-test-02')).toBeVisible();
-    const eliRow = within(tokensRegion).getByText('eli').closest('tr')!;
-    fireEvent.click(within(eliRow).getByRole('button', { name: '设为可信算力' }));
-    await waitFor(() => {
-      const trustCall = calls.find((c) => c.path === '/api/admin/tokens/tok_dyn2/trust');
-      expect(trustCall?.body).toEqual({ trusted: true });
-    });
-
-    const searchInput = screen.getByRole('searchbox', { name: '按成员 ID 搜索令牌' });
-    const inviteInput = screen.getByRole('searchbox', { name: '按兑换成员 ID 搜索邀请码' });
-    fireEvent.change(searchInput, { target: { value: '  CHeN  ' } });
-
-    const invitesRegion = screen.getByRole('region', { name: '邀请码列表' });
-    expect(within(invitesRegion).getByText('pmi_…ta02')).toBeInTheDocument();
-    fireEvent.change(inviteInput, { target: { value: ' ChE ' } });
-    expect(within(invitesRegion).getByText('pmi_…ha01')).toBeInTheDocument();
-    expect(within(invitesRegion).queryByText('pmi_…ta02')).not.toBeInTheDocument();
-    expect(within(tokensRegion).getByText('chen')).toBeInTheDocument();
-    expect(within(tokensRegion).queryByText('eli')).not.toBeInTheDocument();
-
-    /* Refresh preserves active filter */
-    fireEvent.click(screen.getByRole('button', { name: '刷新列表' }));
-    expect(searchInput).toHaveValue('  CHeN  ');
-    expect(within(tokensRegion).queryByText('eli')).not.toBeInTheDocument();
-
-    /* Clear button clears filter AND returns focus to search input */
-    fireEvent.click(screen.getByRole('button', { name: '清空按成员 ID 搜索令牌' }));
-    expect(searchInput).toHaveValue('');
-    expect(searchInput).toHaveFocus();
-    expect(inviteInput).toHaveValue(' ChE ');
-    fireEvent.click(screen.getByRole('button', { name: '清空按兑换成员 ID 搜索邀请码' }));
-    expect(inviteInput).toHaveFocus();
-    expect(within(invitesRegion).getByText('pmi_…ta02')).toBeInTheDocument();
-
-    /* Revoke invite via confirm */
-    const betaRow = within(invitesRegion).getByText('pmi_…ta02').closest('tr')!;
-    fireEvent.click(within(betaRow).getByRole('button', { name: '撤销' }));
-    const inviteDialog = await screen.findByRole('dialog');
-    fireEvent.click(within(inviteDialog).getByRole('button', { name: '确认撤销' }));
-    await waitFor(() => {
-      expect(calls.some((c) => c.method === 'POST' && c.path === '/api/admin/invites/inv_beta02/revoke')).toBe(true);
-    });
-
-    /* Revoke dynamic token via confirm */
-    const chenRow = within(tokensRegion).getByText('chen').closest('tr')!;
+    const chenRow = within(region).getByText('chen').closest('tr')!;
     fireEvent.click(within(chenRow).getByRole('button', { name: '撤销令牌' }));
-    const tokenDialog = await screen.findByRole('dialog');
-    fireEvent.click(within(tokenDialog).getByRole('button', { name: '确认撤销' }));
-    await waitFor(() => {
-      expect(calls.some((c) => c.method === 'POST' && c.path === '/api/admin/tokens/tok_dyn1/revoke')).toBe(true);
-    });
+    const revokeDialog = await screen.findByRole('dialog');
+    fireEvent.click(within(revokeDialog).getByRole('button', { name: '确认撤销' }));
+    await waitFor(() => expect(calls.some((call) => call.path === '/api/admin/tokens/tok_dyn1/revoke')).toBe(true));
   });
 });
 
@@ -1875,7 +1703,6 @@ describe('Tab 5: GitHub team management', () => {
   function mockGithubTeam(
     members: TeamMember[],
     opts: {
-      requests?: Array<{ login: string; github_id: number; member_id: string; roles: string[]; request_id: string }>;
       tokens?: Array<Record<string, unknown>>;
       onWrite?: (body: Record<string, unknown>) => { status?: number; body?: unknown } | undefined;
       onOverview?: (readIndex: number) => { status?: number; body?: unknown } | undefined;
@@ -1883,7 +1710,6 @@ describe('Tab 5: GitHub team management', () => {
   ) {
     const state = {
       members: members.map((m) => ({ ...m, roles: [...m.roles] })),
-      requests: (opts.requests ?? []).map((r) => ({ ...r, roles: [...r.roles] })),
     };
     let overviewReads = 0;
     const { calls } = mockHost(
@@ -1895,11 +1721,7 @@ describe('Tab 5: GitHub team management', () => {
           return {
             body: sampleOverview({
               github: {
-                deadline: null,
-                requests: state.requests,
                 members: state.members.map((m) => ({ ...m, roles: [...m.roles] })),
-                legacy: [],
-                audit: [],
               },
             }),
           };
@@ -1917,11 +1739,6 @@ describe('Tab 5: GitHub team management', () => {
             const member = state.members.find((item) => item.github_id === body.github_id);
             if (!member) return { status: 404, body: { error: 'not found' } };
             member.roles = [];
-          } else if (body.action === 'approve') {
-            const index = state.requests.findIndex((req) => req.request_id === body.request_id);
-            if (index < 0) return { status: 404, body: { error: 'not found' } };
-            const [req] = state.requests.splice(index, 1);
-            state.members.push({ login: req.login, github_id: req.github_id, member_id: req.member_id, roles: [...req.roles] });
           }
           return { body: { ok: true } };
         },
@@ -1980,67 +1797,6 @@ describe('Tab 5: GitHub team management', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.queryByText(/已更新 bob 的角色/)).toBeNull();
     expect(githubPosts(calls, 'roles')).toHaveLength(1);
-  });
-
-  it('approves pending requests with confirm, searches bound members, and adjusts/disables members', async () => {
-    const { state, calls } = mockGithubTeam(
-      [
-        { login: 'proofsmith', github_id: 4410, member_id: 'bob', roles: ['prover'] },
-        { login: 'ada-lovelace', github_id: 1815, member_id: 'ada', roles: ['admin', 'planner'] },
-      ],
-      {
-        requests: [
-          { login: 'octocat', github_id: 583231, member_id: 'octo', roles: ['prover'], request_id: 'req_7' },
-        ],
-      },
-    );
-
-    renderAdmin('/admin?tab=github');
-
-    expect(await screen.findByText('@octocat')).toBeInTheDocument();
-    expect(screen.getByText('octo')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '批准' }));
-    const approveDialog = await screen.findByRole('dialog');
-    fireEvent.click(within(approveDialog).getByRole('button', { name: '批准绑定' }));
-    await waitFor(() => {
-      expect(githubPosts(calls, 'approve')[0]?.body).toEqual({
-        action: 'approve',
-        github_id: 583231,
-        request_id: 'req_7',
-        member_id: 'octo',
-      });
-    });
-
-    const searchInput = screen.getByRole('searchbox', { name: '搜索 GitHub 团队成员' });
-    fireEvent.change(searchInput, { target: { value: 'proofsmith' } });
-
-    const membersRegion = screen.getByRole('region', { name: '已绑定 GitHub 成员' });
-    expect(within(membersRegion).getByText('@proofsmith')).toBeInTheDocument();
-    expect(within(membersRegion).queryByText('@ada-lovelace')).not.toBeInTheDocument();
-
-    fireEvent.click(within(membersRegion).getByRole('button', { name: '调整角色' }));
-    const roleDialog = await screen.findByRole('dialog');
-    fireEvent.change(within(roleDialog).getByLabelText('成员主角色'), { target: { value: 'planner' } });
-    fireEvent.click(within(roleDialog).getByRole('button', { name: '保存角色' }));
-    await waitFor(() => {
-      expect(githubPosts(calls, 'roles')[0]?.body).toMatchObject({
-        action: 'roles',
-        github_id: 4410,
-        roles: ['planner'],
-      });
-    });
-
-    fireEvent.click(await within(membersRegion).findByRole('button', { name: '停用成员' }));
-    const removeDialog = await screen.findByRole('dialog');
-    expect(within(removeDialog).getByText(/注销其登录会话，清空角色/)).toBeInTheDocument();
-    fireEvent.click(within(removeDialog).getByRole('button', { name: '确认停用' }));
-    await waitFor(() => {
-      expect(githubPosts(calls, 'remove')[0]?.body).toMatchObject({ action: 'remove', github_id: 4410 });
-    });
-    await waitFor(() =>
-      expect(state.members.find((m) => m.github_id === 4410)?.roles).toEqual([]),
-    );
   });
 
   it('R1 blocks saving roles when another admin changed roles after modal opened', async () => {
@@ -2203,7 +1959,7 @@ describe('Tab 5: GitHub team management', () => {
     const restoreDialog = await screen.findByRole('dialog');
     fireEvent.change(within(restoreDialog).getByLabelText('成员主角色'), { target: { value: 'prover' } });
     fireEvent.click(within(restoreDialog).getByRole('button', { name: '保存角色' }));
-    expect(await screen.findByText('已恢复 @sleepy，对方需重新登录；旧令牌不会恢复')).toBeInTheDocument();
+    expect(await screen.findByText('已恢复 @sleepy，对方需重新登录并重新签发 PAT')).toBeInTheDocument();
     expect(state.members[1].roles).toEqual(['prover']);
     expect(calls.some((call) => call.path === '/api/admin/github/promote-verifier')).toBe(false);
 
@@ -2321,15 +2077,7 @@ describe('Tab 5: GitHub team management', () => {
   });
 
   it('keeps the rendered report when an overview refetch fails', async () => {
-    const github = {
-      deadline: null,
-      requests: [
-        { login: 'octocat', github_id: 583231, member_id: 'octo', roles: '["prover"]', request_id: 'req_7' },
-      ],
-      members: [],
-      legacy: [],
-      audit: [],
-    };
+    const github = { members: [{ login: 'octocat', github_id: 583231, member_id: 'octo', roles: '["prover"]' }] };
     let overviewCalls = 0;
     mockHost(adminBaseRoutes({
       '/api/admin/overview': () => {

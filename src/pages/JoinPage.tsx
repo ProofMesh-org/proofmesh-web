@@ -1,23 +1,24 @@
 /* Join page (`/join` and `/join/form`):
  *   1. One-click onboarding wizard & client artifact verification
  *   2. Independent draft Verifier onboarding through the v3 installer
- *   3. Invite code redemption (`#invite`, `?code=...`, `#invite?code=...`)
- *   4. Official QQ community & static feedback / help entries
+ *   3. Official QQ community & static feedback / help entries
  */
 
 import { useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { reads } from '@/api/endpoints';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import { installerChannel } from '@/features/join/install';
 import { CommunityHelpSection } from '@/features/join/CommunityHelpSection';
-import { InviteRedeemSection } from '@/features/join/InviteRedeemSection';
 import { QuickStartSection } from '@/features/join/QuickStartSection';
 import { VerifierEnrollSection } from '@/features/join/VerifierEnrollSection';
 import '@/styles/monitor-join.css';
 
 export function JoinPage() {
   const { client, bootstrap, bootstrapReady } = useSession();
+  const location = useLocation();
+  const navigate = useNavigate();
   const channel = installerChannel(bootstrap.installer_origin, bootstrap.github_device_pat);
   const bundle = useQuery({
     key: bootstrapReady && !channel.external ? 'join-client-bundle' : null,
@@ -30,6 +31,13 @@ export function JoinPage() {
   useEffect(() => {
     document.title = '接入指南 · ProofMesh';
   }, []);
+
+  const hasRetiredInviteBookmark = /^#invite(?:\/|$|\?)/.test(location.hash) || new URLSearchParams(location.search).has('code');
+  useEffect(() => {
+    if (hasRetiredInviteBookmark) navigate('/account', { replace: true });
+  }, [hasRetiredInviteBookmark, navigate]);
+
+  if (hasRetiredInviteBookmark) return null;
 
   return (
     <div className="join-page">
@@ -45,7 +53,6 @@ export function JoinPage() {
         <nav className="join-nav-pills" aria-label="接入分区导航">
           <a href="#quick-start">一键接入</a>
           <a href="#verifier">Verifier 节点</a>
-          {!bootstrap.github_device_pat && <a href="#invite">邀请码兑换</a>}
           <a href="#community">社群与帮助</a>
         </nav>
       </div>
@@ -56,7 +63,6 @@ export function JoinPage() {
         dev={channel.dev}
         githubEnabled={bootstrap.github_enabled}
       />
-      {!bootstrap.github_device_pat && <InviteRedeemSection />}
       <CommunityHelpSection />
     </div>
   );
