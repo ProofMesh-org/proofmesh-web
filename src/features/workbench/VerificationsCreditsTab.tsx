@@ -1,23 +1,13 @@
-/* Sub-tab 6: Verification runs & contribution credits via shared DataTable. */
+/* Sub-tab 5: Task contribution credits via shared DataTable. */
 
 import { useMemo } from 'react';
-import { hasVerifierPool } from '@/api/config';
-import { ApiError, errorMessage } from '@/api/client';
+import { errorMessage } from '@/api/client';
 import { reads } from '@/api/endpoints';
-import type {
-  CreditMember,
-  TaskContributor,
-  TaskCredits,
-  TaskDetail,
-  TaskVerifications,
-  VerificationRow,
-} from '@/api/types';
-import { CopyButton } from '@/components/CopyButton';
-import { Badge, DataTable, type DataColumn } from '@/components/ui';
-import { formatClock, formatInteger, formatMillis, formatPercent } from '@/core/format';
+import type { CreditMember, TaskContributor, TaskCredits, TaskDetail } from '@/api/types';
+import { CopyButton, DataTable, type DataColumn } from '@/components/ui';
+import { formatInteger, formatPercent } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
-import { unwrapVerifications } from './utils';
 
 const contributorColumns: DataColumn<TaskContributor>[] = [
   {
@@ -56,104 +46,20 @@ const contributorColumns: DataColumn<TaskContributor>[] = [
 
 export interface VerificationsCreditsTabProps {
   task: TaskDetail;
-  onJumpNode: (nodeId: string) => void;
+  onJumpNode?: (nodeId: string) => void;
 }
 
-export function VerificationsCreditsTab({ task, onJumpNode }: VerificationsCreditsTabProps) {
-  const { client, authEpoch, bootstrap } = useSession();
-  const showHistory = hasVerifierPool(bootstrap);
-
-  const verificationsQuery = useQuery<TaskVerifications | VerificationRow[]>({
-    key: showHistory ? `wb-verifications:${task.task_id}:${authEpoch}` : null,
-    fetcher: (signal) => reads.taskVerifications(client, task.task_id, signal),
-  });
+export function VerificationsCreditsTab({ task }: VerificationsCreditsTabProps) {
+  const { client, authEpoch } = useSession();
 
   const creditsQuery = useQuery<TaskCredits>({
     key: `wb-credits:${task.task_id}:${authEpoch}`,
     fetcher: (signal) => reads.taskCredits(client, task.task_id, signal),
   });
 
-  const runs = useMemo(
-    () => unwrapVerifications(verificationsQuery.data),
-    [verificationsQuery.data],
-  );
   const members = creditsQuery.data?.members ?? [];
   const contributors = creditsQuery.data?.contributors;
   const title = creditsQuery.data?.members && !contributors ? '任务贡献分明细' : '任务贡献明细';
-
-  const runColumns = useMemo<Array<DataColumn<VerificationRow>>>(
-    () => [
-      {
-        key: 'run_id',
-        header: '运行 ID',
-        mono: true,
-        sortValue: (row) => (typeof row.run_id === 'number' ? row.run_id : String(row.run_id ?? '')),
-        render: (row) => (row.run_id != null ? `#${row.run_id}` : '—'),
-      },
-      {
-        key: 'node_id',
-        header: '节点',
-        mono: true,
-        sortValue: (row) => row.node_id ?? '',
-        render: (row) =>
-          row.node_id ? (
-            <button type="button" className="text-button wb-mono" onClick={() => onJumpNode(row.node_id)}>
-              {row.node_id}
-            </button>
-          ) : (
-            '—'
-          ),
-      },
-      {
-        key: 'ok',
-        header: '结果',
-        sortValue: (row) => (row.ok ? 1 : 0),
-        render: (row) => <Badge tone={row.ok ? 'skin' : 'pit'}>{row.ok ? '通过' : '失败'}</Badge>,
-      },
-      {
-        key: 'tier',
-        header: '档位',
-        mono: true,
-        sortValue: (row) => row.tier ?? '',
-        render: (row) => row.tier || '—',
-      },
-      {
-        key: 'backend',
-        header: '后端',
-        mono: true,
-        hideOnMobile: true,
-        sortValue: (row) => row.backend ?? '',
-        render: (row) => row.backend || '—',
-      },
-      {
-        key: 'duration_ms',
-        header: '耗时',
-        align: 'right',
-        mono: true,
-        sortValue: (row) => row.duration_ms ?? 0,
-        render: (row) => formatMillis(row.duration_ms),
-      },
-      {
-        key: 'peak_rss_mb',
-        header: '峰值内存',
-        align: 'right',
-        mono: true,
-        hideOnMobile: true,
-        sortValue: (row) => row.peak_rss_mb ?? -1,
-        render: (row) => (typeof row.peak_rss_mb === 'number' ? `${formatInteger(row.peak_rss_mb)} MB` : '—'),
-      },
-      {
-        key: 'created_at',
-        header: '时间',
-        align: 'right',
-        mono: true,
-        hideOnMobile: true,
-        sortValue: (row) => row.created_at ?? 0,
-        render: (row) => formatClock(row.created_at),
-      },
-    ],
-    [onJumpNode],
-  );
 
   const creditColumns = useMemo<Array<DataColumn<CreditMember>>>(
     () => [
@@ -229,46 +135,6 @@ export function VerificationsCreditsTab({ task, onJumpNode }: VerificationsCredi
 
   return (
     <div className="stack">
-      {showHistory && (
-        <section className="card stack" aria-label="验证运行记录">
-          <div className="section-head">
-            <h2>验证运行记录</h2>
-            <button
-              type="button"
-              className="button button-small button-quiet"
-              onClick={verificationsQuery.refresh}
-              disabled={verificationsQuery.loading}
-            >
-              {verificationsQuery.loading ? '刷新中…' : '刷新'}
-            </button>
-          </div>
-
-          {verificationsQuery.error && runs.length === 0 ? (
-            verificationsQuery.error instanceof ApiError && verificationsQuery.error.status === 404 ? (
-              <p className="hint">当前 Host 已停用历史验证运行明细接口，请查看下方任务贡献明细。</p>
-            ) : (
-              <div className="empty-state" role="alert">
-                <p>读取验证记录失败：{errorMessage(verificationsQuery.error)}</p>
-                <button type="button" className="button button-small" onClick={verificationsQuery.refresh}>
-                  重试
-                </button>
-              </div>
-            )
-          ) : (
-            <DataTable
-              rows={runs}
-              columns={runColumns}
-              rowKey={(row) => `${row.run_id ?? 'run'}-${row.node_id ?? 'none'}-${row.created_at ?? 0}`}
-              label="验证运行记录"
-              searchable
-              searchPlaceholder="筛选节点、档位或后端…"
-              pageSize={15}
-              loading={verificationsQuery.loading && runs.length === 0}
-              empty="暂无验证运行记录"
-            />
-          )}
-        </section>
-      )}
       <section className="card stack" aria-label={title}>
         <div className="section-head">
           <h2>{title}</h2>

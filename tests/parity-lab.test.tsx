@@ -43,29 +43,26 @@ afterEach(() => {
 });
 
 describe('Parity-Lab 1218 workbench (#162)', () => {
-  it('opens /projects/parity-lab-1218 from main navigation next to 工作台 and shows read-only notice when uninitialized', async () => {
+  it('opens /projects/parity-lab-1218 directly (header is bench-agnostic per DEC-34 A) and shows read-only notice when uninitialized', async () => {
     window.__PROOFMESH_CONFIG__ = { bootstrap: anonymousBootstrap };
     mockHost({
       '/api/site-notices': { body: { notices: [] } },
+      'GET /api/v4/projects': { body: { items: [], next_after: null } },
       [`GET /api/v4/projects/${PARITY_LAB_PROJECT_ID}`]: {
         status: 404,
         body: { error: 'project_resource_not_found' },
       },
     });
 
-    renderAt('/projects');
+    renderAt(`/projects/${PARITY_LAB_PROJECT_ID}`);
     const nav = screen.getByRole('navigation', { name: '主导航' });
-    const parityLink = within(nav).getByRole('link', { name: 'Parity-Lab 1218' });
-    expect(parityLink).toHaveAttribute('href', `/projects/${PARITY_LAB_PROJECT_ID}`);
-
-    fireEvent.click(parityLink);
+    expect(within(nav).queryByRole('link', { name: 'Parity-Lab 1218' })).not.toBeInTheDocument();
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Parity-Lab 1218' })).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: PARITY_LAB_TITLE })).toBeInTheDocument();
     expect(await screen.findByRole('region', { name: '启动 Parity-Lab 1218 项目' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '启动 Parity-Lab 1218 项目' })).not.toBeInTheDocument();
-    expect(parityLink).toHaveAttribute('aria-current', 'page');
-    expect(within(nav).getByRole('link', { name: '研究项目' })).not.toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('link', { name: '研究项目' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('lets an authorized planner/admin launch Parity-Lab 1218 in one click and transitions into the running workbench', async () => {
@@ -413,7 +410,63 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
 
     renderAt(`/projects/${PARITY_LAB_PROJECT_ID}/deliveries/deliv-725-1`);
     fireEvent.change(await screen.findByLabelText('复核说明'), { target: { value: '核对无误' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /我已查看上方报告原文/ }));
     fireEvent.click(screen.getByRole('button', { name: '通过（accepted）' }));
     await waitFor(() => expect(screen.getAllByText('已通过').length).toBeGreaterThan(0));
   });
+});
+
+it('paginates knowledge within a search, resets cursors and reads a saved ID outside the page', async () => {
+  window.__PROOFMESH_CONFIG__ = { bootstrap: boundBootstrap('ada') };
+  const base = '/api/v4/projects/' + PARITY_LAB_PROJECT_ID;
+  const path = base + '/knowledge';
+  const item = {
+    project_id: PARITY_LAB_PROJECT_ID, entry_id: 'note020', title: '记录', kind: 'barrier_note',
+    tags: [], metadata: {}, created_by: 'ada', created_at: 1797000100, content_preview: 'baseline',
+  };
+  const next = { ...item, entry_id: 'note021' };
+  const page = { body: { items: [item], next_after: 'note020' } };
+  const { calls } = mockHost({
+    '/api/health': { body: { ok: true, role: 'planner', roles: ['planner'], member_id: 'ada' } },
+    [base]: { body: {
+      project_id: PARITY_LAB_PROJECT_ID, title: PARITY_LAB_TITLE, owner_id: 'ada', visibility: 'public',
+      benches: [{ bench_id: PARITY_LAB_BENCH_ID, enabled: true, manifest_version: '0.1.0' }],
+    } },
+    [path + '?limit=20']: page,
+    [path + '?q=baseline&limit=20']: page,
+    [path + '?q=baseline&limit=20&after=note020']: { body: { items: [next], next_after: null } },
+    [path + '/note021']: { body: { ...next, content: 'baseline 全文' } },
+    ['POST ' + path]: { body: next },
+  });
+  renderAt('/projects/' + PARITY_LAB_PROJECT_ID);
+  const k = within(await screen.findByRole('region', { name: '项目知识库' }));
+  await k.findByText('note020');
+  fireEvent.click(k.getByText('记录知识条目'));
+  for (const [label, value] of [['条目 ID', 'note021'], ['标题', '记录'], ['正文', 'baseline 全文']]) {
+    fireEvent.change(k.getByLabelText(label), { target: { value } });
+  }
+  fireEvent.click(k.getByText('保存知识条目'));
+  for (const label of ['条目 ID', '标题', '正文', /类型（kind）/, /标签（逗号/]) {
+    expect(k.getByLabelText(label)).toBeDisabled();
+  }
+  expect(k.getByText('收起表单')).toBeDisabled();
+  fireEvent.click(await k.findByText('查看已保存条目'));
+  await k.findByText('baseline 全文');
+  fireEvent.change(k.getByLabelText('检索知识库关键词'), { target: { value: 'baseline' } });
+  fireEvent.click(k.getByText('检索'));
+  fireEvent.click(await k.findByText('下一页'));
+  await k.findByText('note021');
+  expect(k.getByText('下一页')).toBeDisabled();
+  expect(k.queryByText('baseline 全文')).toBeNull();
+  fireEvent.click(k.getByText('上一页'));
+  await k.findByText('note020');
+  fireEvent.click(k.getByText('下一页'));
+  await k.findByText('note021');
+  fireEvent.click(k.getByText('清空'));
+  await k.findByText('note020');
+  expect(k.getByText('上一页')).toBeDisabled();
+  expect(calls.filter(c => c.path.endsWith('?q=baseline&limit=20&after=note020'))).toHaveLength(2);
+  fireEvent.change(k.getByLabelText('检索知识库关键词'), { target: { value: 'note021' } });
+  fireEvent.click(k.getByText('按 ID 查看'));
+  await k.findByText('baseline 全文');
 });

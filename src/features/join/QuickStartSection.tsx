@@ -1,40 +1,27 @@
-/* Section 1 — One-click quick-start wizard + client artifact manifest. */
+/* Section 1 — One-click quick-start wizard (v3+ installer). */
 
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
-import { paths } from '@/api/endpoints';
-import type { ClientBundleManifest } from '@/api/types';
-import { CopyButton } from '@/components/CopyButton';
+import { SITE } from '@/config/site';
 import { InstallCommand } from '@/components/InstallCommand';
-import { Badge } from '@/components/ui';
-import { MemberRoles } from './MemberRoles';
-import { formatInteger } from '@/core/format';
-import type { QueryResult } from '@/core/hooks';
+import { CopyButton } from '@/components/ui';
 import { useSession } from '@/core/session';
 import { useSlidingIndicator } from '@/core/useSlidingIndicator';
+import { MemberRoles } from './MemberRoles';
 import {
   PLATFORMS,
   detectPlatform,
-  extractBundleInfo,
   installCommand,
   type installerChannel,
   type Platform,
 } from './install';
 
-function formatArchiveSize(bytes: number | null): string | null {
-  if (bytes === null) return null;
-  if (bytes >= 1024 * 1024) return `${Number((bytes / (1024 * 1024)).toFixed(2))} MiB`;
-  if (bytes >= 1024) return `${Number((bytes / 1024).toFixed(1))} KiB`;
-  return `${formatInteger(bytes)} B`;
-}
-
 interface QuickStartProps {
   channel: ReturnType<typeof installerChannel>;
-  bundleQuery: QueryResult<ClientBundleManifest>;
   v3: boolean;
   canInstallVerifier: boolean;
 }
 
-export function QuickStartSection({ channel, bundleQuery, v3, canInstallVerifier }: QuickStartProps) {
+export function QuickStartSection({ channel, v3, canInstallVerifier }: QuickStartProps) {
   const { bootstrap, bootstrapReady } = useSession();
   const [platform, setPlatform] = useState<Platform>(detectPlatform);
   const tabsRef = useSlidingIndicator<HTMLDivElement>(platform);
@@ -42,23 +29,40 @@ export function QuickStartSection({ channel, bundleQuery, v3, canInstallVerifier
   const baseId = useId();
 
   const [selected, setSelected] = useState(['prover']);
-  const { scripts: origin, dev, external } = channel;
+  const [autoUpgrade, setAutoUpgrade] = useState(true);
+  const { scripts: origin, dev } = channel;
 
-  const command = bootstrapReady && origin ? installCommand(platform, origin) : null;
+  const canAutoUpgrade = canInstallVerifier && !dev;
+  const autoUpgradeEnabled = canAutoUpgrade && autoUpgrade;
+  const verifierSelected = selected.includes('verifier');
+  const verifierCommandOpts =
+    canAutoUpgrade && verifierSelected
+      ? ({ autoUpgrade: autoUpgradeEnabled ? 'enable' : 'disable' } as const)
+      : undefined;
+  const command = bootstrapReady && origin
+    ? installCommand(platform, origin, verifierCommandOpts)
+    : null;
+  const promptAutoUpgrade = autoUpgradeEnabled && verifierSelected;
+  const promptCommand = command;
   const current = PLATFORMS.find((item) => item.id === platform) ?? PLATFORMS[0];
-  const bundle = extractBundleInfo(bundleQuery.data);
+  const authorization = bootstrap.github_enabled
+    ? '在 GitHub 输入终端显示的一次性设备码'
+    : '按安装器提示完成凭据配置';
   const prompt = [
     `请帮我接入 ProofMesh，身份为 ${selected.join('+')}，使用 Host 返回的成员 ID。`,
-    `使用安装命令 ${command}。`,
-    bootstrap.github_enabled ? '由我本人在 GitHub 输入终端显示的一次性设备码。Planner 需要管理员授权。' : '由我本人完成凭据配置。',
-    selected.includes('verifier') ? '请先确认站点已启用独立草稿服务，检查 Docker 和 Compose v2（至少 2.17）。安装后核对 Lean 内存预算至少为 8 GiB，并确认草稿自检通过。' : '',
+    `使用安装命令 ${promptCommand}。`,
+    `由我本人${authorization}。Planner 需要管理员授权。`,
+    verifierSelected
+      ? `请先确认站点已启用独立草稿服务，检查 Docker 和 Compose v2（至少 2.17）。安装后核对 Lean 内存预算至少为 ${SITE.verifierRequirements.minMemoryGiB} GiB，并确认草稿自检通过。`
+      : '',
+    promptAutoUpgrade
+      ? '我已确认开启 Verifier 自动更新（默认开启，受限 Watchtower 挂载 /var/run/docker.sock，仅每小时轮询更新本验证节点并配合 780s 排空）。'
+      : verifierSelected && canAutoUpgrade
+        ? '我已选择关闭 Verifier 自动更新，使用固定不可变镜像版本。'
+        : '',
     selected.some((role) => role !== 'verifier') ? '按安装器输出配置 MCP，保留现有服务。' : '仅选 Verifier 无需 MCP。',
     '请勿读取或输出令牌。验证连接后汇报结果，暂不领取任务。',
   ].join('');
-  const sizeText = formatArchiveSize(bundle.sizeBytes);
-
-  const archiveUrl = origin ? `${origin}${paths.clientArchive()}` : paths.clientArchive();
-  const digestUrl = origin ? `${origin}${paths.clientArchiveDigest()}` : paths.clientArchiveDigest();
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = PLATFORMS.findIndex((item) => item.id === platform);
@@ -146,9 +150,52 @@ export function QuickStartSection({ channel, bundleQuery, v3, canInstallVerifier
         </div>
       </div>
 
+      {canAutoUpgrade && (
+        <div className="auto-upgrade-box">
+          <label className="role-option" data-checked={autoUpgradeEnabled}>
+            <input
+              type="checkbox"
+              role="switch"
+              aria-checked={autoUpgradeEnabled}
+              checked={autoUpgradeEnabled}
+              onChange={(event) => setAutoUpgrade(event.target.checked)}
+            />
+            <span className="role-option-body">
+              <span className="role-option-name">开启验证节点自动更新（默认开启 · Watchtower）</span>
+              <span className="role-option-desc">
+                稳定通道安装 Verifier 默认开启自动更新，跟踪官方稳定浮动标签{' '}
+                <code className="code-inline">participant-v3</code>。勾选下方 Verifier 后将附加{' '}
+                <code className="code-inline">{platform === 'windows' ? '-AutoUpgrade' : '--auto-upgrade'}</code>
+                ；取消勾选则切回固定版本（附加{' '}
+                <code className="code-inline">{platform === 'windows' ? '-NoAutoUpgrade' : '--no-auto-upgrade'}</code>
+                ）。
+              </span>
+            </span>
+          </label>
+          {autoUpgradeEnabled ? (
+            <p className="verifier-callout auto-upgrade-notice" role="note">
+              开启自动更新将额外启动受限的 Watchtower 容器并挂载{' '}
+              <code className="code-inline">/var/run/docker.sock</code>
+              （具备等同宿主机 root 级别的 Docker 容器管理权限）；仅按每小时轮询更新当前 Verifier 容器并配合{' '}
+              <strong>780s</strong> 优雅排空。随时可将启用参数{' '}
+              <code className="code-inline">{platform === 'windows' ? '-AutoUpgrade' : '--auto-upgrade'}</code>{' '}
+              替换为关闭参数{' '}
+              <code className="code-inline">{platform === 'windows' ? '-NoAutoUpgrade' : '--no-auto-upgrade'}</code>{' '}
+              关闭并切回固定版本（二者互斥）。
+            </p>
+          ) : (
+            <p className="verifier-callout auto-upgrade-notice" role="note">
+              已选择关闭自动更新（固定不可变镜像版本）。安装 Verifier 时请勾选下方 Verifier 身份，或显式传入{' '}
+              <code className="code-inline">{platform === 'windows' ? '-NoAutoUpgrade' : '--no-auto-upgrade'}</code>。
+            </p>
+          )}
+        </div>
+      )}
+
       <p className="hint" style={{ marginTop: 14 }}>
-        {current.hint}安装器会先校验客户端制品的 SHA-256，再引导你在 GitHub 输入终端显示的设备码。安装器会自动保存凭据，无需复制个人令牌。
-        {platform === 'windows'
+        {current.hint}安装器会先校验客户端制品的 SHA-256。校验通过后，请{authorization}。
+        {bootstrap.github_enabled && '安装器会自动保存凭据，无需复制个人令牌。'}
+        {platform === 'windows' && !(canAutoUpgrade && verifierSelected)
           ? ' 若 PowerShell 拦截管道执行，可改用 & ([scriptblock]::Create((irm <脚本地址>)))。'
           : ''}
       </p>
@@ -172,59 +219,6 @@ export function QuickStartSection({ channel, bundleQuery, v3, canInstallVerifier
           )}
         </div>
       )}
-      {!external && <div className="artifact-grid" aria-label="客户端制品状态与校验">
-        <div className="cluster">
-          <span className="field-label">客户端制品清单</span>
-          {bundleQuery.loading && !bundleQuery.data ? (
-            <Badge tone="muted">读取中…</Badge>
-          ) : bundleQuery.data ? (
-            <Badge tone="flesh">
-              {bundle.version ? `v${bundle.version}` : '已托管'}
-            </Badge>
-          ) : (
-            <Badge tone="muted">当前 Host 未托管制品清单</Badge>
-          )}
-          {sizeText ? <span className="card-meta">{sizeText}</span> : null}
-        </div>
-
-        {bundle.sha256 ? (
-          <div className="artifact-row">
-            <div className="artifact-info">
-              <span className="artifact-label">SHA-256 摘要</span>
-              <span className="artifact-value">{bundle.sha256}</span>
-            </div>
-            <div className="artifact-actions">
-              <CopyButton text={bundle.sha256} label="SHA-256 摘要" />
-            </div>
-          </div>
-        ) : null}
-
-        <div className="artifact-row">
-          <div className="artifact-info">
-            <span className="artifact-label">客户端归档下载</span>
-            <span className="artifact-value">{archiveUrl}</span>
-          </div>
-          <div className="artifact-actions">
-            <a className="button button-small button-quiet" href={archiveUrl}>
-              下载归档
-            </a>
-            <CopyButton text={archiveUrl} label="客户端归档地址" />
-          </div>
-        </div>
-
-        <div className="artifact-row">
-          <div className="artifact-info">
-            <span className="artifact-label">SHA-256 校验文件</span>
-            <span className="artifact-value">{digestUrl}</span>
-          </div>
-          <div className="artifact-actions">
-            <a className="button button-small button-quiet" href={digestUrl}>
-              查看校验文件
-            </a>
-            <CopyButton text={digestUrl} label="校验文件地址" />
-          </div>
-        </div>
-      </div>}
     </section>
   );
 }

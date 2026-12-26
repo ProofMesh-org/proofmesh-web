@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POLL_INTERVAL_MS, tokenStorageKey } from '../src/api/config';
-import { isAdminPath, isSessionProbePath } from '../src/api/endpoints';
+import { isAdminPath, isGithubAccountPath, isSessionProbePath } from '../src/api/endpoints';
 import { ConfirmProvider, ToastProvider } from '../src/components/ui';
 import { readStoredToken, SessionProvider, useSession, writeStoredToken } from '../src/core/session';
 import { AdminPage } from '../src/pages/AdminPage';
@@ -43,7 +43,7 @@ function Probe() {
       <button
         type="button"
         onClick={() => {
-          void s.client.post('/api/admin/reload', {}).catch(() => undefined);
+          void s.client.post('/api/admin/maintenance', { enabled: false }).catch(() => undefined);
         }}
       >
         probe-admin-post
@@ -51,7 +51,7 @@ function Probe() {
       <button
         type="button"
         onClick={() => {
-          void s.client.get('/api/tasks/L-1/merged').catch(() => undefined);
+          void s.client.post('/api/tasks/L-1/policy', { priority: 10 }).catch(() => undefined);
         }}
       >
         probe-resource-403
@@ -299,7 +299,7 @@ describe('session expiry clears credentials and loaded admin state', () => {
           ? { body: { ok: true, role: 'prover', roles: ['prover'], member_id: 'ada' } }
           : { body: { ok: true, role: 'admin', roles: ['admin', 'planner'], member_id: 'ada' } },
       '/api/admin/overview': { body: SAMPLE_OVERVIEW },
-      'POST /api/admin/reload': { status: 403, body: { error: 'admin role revoked' } },
+      'POST /api/admin/maintenance': { status: 403, body: { error: 'admin role revoked' } },
     });
 
     renderAdminWithProbe();
@@ -328,7 +328,7 @@ describe('session expiry clears credentials and loaded admin state', () => {
         body: { github_enabled: false, github_username: null, github_bound: false, installer_origin: null },
       },
       '/api/health': { body: { ok: true, role: 'prover', roles: ['prover'], member_id: 'ada' } },
-      '/api/tasks/L-1/merged': { status: 403, body: { error: 'planner role required' } },
+      'POST /api/tasks/L-1/policy': { status: 403, body: { error: 'planner role required' } },
     });
 
     render(
@@ -411,7 +411,31 @@ describe('session expiry clears credentials and loaded admin state', () => {
       expect(screen.getByText('请使用管理员身份登录')).toBeInTheDocument(),
     );
     expect(screen.queryByRole('tab', { name: '总览与运维' })).toBeNull();
-    expect(screen.queryByRole('tab', { name: '邀请与令牌' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: '成员令牌' })).toBeNull();
+  });
+
+  it('ignores an old 401 after health confirms a different member under the same GitHub bootstrap', async () => {
+    window.__PROOFMESH_CONFIG__ = { bootstrap: {
+      github_enabled: true, github_username: 'lin', github_bound: true, installer_origin: null,
+    } };
+    let member = 'lin';
+    let release!: (response: Response) => void;
+    const delayed = new Promise<Response>((resolve) => { release = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === '/api/protected') return delayed;
+      if (path === '/api/health') return Response.json({ ok: true, role: 'planner', member_id: member });
+      return Response.json({}, { status: 404 });
+    }));
+    render(<SessionProvider><Probe /></SessionProvider>);
+    const probe = () => JSON.parse(screen.getByTestId('probe').textContent!);
+    await waitFor(() => expect(probe().memberId).toBe('lin'));
+    fireEvent.click(screen.getByRole('button', { name: 'probe-protected' }));
+    member = 'mei';
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await waitFor(() => expect(probe().memberId).toBe('mei'));
+    await act(async () => { release(Response.json({ error: 'expired' }, { status: 401 })); });
+    expect(probe()).toMatchObject({ connected: true, memberId: 'mei', githubBound: true });
   });
 
   it('keeps the newly signed-in account when an older delayed protected 401 arrives', async () => {
@@ -536,7 +560,7 @@ describe('session expiry clears credentials and loaded admin state', () => {
           ? { body: { ok: true, role: 'prover', roles: ['prover'], member_id: 'ada' } }
           : { body: { ok: true, role: 'admin', roles: ['admin', 'planner'], member_id: 'ada' } },
       '/api/admin/overview': { body: SAMPLE_OVERVIEW },
-      'POST /api/admin/reload': { status: 403, body: { error: 'admin check failed' } },
+      'POST /api/admin/maintenance': { status: 403, body: { error: 'admin check failed' } },
     });
 
     renderAdminWithProbe();
@@ -740,7 +764,7 @@ describe('session expiry clears credentials and loaded admin state', () => {
           if (healthCalls === 2) return pre403Health;
           return post403Health;
         }
-        if (path === '/api/admin/reload') {
+        if (path === '/api/admin/maintenance') {
           return json({ error: 'admin required' }, 403);
         }
         return json({ error: 'not found' }, 404);
@@ -794,9 +818,12 @@ describe('session expiry clears credentials and loaded admin state', () => {
     expect(isAdminPath('/api/tasks?admin=1')).toBe(false);
 
     expect(isSessionProbePath('/api/web/bootstrap?v=1')).toBe(true);
+    expect(isSessionProbePath('/api/runtime')).toBe(true);
     expect(isSessionProbePath('/auth/github/session?next=%2Fadmin')).toBe(true);
     expect(isSessionProbePath('/api/health?probe=1')).toBe(true);
     expect(isSessionProbePath('/api/admin/members?limit=20')).toBe(false);
+    expect(isGithubAccountPath('/auth/github/account')).toBe(true);
+    expect(isGithubAccountPath('/auth/github/session')).toBe(false);
 
     writeStoredToken('pm-query-token');
     let demoted = false;

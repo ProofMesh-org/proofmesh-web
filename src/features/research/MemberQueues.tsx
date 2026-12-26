@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
-import { CopyButton } from '@/components/CopyButton';
+import { CopyButton } from '@/components/ui';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import { readCollection, type ClaimableWork, type MemberCollection, type PendingDelivery } from './memberReads';
@@ -17,24 +17,26 @@ function Identifier({ label, id }: { label: string; id: string }) {
 }
 
 function WorkRow({ work }: { work: ClaimableWork }) {
+  const { state } = useLocation();
   return (
     <li>
-      <strong>{work.title}</strong>
+      <strong><Link state={state} to={`/projects/${encodeURIComponent(work.project_id)}/work/${encodeURIComponent(work.work_id)}`}>{work.title}</Link></strong>
       <p>{work.bench_id} · {work.kind} · 清单 {work.manifest_version}</p>
       <p>版本 {work.work_version} · 租约轮次 {work.lease_epoch}</p>
-      {work.source_delivery_id && (
-        <p>来源交付 <code>{work.source_delivery_id}</code> · 版本 {work.source_version}</p>
-      )}
+      {work.sources.length === 1 ? (
+        <p>来源交付 <code>{work.sources[0].delivery_id}</code> · 版本 {work.sources[0].version}</p>
+      ) : work.sources.length > 1 ? <p>来源交付 {work.sources.length} 份，详见工单详情</p> : null}
       <Identifier label="工作" id={work.work_id} />
     </li>
   );
 }
 
 function DeliveryRow({ item }: { item: PendingDelivery }) {
+  const { state } = useLocation();
   const evidence = item.evidence_level === 'numerical' ? '数值证据' : item.evidence_level;
   return (
     <li>
-      <strong>{item.work_id} · 版本 {item.version}</strong>
+      <strong><Link state={state} to={`/projects/${encodeURIComponent(item.project_id)}/deliveries/${encodeURIComponent(item.delivery_id)}`}>{item.work_id} · 版本 {item.version}</Link></strong>
       <p>{item.bench_id} · {item.kind} · 作者 {item.author_id}</p>
       <p>{evidence} · 复核状态：待复核 · 验证状态：{verificationLabel(item.verification_status)}</p>
       <Identifier label="交付" id={item.delivery_id} />
@@ -51,8 +53,17 @@ function Collection({
   kind: MemberCollection;
   refreshToken?: number;
 }) {
-  const { client } = useSession();
-  const [history, setHistory] = useState<string[]>([]);
+  const { client, memberId, authEpoch } = useSession();
+  const { pathname, search, hash, state } = useLocation();
+  const navigate = useNavigate();
+  // Keep both cursor stacks on this history entry, scoped to its reader.
+  const scope = JSON.stringify([projectId, memberId, authEpoch]);
+  const queues = state?.queues?.scope === scope ? state.queues : { scope };
+  const history: string[] = queues[kind] ?? [];
+  const setHistory = (cursors: string[]) => navigate({ pathname, search, hash }, {
+    replace: true,
+    state: { ...state, queues: { ...queues, [kind]: cursors } },
+  });
   const after = history.at(-1);
   const { data, error, loading, refresh } = useQuery({
     key: JSON.stringify([projectId, kind, after, refreshToken]),

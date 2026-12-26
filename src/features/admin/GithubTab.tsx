@@ -1,20 +1,18 @@
 /* Tab 5: GitHub 团队 (github)
  *
  * Reads the GitHub report from `GET /api/admin/overview` (`.github`) and mutates
- * exclusively via `POST /api/admin/github` (approve / reject / roles / remove / start_migration).
- * The Host has no `GET /api/admin/github` route and no promote-verifier route.
- * Member writes have no server-side CAS, so they use a same-origin Web Locks mutex,
- * pre-write role comparison against `originalRoles`, and a post-write read-back check.
- * - Highlighted pending legacy-token binding requests with approve/reject (via useConfirm()).
+ * exclusively via `POST /api/admin/github` (`roles` / `remove`, with server-side
+ * `expected_roles` optimistic concurrency & last-admin 409 protection).
  * - Searchable bound team members list (by member_id / login) with role adjustment Modal & disable/restore.
- * - Legacy credential migration status (token_hint only; never exposes token secrets) & audit log.
+ * - Legacy credential status (token_hint only; never exposes token secrets) & audit log.
  */
 
 import { useMemo, useRef, useState, type FormEvent } from 'react';
-import { errorMessage } from '@/api/client';
+import { ApiError, errorMessage } from '@/api/client';
 import { commands, reads } from '@/api/endpoints';
-import type { AdminOverview, GithubBinding, GithubReport, GithubRequest } from '@/api/types';
-import { Badge, DataTable, Modal, useConfirm, useToast, type DataColumn } from '@/components/ui';
+import type { AdminOverview, GithubBinding, GithubReport } from '@/api/types';
+import { Badge, DataTable, Modal, Pager, useConfirm, useToast, type DataColumn } from '@/components/ui';
+import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import { formatTimestamp, parseRoles } from './utils';
 
@@ -73,22 +71,30 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
 
   /* The Host exposes the GitHub team report only through the admin overview. */
   const report = overview?.github ?? null;
-  const requests = report?.requests ?? [];
   const members = report?.members ?? [];
   const legacy = report?.legacy ?? [];
   const audit = report?.audit ?? [];
 
   const needle = search.trim().toLowerCase();
 
+  // Smaller teams already fit in the overview. Only query the server at its cap.
+  const remote = members.length >= 1000 && report?.member_search === true;
+  const [page, setPage] = useState(1);
+  const results = useQuery({
+    key: remote ? JSON.stringify([needle, page]) : null,
+    fetcher: (signal) => reads.githubMembers(client, needle, (page - 1) * 20, undefined, signal),
+  });
+  const adminCount = results.data?.admin_count ?? countActiveAdmins(members);
   const filteredMembers = useMemo(() => {
+    if (remote) return results.data?.members ?? [];
     if (!needle) return members;
     return members.filter(
       (m) =>
         m.member_id.toLowerCase().includes(needle) ||
-        m.login.toLowerCase().includes(needle) ||
-        String(m.github_id).includes(needle),
+        ('@' + m.login.toLowerCase()).includes(needle) ||
+        ('#' + m.github_id).includes(needle),
     );
-  }, [members, needle]);
+  }, [members, needle, remote, results.data]);
 
   const filteredLegacy = useMemo(() => {
     if (!needle) return legacy;
@@ -104,40 +110,9 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
     [members],
   );
 
-  const refreshAll = () => onRefreshOverview();
-
-  const handleRequestAction = async (req: GithubRequest, action: 'approve' | 'reject') => {
-    const key = `${req.github_id}:${action}`;
-    if (busyKey) return;
-    const approve = action === 'approve';
-    const ok = await confirm({
-      title: approve ? '批准 GitHub 绑定申请' : '拒绝 GitHub 绑定申请',
-      body: approve
-        ? `确认将 GitHub 账号 @${req.login}（#${req.github_id}）绑定至团队成员 ${req.member_id}？`
-        : `确认拒绝 GitHub 账号 @${req.login} 绑定 ${req.member_id} 的申请？`,
-      confirmLabel: approve ? '批准绑定' : '拒绝申请',
-      tone: approve ? 'default' : 'danger',
-    });
-    if (!ok) return;
-    setBusyKey(key);
-    try {
-      await withGithubMemberLock(req.github_id, () =>
-        commands.githubAdmin(client, {
-          action,
-          github_id: req.github_id,
-          request_id: req.request_id,
-          member_id: req.member_id,
-        }),
-      );
-      toast.show(approve ? `已批准 @${req.login} 绑定 ${req.member_id}` : `已拒绝 @${req.login} 的绑定申请`, {
-        tone: 'success',
-      });
-      refreshAll();
-    } catch (err) {
-      toast.show(`处理绑定申请失败：${errorMessage(err)}`, { tone: 'error' });
-    } finally {
-      setBusyKey(null);
-    }
+  const refreshAll = () => {
+    onRefreshOverview();
+    if (remote) results.refresh();
   };
 
   const originalRoles = parseRoles(editingMember?.roles);
@@ -145,7 +120,6 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
   const originalVerifier = originalRoles.find((role) => VERIFIER_ROLES.includes(role)) ?? '';
   const unchanged = primaryRole === originalPrimary && verifierRole === originalVerifier;
   const nextSelectedRoles = [primaryRole, verifierRole].filter(Boolean);
-  const removedRoles = originalRoles.filter((role) => !nextSelectedRoles.includes(role));
 
   const openRoleModal = (member: GithubBinding) => {
     const roles = parseRoles(member.roles);
@@ -155,17 +129,19 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
     setRoleError('');
   };
 
-  /** Reads one member's current roles from the overview; returns false when the member list is unavailable. */
+  /** Look up off-page members by exact ID before and after writes. */
   const readMemberRoles = async (
     githubId: number,
-  ): Promise<{ status: 'found'; roles: string[]; allMembers: GithubBinding[] } | { status: 'missing' } | { status: 'unknown' }> => {
+  ): Promise<{ status: 'found'; roles: string[]; adminCount: number } | { status: 'missing' } | { status: 'unknown' }> => {
     try {
-      const latest = await reads.adminOverview(client);
-      const list = latest.github?.members;
+      const latest = remote
+        ? await reads.githubMembers(client, '', 0, githubId)
+        : (await reads.adminOverview(client)).github;
+      const list = latest?.members;
       if (!Array.isArray(list)) return { status: 'unknown' };
       const found = list.find((item) => item.github_id === githubId);
       if (!found) return { status: 'missing' };
-      return { status: 'found', roles: parseRoles(found.roles), allMembers: list };
+      return { status: 'found', roles: parseRoles(found.roles), adminCount: latest && 'admin_count' in latest ? latest.admin_count : countActiveAdmins(list) };
     } catch {
       return { status: 'unknown' };
     }
@@ -188,7 +164,7 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
       setRoleError('请至少保留一项角色；如需停用成员，请使用「停用成员」操作。');
       return;
     }
-    if (originalRoles.includes('admin') && !nextRoles.includes('admin') && countActiveAdmins(members) <= 1) {
+    if (originalRoles.includes('admin') && !nextRoles.includes('admin') && adminCount <= 1) {
       setRoleError(LAST_ADMIN_MESSAGE);
       return;
     }
@@ -203,7 +179,7 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
           if (!sameRoles(pre.roles, originalRoles)) {
             return { kind: 'conflict' as const, currentRoles: pre.roles };
           }
-          if (originalRoles.includes('admin') && !nextRoles.includes('admin') && countActiveAdmins(pre.allMembers) <= 1) {
+          if (originalRoles.includes('admin') && !nextRoles.includes('admin') && pre.adminCount <= 1) {
             return { kind: 'last-admin' as const };
           }
         } else {
@@ -212,8 +188,8 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
         await commands.githubAdmin(client, {
           action: 'roles',
           github_id: target.github_id,
-          member_id: target.member_id,
           roles: nextRoles,
+          expected_roles: originalRoles,
         });
         const verified = await verifySubmittedRoles(target.github_id, nextRoles);
         return { kind: 'written' as const, verified };
@@ -247,8 +223,14 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
       }
     } catch (err) {
       const msg = errorMessage(err);
-      setRoleError(msg);
-      toast.show(`更新角色失败：${msg}`, { tone: 'error' });
+      if (err instanceof ApiError && err.status === 409) {
+        setRoleError(`操作冲突（409）：${msg}，已自动刷新最新成员状态。`);
+        toast.show(`操作冲突（409）：${msg}`, { tone: 'error' });
+        refreshAll();
+      } else {
+        setRoleError(msg);
+        toast.show(`更新角色失败：${msg}`, { tone: 'error' });
+      }
     } finally {
       setRoleBusy(false);
     }
@@ -263,7 +245,7 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
       refreshAll();
       return;
     }
-    if (memberRoles.includes('admin') && countActiveAdmins(members) <= 1) {
+    if (memberRoles.includes('admin') && adminCount <= 1) {
       toast.show(LAST_ADMIN_MESSAGE, { tone: 'error' });
       return;
     }
@@ -288,7 +270,7 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
         refreshAll();
         return;
       }
-      if (preConfirm.roles.includes('admin') && countActiveAdmins(preConfirm.allMembers) <= 1) {
+      if (preConfirm.roles.includes('admin') && preConfirm.adminCount <= 1) {
         toast.show(LAST_ADMIN_MESSAGE, { tone: 'error' });
         return;
       }
@@ -343,7 +325,7 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
           if (!sameRoles(preWrite.roles, confirmedRoles)) {
             return { kind: 'conflict' as const, currentRoles: preWrite.roles };
           }
-          if (preWrite.roles.includes('admin') && countActiveAdmins(preWrite.allMembers) <= 1) {
+          if (preWrite.roles.includes('admin') && preWrite.adminCount <= 1) {
             return { kind: 'last-admin' as const };
           }
         }
@@ -351,7 +333,7 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
         await commands.githubAdmin(client, {
           action: 'remove',
           github_id: member.github_id,
-          member_id: member.member_id,
+          expected_roles: confirmedRoles,
         });
         const verified = await verifySubmittedRoles(member.github_id, []);
         return { kind: 'written' as const, verified };
@@ -372,34 +354,20 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
       }
       refreshAll();
     } catch (err) {
-      toast.show(`停用成员失败：${errorMessage(err)}`, { tone: 'error' });
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleStartMigration = async () => {
-    if (busyKey || report?.deadline) return;
-    const ok = await confirm({
-      title: '启动 30 天旧令牌过渡期',
-      body: '启动后将停止旧式邀请码兑换，并在 30 天后停用所有旧成员令牌。确认开始过渡期？',
-      confirmLabel: '开始迁移',
-      tone: 'danger',
-    });
-    if (!ok) return;
-    setBusyKey('start_migration');
-    try {
-      await commands.githubAdmin(client, { action: 'start_migration' });
-      toast.show('已启动 30 天旧令牌过渡期', { tone: 'success' });
-      refreshAll();
-    } catch (err) {
-      toast.show(`启动迁移失败：${errorMessage(err)}`, { tone: 'error' });
+      const msg = errorMessage(err);
+      if (err instanceof ApiError && err.status === 409) {
+        toast.show(`停用冲突（409）：${msg}`, { tone: 'error' });
+        refreshAll();
+      } else {
+        toast.show(`停用成员失败：${msg}`, { tone: 'error' });
+      }
     } finally {
       setBusyKey(null);
     }
   };
 
   const clearSearch = () => {
+    setPage(1);
     setSearch('');
     searchRef.current?.focus();
   };
@@ -409,7 +377,7 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
       key: 'login',
       header: 'GitHub 账号',
       mono: true,
-      sortValue: (row) => row.login,
+      sortValue: remote ? undefined : (row) => row.login,
       render: (row) => (
         <div>
           <span>@{row.login}</span>
@@ -421,7 +389,7 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
       key: 'member_id',
       header: '成员 ID',
       mono: true,
-      sortValue: (row) => row.member_id,
+      sortValue: remote ? undefined : (row) => row.member_id,
       render: (row) => row.member_id,
     },
     {
@@ -565,95 +533,18 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
           概览刷新失败，当前显示上次成功加载的数据：{errorMessage(overviewError)}
         </p>
       ) : null}
-      {/* Migration status & action */}
+      {/* Status banner */}
       <div className="admin-callout">
         <div className="admin-callout-body">
-          <strong>
-            {bootstrap.github_device_pat
-              ? '当前为 GitHub 设备流与个人访问令牌（PAT）模式'
-              : report?.deadline
-                ? `旧令牌过渡期截止：${formatTimestamp(report.deadline)}`
-                : '当前为旧令牌兼容模式'}
-          </strong>
+          <strong>当前为 GitHub 设备流与个人访问令牌（PAT）模式</strong>
           <span className="hint">所有 GitHub 成员仅展示账号与角色信息，绝不回显任何令牌明文。</span>
         </div>
         <div className="cluster">
           <button type="button" className="button button-small button-quiet" onClick={refreshAll}>
             刷新
           </button>
-          {!bootstrap.github_device_pat ? (
-            <button
-              type="button"
-              className="button button-small button-danger"
-              disabled={Boolean(report?.deadline) || busyKey !== null}
-              onClick={() => void handleStartMigration()}
-            >
-              {report?.deadline ? '过渡期已启动' : '启动 30 天过渡期'}
-            </button>
-          ) : null}
         </div>
       </div>
-
-      {/* Pending binding requests */}
-      <section className="card" aria-labelledby="admin-github-requests-heading">
-        <div className="card-head">
-          <h2 id="admin-github-requests-heading">待审批旧令牌绑定申请</h2>
-          <Badge tone={requests.length > 0 ? 'pit' : 'flesh'}>
-            {requests.length > 0 ? `${requests.length} 条待审批` : '无待审批'}
-          </Badge>
-        </div>
-        {requests.length === 0 ? (
-          <p className="muted">当前没有待审批的 GitHub 绑定申请。</p>
-        ) : (
-          <div className="admin-request-list">
-            {requests.map((req) => {
-              const reqWithTime = req as GithubRequest & { created_at?: number; requested_at?: number; at?: number };
-              const reqTime = reqWithTime.created_at ?? reqWithTime.requested_at ?? reqWithTime.at;
-              const reqRoles = parseRoles(req.roles);
-              return (
-                <article key={`${req.github_id}-${req.request_id ?? req.member_id}`} className="admin-request-item">
-                  <div className="admin-request-info">
-                    <div className="admin-request-title">
-                      <strong>@{req.login}</strong>
-                      <span className="card-meta">#{req.github_id}</span>
-                      <span className="muted">申请绑定</span>
-                      <Badge tone="flesh">{req.member_id}</Badge>
-                    </div>
-                    <div className="cluster">
-                      {reqRoles.map((role) => (
-                        <Badge key={role} tone="muted">
-                          {role}
-                        </Badge>
-                      ))}
-                      <span className="hint">
-                        {reqTime ? `申请时间：${formatTimestamp(reqTime)}` : req.request_id ? `申请单 ${req.request_id}` : '待核准'}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="admin-cell-actions">
-                    <button
-                      type="button"
-                      className="button button-primary button-small"
-                      disabled={busyKey !== null}
-                      onClick={() => void handleRequestAction(req, 'approve')}
-                    >
-                      批准
-                    </button>
-                    <button
-                      type="button"
-                      className="button button-danger button-small"
-                      disabled={busyKey !== null}
-                      onClick={() => void handleRequestAction(req, 'reject')}
-                    >
-                      拒绝
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </section>
 
       {/* Search bar for members & legacy */}
       <div className="admin-filter-bar" role="search" aria-label="按成员 ID 或 GitHub 用户名搜索">
@@ -665,7 +556,7 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
             value={search}
             placeholder="按 member_id 或 GitHub 用户名搜索团队成员…"
             aria-label="搜索 GitHub 团队成员"
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => { setPage(1); setSearch(event.target.value); }}
           />
           {search ? (
             <button type="button" className="button button-small button-quiet" onClick={clearSearch}>
@@ -674,7 +565,11 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
           ) : null}
         </div>
         <span className="admin-filter-summary" aria-live="polite">
-          {needle
+          {remote
+            ? results.data && `共 ${results.data.total} 位匹配成员`
+            : members.length >= 1000
+            ? `当前 Host 仅提供前 1000 位成员，搜索限于此范围，匹配 ${filteredMembers.length} 位`
+            : needle
             ? `匹配 ${filteredMembers.length} / ${members.length} 位成员 · ${filteredLegacy.length} / ${legacy.length} 条旧凭据`
             : `共 ${members.length} 位已绑定成员 · ${legacy.length} 条旧凭据`}
         </span>
@@ -687,13 +582,21 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
           <span className="card-meta">{filteredMembers.length} 人</span>
         </div>
         <DataTable
+          key={remote ? 'server' : 'local'}
           rows={filteredMembers}
+          pageSize={remote ? 0 : 20}
+          loading={remote && !results.data && !results.error}
           filterKey={needle}
           columns={memberColumns}
           rowKey={(row) => `${row.github_id}:${row.member_id}`}
           label="已绑定 GitHub 成员"
-          empty={needle ? `没有与「${search.trim()}」匹配的团队成员` : '暂无已绑定成员'}
+          empty={remote && results.error ? (
+            <span role="alert">成员查询失败 <button className="button button-small" onClick={results.refresh}>重试</button></span>
+          ) : needle ? `没有与「${search.trim()}」匹配的团队成员` : '暂无已绑定成员'}
         />
+        {remote && results.data && results.data.total > 20 && (
+          <Pager page={page} pageCount={Math.ceil(results.data.total / 20)} total={results.data.total} pageSize={20} onPage={setPage} />
+        )}
       </section>
 
       {/* Legacy credentials */}
@@ -792,9 +695,7 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
               <p className="hint">
                 {originalRoles.length === 0
                   ? '保存后将恢复该成员的团队角色；对方需重新登录并重新签发令牌，旧令牌不会恢复。'
-                  : removedRoles.length > 0
-                    ? '保存角色将调整该成员权限；不再匹配的令牌会被撤销，相关会话需重新授权。'
-                    : '保存角色将新增所选权限；保留原有角色，不撤销现有成员令牌。'}
+                  : '保存后会清除 Prover 会话，释放相关节点并结束贡献会话。权限为空或与新角色不再匹配的令牌会被撤销，其他令牌保留。'}
               </p>
             )}
             {roleError ? (

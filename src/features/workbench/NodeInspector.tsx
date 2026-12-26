@@ -1,14 +1,14 @@
 /* Node detail inspector panel shown beside (or below on mobile) the proof tree. */
 
-import { useState } from 'react';
-import { errorMessage } from '@/api/client';
-import { commands } from '@/api/endpoints';
-import type { CountCounterexample, Solvability } from '@/api/types';
-import { CopyButton } from '@/components/CopyButton';
+import { useEffect, useState } from 'react';
+import { ApiError, errorMessage } from '@/api/client';
+import { useQuery } from '@/core/hooks';
+import { commands, reads } from '@/api/endpoints';
+import type { CountCounterexample, NodeRow, Solvability } from '@/api/types';
 import { MarkdownBody } from '@/components/MarkdownPreview';
-import { Badge, LeanCode, useConfirm, useToast } from '@/components/ui';
+import { Badge, CopyButton, LeanCode, useConfirm, useToast } from '@/components/ui';
 import { formatClock, formatSolvabilityTag } from '@/core/format';
-import { useSession } from '@/core/session';
+import { useSessionAccess } from '@/core/session';
 import {
   CounterexampleModal,
   DispatchModal,
@@ -19,11 +19,14 @@ import {
 import {
   checkLabel,
   counterexampleDispositionMeta,
+  currentFailureRecords,
   difficultyLabel,
-  extractVerifiedProof,
+  downloadLeanFile,
   formatLeaseRemaining,
+  MISSING_LEASE_EPOCH,
   nodeStatusMeta,
   pauseCategoryLabel,
+  releaseEpoch,
   type FlatTreeNode,
 } from './utils';
 
@@ -35,7 +38,9 @@ const HYPOTHESIS_LABELS: Record<string, string> = {
 
 export interface NodeInspectorProps {
   taskId: string;
+  taskUpdatedAt: number;
   item: FlatTreeNode | null;
+  serverTime?: number | null;
   solvability?: Solvability | null;
   solvabilityTags?: string[] | null;
   canManage: boolean;
@@ -48,7 +53,9 @@ export interface NodeInspectorProps {
 
 export function NodeInspector({
   taskId,
+  taskUpdatedAt,
   item,
+  serverTime,
   solvability,
   solvabilityTags,
   canManage,
@@ -58,16 +65,54 @@ export function NodeInspector({
   onOpenDraft,
   onMutated,
 }: NodeInspectorProps) {
-  const { client } = useSession();
+  const { client, authEpoch } = useSessionAccess();
+  const selected = item?.node;
+  const detail = useQuery({
+    key: selected ? JSON.stringify([authEpoch, taskId, taskUpdatedAt, selected.node_id, selected.version, selected.status]) : null,
+    fetcher: async (signal) => {
+      const current = await reads.taskNode(client, taskId, selected!.node_id, signal);
+      if (current.task_id !== taskId || current.node_id !== selected!.node_id ||
+          current.version !== selected!.version || !Number.isInteger(current.version) ||
+          typeof current.planner_guidance !== 'string' ||
+          !Array.isArray(current.imports) || !current.imports.every((name) => typeof name === 'string') ||
+          (current.verified_body != null && typeof current.verified_body !== 'string') ||
+          (current.verified_helpers != null && typeof current.verified_helpers !== 'string')) {
+        throw new Error('节点详情不完整或版本已变化，请刷新任务。');
+      }
+      return current;
+    },
+  });
   const confirm = useConfirm();
   const toast = useToast();
 
-  const [guidanceOpen, setGuidanceOpen] = useState(false);
+  const [editing, setEditing] = useState<typeof detail.data>(null);
   const [routingOpen, setRoutingOpen] = useState(false);
-  const [dispatchOpen, setDispatchOpen] = useState(false);
+  const [dispatchTarget, setDispatchTarget] = useState<{ taskId: string; node: NodeRow } | null>(null);
   const [replanOpen, setReplanOpen] = useState(false);
   const [reviewingCe, setReviewingCe] = useState<CountCounterexample | null>(null);
   const [releasing, setReleasing] = useState(false);
+
+  const [clockOffsetMs, setClockOffsetMs] = useState(() =>
+    typeof serverTime === 'number' && Number.isFinite(serverTime)
+      ? serverTime * 1000 - Date.now()
+      : 0,
+  );
+  useEffect(() => {
+    if (typeof serverTime === 'number' && Number.isFinite(serverTime)) {
+      setClockOffsetMs(serverTime * 1000 - Date.now());
+    }
+  }, [serverTime]);
+
+  const hasActiveLease = Boolean(item?.node.claimed_by && typeof item.node.lease_expires_at === 'number');
+  const [nowMs, setNowMs] = useState(() => Date.now() + clockOffsetMs);
+  useEffect(() => {
+    setNowMs(Date.now() + clockOffsetMs);
+    if (!hasActiveLease) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now() + clockOffsetMs);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveLease, clockOffsetMs, item?.node.node_id, item?.node.lease_expires_at]);
 
   if (!item) {
     return (
@@ -77,20 +122,31 @@ export function NodeInspector({
     );
   }
 
-  const { node, depth, overflowDepth } = item;
+  const { depth, overflowDepth, hasFailures } = item;
+  const current = detail.error ? null : detail.data;
+  const node = current ? { ...item.node, pause_reason: current.pause_reason, pause_category: current.pause_category } : item.node;
   const status = nodeStatusMeta(node.status);
-  const verifiedProof = extractVerifiedProof(node);
+  const cache = currentFailureRecords(node, node.negative_cache);
+  const counterexamples = currentFailureRecords(node, node.count_counterexamples);
+  const verified = node.status === 'VERIFIED' && current?.status === 'VERIFIED' ? current : null;
+  const fragment = verified?.verified_body ? [
+    verified.imports.map((name) => `import ${name}`).join('\n'),
+    verified.verified_helpers,
+    verified.verified_body,
+  ].filter(Boolean).join('\n\n') : null;
   const tags = solvability?.tags?.length ? solvability.tags : solvabilityTags ?? [];
   const canReplanStatus = ['OPEN', 'LEASED', 'NEEDS_REPLAN', 'DECOMPOSED'].includes(node.status);
-  const nowMs = Date.now();
 
+  const epoch = releaseEpoch(node);
   const handleRelease = async () => {
-    if (releasing) return;
+    if (releasing || epoch === null) return;
+    // Keep what the user saw, even if the overview refreshes during confirmation.
+    const { node_id: nodeId, claimed_by: holder } = node;
     const accepted = await confirm({
-      title: `强制释放 ${node.node_id} 的租约？`,
+      title: `强制释放 ${nodeId} 的租约？`,
       body: (
         <p className="hint">
-          当前持有者 <strong className="wb-mono">{node.claimed_by ?? '未知'}</strong> 未提交的进度将被中断，节点将重新变为开放（OPEN）。
+          当前持有者 <strong className="wb-mono">{holder}</strong>（第 {epoch} 轮）未提交的进度将被中断，节点将重新变为开放（OPEN）。
         </p>
       ),
       confirmLabel: '确认强制释放',
@@ -100,13 +156,19 @@ export function NodeInspector({
     if (!accepted) return;
     setReleasing(true);
     try {
-      await commands.nodeCommand(client, taskId, node.node_id, 'release', {
+      await commands.nodeCommand(client, taskId, nodeId, 'release', {
         reason: 'workbench_force_release',
+        expected_lease_epoch: epoch,
       });
-      toast.show(`已释放 ${node.node_id} 的租约`, { tone: 'success' });
+      toast.show(`已释放 ${nodeId} 的租约`, { tone: 'success' });
       onMutated();
     } catch (caught) {
-      toast.show(errorMessage(caught), { tone: 'error' });
+      if (caught instanceof ApiError && caught.status === 409) {
+        toast.show('租约已变更或过期，未执行释放。请核对最新租约后重新确认。', { tone: 'error' });
+        onMutated();
+      } else {
+        toast.show(errorMessage(caught), { tone: 'error' });
+      }
     } finally {
       setReleasing(false);
     }
@@ -119,7 +181,7 @@ export function NodeInspector({
         <div className="wb-inspector-head">
           <div className="stack" data-gap="sm">
             <div className="cluster">
-              <h3 className="wb-inspector-title wb-mono">{node.node_id}</h3>
+              <h2 className="wb-inspector-title wb-mono">{node.node_id}</h2>
               <CopyButton text={node.node_id} label="节点 ID" />
             </div>
             <div className="cluster" style={{ gap: 6 }}>
@@ -152,7 +214,7 @@ export function NodeInspector({
         {node.dispatch_paused ? (
           <div className="wb-callout wb-callout-warn" role="status">
             <strong>派发已暂停 · {pauseCategoryLabel(node.pause_category)}</strong>
-            <p>{node.pause_reason || '未填写暂停原因'}</p>
+            <p>{node.pause_reason || (current ? '未填写暂停原因' : '暂停原因尚未读取')}</p>
           </div>
         ) : null}
 
@@ -213,6 +275,9 @@ export function NodeInspector({
               .join(' · ') || '—'}
           </dd>
 
+          <dt>本版本失败记录</dt>
+          <dd>{hasFailures === null ? '未提供' : hasFailures ? '有失败记录' : '无失败记录'}</dd>
+
           {node.depends_on?.length ? (
             <>
               <dt>前置依赖</dt>
@@ -248,11 +313,16 @@ export function NodeInspector({
         {/* Planner authoritative guidance */}
         <section className="wb-section" aria-label="权威数学指引">
           <div className="wb-section-bar">
-            <h4>权威数学指引</h4>
+            <h3>权威数学指引</h3>
             <Badge tone="flesh">Planner 权威</Badge>
           </div>
-          {node.planner_guidance ? (
-            <MarkdownBody source={node.planner_guidance} className="wb-guidance-box" />
+          {detail.error ? (
+            <div role="alert">
+              节点详情读取失败。{errorMessage(detail.error)}
+              <button type="button" className="button button-small" onClick={onMutated}>重试读取</button>
+            </div>
+          ) : !current ? <p className="hint">正在读取节点详情…</p> : current.planner_guidance ? (
+            <MarkdownBody source={current.planner_guidance} className="wb-guidance-box" />
           ) : (
             <p className="hint">暂无 Planner 数学指引。</p>
           )}
@@ -262,28 +332,29 @@ export function NodeInspector({
         {canManage ? (
           <section className="wb-section" aria-label="Planner 管理操作">
             <div className="wb-section-bar">
-              <h4>Planner 管理操作</h4>
+              <h3>Planner 管理操作</h3>
             </div>
             <div className="cluster">
-              <button type="button" className="button button-small" onClick={() => setGuidanceOpen(true)}>
-                {node.planner_guidance ? '编辑/清除指引' : '设置数学指引'}
+              <button type="button" className="button button-small" disabled={!current || detail.loading} onClick={() => setEditing(current)}>
+                {!current ? '编辑数学指引' : current.planner_guidance ? '编辑/清除指引' : '设置数学指引'}
               </button>
               <button type="button" className="button button-small" onClick={() => setRoutingOpen(true)}>
                 调整路由档位
               </button>
-              <button type="button" className="button button-small" onClick={() => setDispatchOpen(true)}>
+              <button type="button" className="button button-small" onClick={() => setDispatchTarget({ taskId, node: { ...node } })}>
                 {node.dispatch_paused ? '恢复派发' : '暂停派发'}
               </button>
               {node.status === 'LEASED' ? (
                 <button
                   type="button"
                   className="button button-small button-danger"
-                  disabled={releasing}
+                  disabled={releasing || epoch === null}
                   onClick={() => void handleRelease()}
                 >
                   {releasing ? '释放中…' : '强制释放租约'}
                 </button>
               ) : null}
+              {node.status === 'LEASED' && epoch === null ? <span className="hint">{MISSING_LEASE_EPOCH}</span> : null}
               {canReplanStatus ? (
                 <button type="button" className="button button-small button-quiet" onClick={() => setReplanOpen(true)}>
                   重规划节点
@@ -300,18 +371,21 @@ export function NodeInspector({
           <LeanCode code={node.statement || ''} title={`${node.node_id} · 冻结命题`} maxHeight={260} />
         </section>
 
-        {/* Verified proof code if attached */}
-        {verifiedProof ? (
+        {verified && (fragment ? (
           <section className="wb-section" aria-label="已验证证明代码">
-            <LeanCode code={verifiedProof} title={`${node.node_id} · 已验证证明`} maxHeight={280} />
+            <LeanCode code={fragment} title="已验证证明片段" maxHeight={280} />
+            <p className="hint">按顺序导出已保存的导入、辅助引理和证明体。片段依赖任务上下文，不能代替合并证明。</p>
+            <button type="button" className="button button-small" onClick={() => downloadLeanFile(`${node.node_id}.lean`, fragment)}>
+              下载证明片段 (.lean)
+            </button>
           </section>
-        ) : null}
+        ) : <p className="hint">此节点未保存证明体。</p>)}
 
         {/* Hypothesis changes */}
         {node.hypothesis_changes?.length ? (
           <section className="wb-section" aria-label="假设变更">
             <div className="wb-section-bar">
-              <h4>假设条件变更</h4>
+              <h3>假设条件变更</h3>
             </div>
             <div className="stack" data-gap="sm">
               {node.hypothesis_changes.map((change, index) => (
@@ -332,17 +406,17 @@ export function NodeInspector({
         ) : null}
 
         {/* Failure history & count counterexamples (explicitly non-authoritative) */}
-        {(node.negative_cache?.length || node.count_counterexamples?.length) ? (
+        {hasFailures && (cache?.length || counterexamples?.length) ? (
           <section className="wb-section" aria-label="失败历史与计数反例">
             <div className="wb-section-bar">
-              <h4>失败历史与反例记录</h4>
+              <h3>失败历史与反例记录</h3>
               <Badge tone="muted">非权威参考</Badge>
             </div>
             <p className="hint">以下记录来自过往尝试缓存与计数反例报告，仅作非权威参考，仍以 Lean 核验为准。</p>
 
-            {node.negative_cache?.length ? (
+            {cache?.length ? (
               <div className="stack" data-gap="sm">
-                {node.negative_cache.map((entry, idx) => {
+                {cache.map((entry, idx) => {
                   const attempts = typeof entry.attempts === 'number' ? ` · ${entry.attempts} 次` : '';
                   return (
                     <div key={`${entry.failure_class}-${entry.strategy_fingerprint}-${idx}`} className="wb-subcard">
@@ -359,9 +433,9 @@ export function NodeInspector({
               </div>
             ) : null}
 
-            {node.count_counterexamples?.length ? (
+            {counterexamples?.length ? (
               <div className="stack" data-gap="sm">
-                {node.count_counterexamples.map((ce) => {
+                {counterexamples.map((ce) => {
                   const disp = counterexampleDispositionMeta(ce.disposition);
                   return (
                     <div key={ce.failure_id} className="wb-subcard">
@@ -402,11 +476,11 @@ export function NodeInspector({
 
       {/* Action modals */}
       <GuidanceModal
-        open={guidanceOpen}
+        open={editing?.node_id === node.node_id && editing.task_id === taskId}
         taskId={taskId}
-        node={node}
-        onClose={() => setGuidanceOpen(false)}
-        onSaved={onMutated}
+        node={editing}
+        onClose={() => setEditing(null)}
+        onSaved={detail.refresh}
       />
       <RoutingModal
         open={routingOpen}
@@ -416,10 +490,10 @@ export function NodeInspector({
         onSaved={onMutated}
       />
       <DispatchModal
-        open={dispatchOpen}
+        open={dispatchTarget?.taskId === taskId && dispatchTarget.node.node_id === node.node_id}
         taskId={taskId}
-        node={node}
-        onClose={() => setDispatchOpen(false)}
+        node={dispatchTarget?.node ?? null}
+        onClose={() => setDispatchTarget(null)}
         onSaved={onMutated}
       />
       <ReplanModal

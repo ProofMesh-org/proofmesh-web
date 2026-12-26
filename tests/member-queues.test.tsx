@@ -100,11 +100,11 @@ it('pages each read independently and only reads summaries until the member refr
 });
 
 it.each([
-  { verification_status: 'pending', label: '可信验证待处理' },
-  { verification_status: 'exhausted', label: '验证次数已用尽' },
-  { verification_status: 'infra_fault', label: '验证基础设施故障' },
   { verification_status: 'verified', label: '可信验证通过' },
   { verification_status: 'unverified', label: '未获可信确认' },
+  { verification_status: 'pending', label: 'pending' },
+  { verification_status: 'exhausted', label: 'exhausted' },
+  { verification_status: 'infra_fault', label: 'infra_fault' },
 ])('labels delivery verification status $verification_status without conflating review', async ({ verification_status, label }) => {
   mockHost({ ...defaults, [inbox]: { body: { items: [{ ...delivery, verification_status }], next_after: null } } });
   show();

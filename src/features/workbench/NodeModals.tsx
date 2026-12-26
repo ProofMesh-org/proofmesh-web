@@ -8,14 +8,14 @@ import type {
   DispatchPauseCategory,
   Json,
   ModelTier,
-  NodeActionBodies,
+  NodeDetail,
   NodeRow,
   SetNodeDispatchResult,
 } from '@/api/types';
 import { Modal, useToast } from '@/components/ui';
 import { MarkdownEditor } from '@/components/MarkdownPreview';
 import { useSession } from '@/core/session';
-import { DISPATCH_PAUSE_CATEGORIES, parseListInput } from './utils';
+import { DISPATCH_PAUSE_CATEGORIES, MISSING_LEASE_EPOCH, parseListInput, releaseEpoch } from './utils';
 
 function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).length;
@@ -32,7 +32,7 @@ export function GuidanceModal({
 }: {
   open: boolean;
   taskId: string;
-  node: NodeRow | null;
+  node: NodeDetail | null;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -46,7 +46,7 @@ export function GuidanceModal({
   const nodeId = node?.node_id;
   useEffect(() => {
     if (!open || !node) return;
-    setGuidance(node.planner_guidance ?? '');
+    setGuidance(node.planner_guidance);
     setBusy(false);
     setError('');
     // Initialize form only when opening or switching target node.
@@ -62,14 +62,22 @@ export function GuidanceModal({
     setBusy(true);
     setError('');
     try {
-      await commands.nodeCommand(client, taskId, node.node_id, 'guidance', { guidance: nextValue });
+      await commands.nodeCommand(client, taskId, node.node_id, 'guidance', {
+        guidance: nextValue,
+        expected: { version: node.version, planner_guidance: node.planner_guidance },
+      });
       toast.show(nextValue.trim() ? `已保存 ${node.node_id} 的数学指引` : `已清除 ${node.node_id} 的数学指引`, {
         tone: 'success',
       });
       onSaved();
       onClose();
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (caught instanceof ApiError && caught.status === 409) {
+        setError('指引或节点已更新，未覆盖原文。请复制当前修改，关闭后重新打开核对。');
+        onSaved();
+      } else {
+        setError(errorMessage(caught));
+      }
     } finally {
       setBusy(false);
     }
@@ -296,13 +304,12 @@ export function RoutingModal({
 
 export function DispatchModal({
   open,
-  taskId,
   node,
   onClose,
   onSaved,
 }: {
   open: boolean;
-  taskId: string;
+  taskId?: string;
   node: NodeRow | null;
   onClose: () => void;
   onSaved: () => void;
@@ -314,10 +321,12 @@ export function DispatchModal({
   const [category, setCategory] = useState<DispatchPauseCategory>('MANUAL');
   const [reason, setReason] = useState('');
   const [forceRelease, setForceRelease] = useState(false);
+  const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const nodeId = node?.node_id;
+  const epoch = releaseEpoch(node);
   useEffect(() => {
     if (!open || !node) return;
     const targetPaused = !node.dispatch_paused;
@@ -325,6 +334,7 @@ export function DispatchModal({
     setCategory(node.pause_category || 'MANUAL');
     setReason(targetPaused ? node.pause_reason || '' : '');
     setForceRelease(false);
+    setStale(false);
     setBusy(false);
     setError('');
     // Initialize form only when opening or switching target node.
@@ -333,7 +343,7 @@ export function DispatchModal({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!node || busy) return;
+    if (!node || busy || stale || (paused && forceRelease && epoch === null)) return;
     if (paused && !reason.trim()) {
       setError('暂停派发时必须填写暂停原因');
       return;
@@ -341,21 +351,20 @@ export function DispatchModal({
     setBusy(true);
     setError('');
     try {
-      const args: Json = paused
-        ? {
-            task_id: taskId,
-            node_ids: [node.node_id],
-            paused: true,
-            category,
-            reason: reason.trim(),
-            force_release: forceRelease,
-          }
-        : {
-            task_id: taskId,
-            node_ids: [node.node_id],
-            paused: false,
-          };
-      const resp = await commands.callMcpTool(client, 'set_node_dispatch', args);
+      const args: Json = {
+        action: 'dispatch',
+        node_ids: [node.node_id],
+        paused,
+        ...(paused
+          ? {
+              category,
+              reason: reason.trim(),
+              force_release: forceRelease,
+              ...(forceRelease ? { expected_lease_epoch: epoch } : {}),
+            }
+          : {}),
+      };
+      const resp = await commands.callMcpTool(client, 'update_node', args);
       const parsed = mcpToolResult<SetNodeDispatchResult>(resp);
       const releasedNote =
         parsed && typeof parsed === 'object' && parsed.force_released
@@ -368,7 +377,16 @@ export function DispatchModal({
       onSaved();
       onClose();
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (paused && forceRelease && (
+        (caught instanceof ApiError && caught.status === 409) ||
+        (caught instanceof Error && caught.message === 'stale_lease')
+      )) {
+        setError('租约已变更或过期，未执行暂停和释放。请关闭弹窗，核对最新租约后重新确认。');
+        setStale(true);
+        onSaved();
+      } else {
+        setError(errorMessage(caught));
+      }
     } finally {
       setBusy(false);
     }
@@ -390,7 +408,7 @@ export function DispatchModal({
             type="submit"
             form="wb-dispatch-form"
             className={`button button-small ${paused ? 'button-danger' : 'button-primary'}`}
-            disabled={busy}
+            disabled={busy || stale}
           >
             {busy ? '提交中…' : paused ? '确认暂停' : '确认恢复'}
           </button>
@@ -455,10 +473,12 @@ export function DispatchModal({
                 role="switch"
                 className="switch"
                 checked={forceRelease}
+                disabled={epoch === null || stale}
                 onChange={(event) => setForceRelease(event.target.checked)}
               />
-              <span>同时强制释放当前租约（force_release）</span>
+              <span>同时强制释放当前租约{epoch !== null ? `（${node?.claimed_by}，第 ${epoch} 轮）` : ''}</span>
             </label>
+            {node?.status === 'LEASED' && epoch === null ? <p className="hint">{MISSING_LEASE_EPOCH}</p> : null}
           </>
         ) : (
           <p className="hint">
@@ -478,43 +498,42 @@ export function DispatchModal({
 
 /* ------------------------------ Replan Modal ------------------------------ */
 
-type ReplanMode = 'statement' | 'proof' | 'decompose';
+type ReplanMode = 'reopen' | 'decompose';
 
 export function ReplanModal({
   open,
-  taskId,
   node,
   onClose,
   onSaved,
 }: {
   open: boolean;
-  taskId: string;
+  taskId?: string;
   node: NodeRow | null;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const { client } = useSession();
   const toast = useToast();
-  const firstRef = useRef<HTMLTextAreaElement>(null);
+  const modeRef = useRef<HTMLSelectElement>(null);
 
-  const [mode, setMode] = useState<ReplanMode>('statement');
-  const [newStatement, setNewStatement] = useState('');
-  const [proofBody, setProofBody] = useState('');
+  const [mode, setMode] = useState<ReplanMode>('reopen');
   const [childSpecsJson, setChildSpecsJson] = useState('');
   const [glueProof, setGlueProof] = useState('');
+  const [glueHelpers, setGlueHelpers] = useState('');
   const [keepChildrenRaw, setKeepChildrenRaw] = useState('');
+  const [sharedChildIdsRaw, setSharedChildIdsRaw] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const nodeId = node?.node_id;
   useEffect(() => {
     if (!open || !node) return;
-    setMode('statement');
-    setNewStatement(node.statement ?? '');
-    setProofBody('');
+    setMode('reopen');
     setChildSpecsJson('[\n  { "node_id": "", "statement": "" }\n]');
     setGlueProof('');
+    setGlueHelpers('');
     setKeepChildrenRaw('');
+    setSharedChildIdsRaw('');
     setBusy(false);
     setError('');
     // Initialize form only when opening or switching target node.
@@ -526,25 +545,9 @@ export function ReplanModal({
     if (!node || busy) return;
     setError('');
 
-    const payload: Record<string, unknown> = {};
-    const trimmedStmt = newStatement.trim();
+    const payload: Json = {};
 
-    if (mode === 'statement') {
-      if (!trimmedStmt) {
-        setError('请填写修订后的 Lean 命题（new_statement）');
-        return;
-      }
-      payload.new_statement = trimmedStmt;
-    } else if (mode === 'proof') {
-      if (!proofBody.trim()) {
-        setError('请填写叶子证明体（proof_body）');
-        return;
-      }
-      payload.proof_body = proofBody;
-      if (trimmedStmt && trimmedStmt !== node.statement.trim()) {
-        payload.new_statement = trimmedStmt;
-      }
-    } else {
+    if (mode === 'decompose') {
       let parsedSpecs: unknown;
       try {
         parsedSpecs = JSON.parse(childSpecsJson);
@@ -562,34 +565,21 @@ export function ReplanModal({
       }
       payload.child_specs = parsedSpecs;
       payload.glue_proof = glueProof;
+      if (glueHelpers.trim()) payload.glue_helpers = glueHelpers;
       const keep = parseListInput(keepChildrenRaw);
       if (keep.length) payload.keep_children = keep;
-      if (trimmedStmt && trimmedStmt !== node.statement.trim()) {
-        payload.new_statement = trimmedStmt;
-      }
+      const shared = parseListInput(sharedChildIdsRaw);
+      if (shared.length) payload.shared_child_ids = shared;
     }
 
     setBusy(true);
     try {
-      try {
-        await commands.nodeCommand(
-          client,
-          taskId,
-          node.node_id,
-          'replan',
-          payload as unknown as NodeActionBodies['replan'],
-        );
-      } catch (replanError) {
-        if (!(replanError instanceof ApiError) || ![404, 405].includes(replanError.status)) {
-          throw replanError;
-        }
-        const reply = await commands.callMcpTool(client, 'replan_node', {
-          action: 'execute',
-          node_id: node.node_id,
-          ...payload,
-        });
-        mcpToolResult(reply);
-      }
+      const reply = await commands.callMcpTool(client, 'replan_node', {
+        action: 'execute',
+        node_id: node.node_id,
+        ...payload,
+      });
+      mcpToolResult(reply);
       toast.show(`节点 ${node.node_id} 重规划已提交`, { tone: 'success' });
       onSaved();
       onClose();
@@ -606,7 +596,7 @@ export function ReplanModal({
       onClose={onClose}
       title={node ? `重规划节点 · ${node.node_id}` : '重规划节点'}
       size="lg"
-      initialFocusRef={firstRef}
+      initialFocusRef={modeRef}
       footer={
         <>
           <button type="button" className="button button-small button-quiet" onClick={onClose} disabled={busy}>
@@ -629,48 +619,22 @@ export function ReplanModal({
             重规划方式
           </label>
           <select
+            ref={modeRef}
             id="wb-replan-mode"
             className="select"
             value={mode}
             onChange={(event) => setMode(event.target.value as ReplanMode)}
           >
-            <option value="statement">修订节点命题（重置为 OPEN）</option>
-            <option value="proof">直接提交叶子证明（标记 VERIFIED）</option>
+            <option value="reopen">剪除旧子树并重置为 OPEN（reopen）</option>
             <option value="decompose">重新拆解子节点（child_specs + glue_proof）</option>
           </select>
         </div>
 
-        <div className="field">
-          <label className="field-label" htmlFor="wb-replan-statement">
-            {mode === 'statement' ? '新命题（new_statement）*' : '新命题（可选，留空保持原命题）'}
-          </label>
-          <textarea
-            ref={firstRef}
-            id="wb-replan-statement"
-            className="textarea wb-code-input"
-            rows={4}
-            value={newStatement}
-            onChange={(event) => setNewStatement(event.target.value)}
-          />
-        </div>
-
-        {mode === 'proof' ? (
-          <div className="field">
-            <label className="field-label" htmlFor="wb-replan-proof">
-              叶子证明体（proof_body）*
-            </label>
-            <textarea
-              id="wb-replan-proof"
-              className="textarea wb-code-input"
-              rows={5}
-              placeholder="by omega"
-              value={proofBody}
-              onChange={(event) => setProofBody(event.target.value)}
-            />
-          </div>
-        ) : null}
-
-        {mode === 'decompose' ? (
+        {mode === 'reopen' ? (
+          <p className="hint">
+            将剪除节点 <code className="wb-mono">{node?.node_id}</code> 的既有后代子树并将其重置为开放状态（OPEN），供后续重新认领或拆解。如需直接提交叶子证明，请使用认领 + 提交证明流程；如需修改子命题陈述，请重规划其父节点。
+          </p>
+        ) : (
           <>
             <div className="field">
               <label className="field-label" htmlFor="wb-replan-children">
@@ -698,6 +662,19 @@ export function ReplanModal({
               />
             </div>
             <div className="field">
+              <label className="field-label" htmlFor="wb-replan-helpers">
+                辅助引理（glue_helpers，可选）
+              </label>
+              <textarea
+                id="wb-replan-helpers"
+                className="textarea wb-code-input"
+                rows={3}
+                placeholder="lemma aux_glue : ..."
+                value={glueHelpers}
+                onChange={(event) => setGlueHelpers(event.target.value)}
+              />
+            </div>
+            <div className="field">
               <label className="field-label" htmlFor="wb-replan-keep">
                 保留的旧子节点 ID（keep_children，可选）
               </label>
@@ -709,8 +686,20 @@ export function ReplanModal({
                 onChange={(event) => setKeepChildrenRaw(event.target.value)}
               />
             </div>
+            <div className="field">
+              <label className="field-label" htmlFor="wb-replan-shared">
+                复用的共享子节点 ID（shared_child_ids，可选）
+              </label>
+              <input
+                id="wb-replan-shared"
+                className="input wb-mono-input"
+                placeholder="逗号分隔，例如 shared-1, shared-2"
+                value={sharedChildIdsRaw}
+                onChange={(event) => setSharedChildIdsRaw(event.target.value)}
+              />
+            </div>
           </>
-        ) : null}
+        )}
 
         {error ? (
           <p className="field-error" role="alert">
@@ -771,24 +760,11 @@ export function CounterexampleModal({
     setBusy(true);
     setError('');
     try {
-      try {
-        await commands.nodeCommand(client, taskId, node.node_id, 'review-count-counterexample', {
-          failure_id: evidence.failure_id,
-          decision,
-          review_note: reviewNote.trim(),
-        });
-      } catch (reviewError) {
-        if (!(reviewError instanceof ApiError) || ![404, 405].includes(reviewError.status)) {
-          throw reviewError;
-        }
-        const reply = await commands.callMcpTool(client, 'review_count_counterexample', {
-          node_id: node.node_id,
-          failure_id: evidence.failure_id,
-          decision,
-          review_note: reviewNote.trim(),
-        });
-        mcpToolResult(reply);
-      }
+      await commands.nodeCommand(client, taskId, node.node_id, 'review-count-counterexample', {
+        failure_id: evidence.failure_id,
+        decision,
+        review_note: reviewNote.trim(),
+      });
       toast.show(
         decision === 'confirm'
           ? `已确认反例 #${evidence.failure_id}，节点转为待重规划`

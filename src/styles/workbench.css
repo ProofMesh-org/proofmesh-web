@@ -18,18 +18,18 @@
 
 .wb-mono {
   font-family: var(--font-mono);
-  font-size: 0.92em;
+  font-size: max(0.92em, var(--fs-xs, 12px));
   font-variant-numeric: tabular-nums;
 }
 
 .wb-mono-input {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--fs-sm, 13px);
 }
 
 .wb-code-input {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--fs-sm, 13px);
   line-height: 1.6;
   tab-size: 2;
 }
@@ -44,7 +44,7 @@
 
 .wb-gate h2 {
   color: var(--text);
-  font-size: 18px;
+  font-size: var(--fs-md, 17px);
   font-weight: 600;
   letter-spacing: -0.015em;
 }
@@ -89,7 +89,7 @@
   border-radius: 999px;
   background: transparent;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm, 13px);
   cursor: pointer;
   transition:
     color var(--speed) var(--ease),
@@ -97,7 +97,11 @@
     background-color var(--speed) var(--ease);
 }
 
-.wb-pill:hover {
+.wb-pill:disabled {
+  cursor: not-allowed;
+}
+
+.wb-pill:enabled:hover {
   color: var(--text);
   border-color: var(--line-strong);
 }
@@ -111,7 +115,7 @@
 
 .wb-pill-count {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-xs, 12px);
   opacity: 0.85;
 }
 
@@ -160,15 +164,18 @@
 }
 
 .wb-task-id {
+  min-width: 0;
+  max-width: 100%;
   color: var(--accent-text);
-  font-size: 13px;
+  font-size: var(--fs-sm, 13px);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .wb-task-title {
   margin: 0;
   color: var(--text);
-  font-size: 15.5px;
+  font-size: var(--fs-body, 15px);
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1.45;
@@ -186,7 +193,7 @@
   justify-content: space-between;
   gap: 12px;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm, 13px);
 }
 
 .wb-progress-track {
@@ -210,7 +217,7 @@
   flex-wrap: wrap;
   gap: 6px 14px;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm, 13px);
   font-variant-numeric: tabular-nums;
 }
 
@@ -224,16 +231,20 @@
 }
 
 .wb-chip {
+  min-width: 0;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
-  height: 22px;
-  padding: 0 8px;
+  height: auto;
+  min-height: 22px;
+  padding: 2px 8px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--well);
   color: var(--muted);
-  font-size: 11.5px;
-  line-height: 1;
+  font-size: var(--fs-xs, 12px);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .wb-chip-button {
@@ -242,9 +253,198 @@
   transition: border-color var(--speed) var(--ease), background-color var(--speed) var(--ease);
 }
 
+.wb-disclosure summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--touch-min, 44px);
+}
+
 .wb-chip-button:hover {
   border-color: var(--accent-text);
   background: var(--accent-soft);
+}
+
+/* Stale-data notice: shown when a refresh fails while cached data stays visible. */
+.stale-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  padding: 4px 6px 4px 14px;
+  border: 1px solid color-mix(in srgb, var(--pit) 36%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--pit) 9%, transparent);
+  color: var(--text);
+  font-size: var(--fs-sm, 13px);
+}
+
+/* ------------------------- directory refresh (2026-12-25) ------------------ */
+
+.wb-filter-groups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.wb-pill {
+  height: auto;
+  min-height: var(--touch-min, 44px);
+  padding: 5px 11px;
+  border-radius: 999px;
+}
+
+.wb-pill-attention[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--pit) 48%, transparent);
+  background: color-mix(in srgb, var(--pit) 10%, transparent);
+  color: color-mix(in srgb, var(--pit) 82%, var(--text));
+}
+
+.wb-results-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.wb-task-grid {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-task-item {
+  display: flex;
+  min-width: 0;
+}
+
+.wb-task-card {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  padding: 20px 22px;
+  overflow: visible;
+  transition: border-color var(--speed) var(--ease), background-color var(--speed) var(--ease);
+}
+
+.wb-task-card:hover {
+  background: var(--accent-soft);
+}
+
+.wb-task-card:has(.wb-task-link:focus-visible) {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 3px;
+}
+
+.wb-task-card.is-attention {
+  border-color: color-mix(in srgb, var(--pit) 30%, var(--line));
+}
+
+.wb-task-top {
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.wb-task-title {
+  flex: 1 1 260px;
+  margin: 0;
+  font-size: var(--fs-md, 17px);
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.wb-task-link {
+  display: inline-block;
+  color: var(--text);
+  text-decoration: none;
+  padding-block: 14px;
+  margin-block: -14px;
+}
+
+.wb-task-link::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.wb-task-link:hover {
+  color: var(--accent-text);
+}
+
+.wb-task-badges {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.wb-task-subline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--muted);
+  font-size: var(--fs-xs, 12px);
+}
+
+.wb-task-subline .wb-task-id {
+  color: var(--subtle);
+  font-weight: 500;
+}
+
+.wb-task-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+}
+
+.wb-task-tags {
+  min-width: 0;
+  margin: 0;
+}
+
+.wb-task-open {
+  flex-shrink: 0;
+  color: var(--accent-text);
+  font-size: var(--fs-sm, 13px);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.wb-chip-button {
+  min-height: 36px;
+  height: auto;
+  padding: 6px 10px;
+  border-radius: 999px;
+}
+
+@media (max-width: 560px) {
+  .wb-task-card {
+    padding: 18px;
+  }
+
+  .wb-task-badges {
+    justify-content: flex-start;
+  }
+
+  .wb-task-top {
+    flex-direction: column;
+  }
+
+  /* In a column flex container the title's 260px flex-basis would become height. */
+  .wb-task-title {
+    flex: none;
+  }
 }
 
 /* ---------------------------- task detail header --------------------------- */
@@ -306,7 +506,7 @@
 .wb-disclosure {
   padding-top: 8px;
   border-top: 1px solid var(--line);
-  font-size: 13.5px;
+  font-size: var(--fs-sm, 13px);
 }
 
 .wb-disclosure summary {
@@ -348,6 +548,10 @@
   position: relative;
   padding-left: calc(var(--tree-indent, 0) * 16px);
   min-width: 0;
+  /* Skip offscreen layout and paint without removing searchable text or
+     native controls from the tab order. Remember measured variable heights. */
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 64px;
 }
 
 .wb-tree-row:not([data-visual-depth='0'])::before {
@@ -388,7 +592,7 @@
   width: 24px;
   min-height: 36px;
   color: var(--subtle);
-  font-size: 12px;
+  font-size: var(--fs-xs, 12px);
 }
 
 .wb-tree-caret {
@@ -433,7 +637,7 @@
 
 .wb-node-id {
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-sm, 13px);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -448,7 +652,7 @@
   background: var(--well);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs, 12px);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -463,7 +667,7 @@
 .wb-tree-preview {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs, 12px);
   line-height: 1.45;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -474,7 +678,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs, 12px);
 }
 
 .wb-tree-meta {
@@ -506,10 +710,13 @@
 }
 
 .wb-inspector-title {
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
   color: var(--text);
-  font-size: 17px;
+  font-size: var(--fs-md, 17px);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .wb-section {
@@ -527,10 +734,10 @@
   gap: 8px;
 }
 
-.wb-section-bar h4 {
+.wb-section-bar h3 {
   margin: 0;
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--fs-sm, 13px);
   font-weight: 600;
 }
 
@@ -540,7 +747,7 @@
   border-radius: var(--radius-md);
   background: var(--accent-soft);
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--fs-sm, 13px);
   line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -553,7 +760,7 @@
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
   background: var(--accent-soft);
-  font-size: 13.5px;
+  font-size: var(--fs-sm, 13px);
 }
 
 .wb-callout-warn {
@@ -563,7 +770,7 @@
 
 .wb-callout strong {
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--fs-sm, 13px);
 }
 
 .wb-subcard {
@@ -597,7 +804,7 @@
   background: var(--surface-raised);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-sm, 13px);
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -610,13 +817,13 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--well);
-  font-size: 13.5px;
+  font-size: var(--fs-sm, 13px);
 }
 
 .wb-ce-line {
   margin: 0;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-sm, 13px);
 }
 
 /* --------------------------- notes & proposals ----------------------------- */
@@ -648,13 +855,13 @@
 
 .wb-note-author {
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--fs-sm, 13px);
 }
 
 .wb-note-body {
   margin: 0;
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--fs-sm, 13px);
   line-height: 1.65;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -724,7 +931,7 @@
 .wb-note-body code,
 .editor-preview code {
   font-family: var(--font-mono);
-  font-size: 0.92em;
+  font-size: max(0.92em, var(--fs-xs, 12px));
 }
 
 .wb-guidance-box :not(pre) > code,
@@ -792,7 +999,7 @@
   display: inline-block;
   max-width: 100%;
   font-family: var(--font-mono);
-  font-size: 0.92em;
+  font-size: max(0.92em, var(--fs-xs, 12px));
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -815,7 +1022,7 @@
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-sm, 13px);
   cursor: pointer;
 }
 
@@ -840,7 +1047,7 @@
   border-radius: var(--radius-md);
   background: var(--well);
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--fs-sm, 13px);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
@@ -870,7 +1077,7 @@
 .wb-proposal-rationale {
   margin: 0;
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-body, 15px);
   line-height: 1.65;
   white-space: pre-wrap;
 }
@@ -891,7 +1098,7 @@
 .wb-toolkit-title {
   margin: 0;
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-body, 15px);
   font-weight: 600;
 }
 
