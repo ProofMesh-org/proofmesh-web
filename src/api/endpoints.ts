@@ -49,6 +49,9 @@ import type {
   McpCallResponse,
   MemberPatRecord,
   ModelCatalog,
+  AdminModelTiersResponse,
+  AdminModelTier,
+  AdminModelTierBody,
   NodeAction,
   NodeActionBodies,
   NodeActionResults,
@@ -186,6 +189,8 @@ export const paths = {
 
   /* admin console */
   adminOverview: () => '/api/admin/overview',
+  adminModelTiers: () => '/api/admin/model-tiers',
+  adminModelTier: (modelId: string, version: string) => `/api/admin/model-tiers/${enc(modelId)}?version=${enc(version)}`,
   adminNode: (nodeId: string) => `/api/admin/nodes/${enc(nodeId)}`,
   adminNodeContributor: (nodeId: string) => `/api/admin/nodes/${enc(nodeId)}/contributor`,
   adminMaintenance: () => '/api/admin/maintenance',
@@ -217,6 +222,7 @@ export interface Writer {
 export interface PutWriter {
   put<T>(path: string, body?: unknown, options?: { signal?: AbortSignal; omitAuth?: boolean }): Promise<T>;
 }
+export interface DeleteWriter { delete<T>(path: string, options?: { signal?: AbortSignal }): Promise<T> }
 
 type Signal = AbortSignal | undefined;
 type ReadOptions = { signal?: Signal; timeoutMs?: number; noCache?: boolean };
@@ -292,6 +298,7 @@ export const reads = {
   githubMembers: (api: Writer, query: string, offset: number, github_id?: number, signal?: Signal) =>
     api.post<GithubMemberPage>(paths.adminGithub(), { action: 'search', query, offset, github_id }, { signal }),
   adminOverview: (api: Reader, signal?: Signal) => api.get<AdminOverview>(paths.adminOverview(), { signal }),
+  adminModelTiers: (api: Reader, signal?: Signal) => api.get<AdminModelTiersResponse>(paths.adminModelTiers(), { signal, noCache: true }),
   adminNode: (api: Reader, nodeId: string, signal?: Signal) =>
     api.get<AdminNodeDetail>(paths.adminNode(nodeId), { signal, noCache: true }),
   tokens: (api: Reader, signal?: Signal) => api.get<TokenRecord[]>(paths.adminTokens(), { signal }),
@@ -350,6 +357,9 @@ export const commands = {
 
   /* admin console */
   setMaintenance: (api: Writer, enabled: boolean) => api.post<MaintenanceState>(paths.adminMaintenance(), { enabled }),
+  saveAdminModelTier: (api: PutWriter, modelId: string, version: string, body: AdminModelTierBody) =>
+    api.put<AdminModelTier>(paths.adminModelTier(modelId, version), body),
+  deleteAdminModelTier: (api: DeleteWriter, modelId: string, version: string) => api.delete<void>(paths.adminModelTier(modelId, version)),
   correctContributor: (api: Writer, nodeId: string, body: ContributorCorrectionBody) =>
     api.post<ContributorCorrectionResult>(paths.adminNodeContributor(nodeId), body),
   revokeToken: (api: Writer, tokenId: string) => api.post<TokenRecord>(paths.adminTokenRevoke(tokenId), {}),

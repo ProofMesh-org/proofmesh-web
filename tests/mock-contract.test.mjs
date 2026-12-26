@@ -100,6 +100,52 @@ it('reports a mock child exiting before it publishes its port', async (t) => {
   assert.equal(proc.exitCode, 23);
 });
 
+describe('admin model tier catalog contract', () => {
+  const path = '/api/admin/model-tiers';
+  const id = 'web-contract-model';
+  const aliases = ['web-contract-alias'];
+  const headers = { Authorization: 'Bearer dev-admin', 'Content-Type': 'application/json' };
+  const put = (model, tier, version = 'new') =>
+    fetch(`${base}${path}/${model}?version=${version}`, {
+      method: 'PUT', headers, body: JSON.stringify({ tier, aliases }),
+    });
+  const remove = (version) =>
+    fetch(`${base}${path}/${id}?version=${version}`, { method: 'DELETE', headers });
+
+  it('allows cross-origin admin writes in preflight', async () => {
+    for (const method of ['PUT', 'DELETE']) {
+      const response = await fetch(`${base}${path}/${id}`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'http://localhost:5173', 'Access-Control-Request-Method': method },
+      });
+      assert.equal(response.status, 204);
+      assert.ok(response.headers.get('access-control-allow-methods').split(/,\s*/).includes(method));
+    }
+  });
+
+  it('requires admin and rejects stale saves and deletes throughout the model lifecycle', async () => {
+    assert.equal((await get(path, 'dev-prover')).status, 403);
+    const saved = await put(id, 'B');
+    assert.equal(saved.status, 200);
+    const first = await saved.json();
+    assert.ok(first.version);
+    const listing = await get(path);
+    assert.deepEqual(listing.body.models.find((model) => model.model_id === id), first);
+    assert.equal((await get('/api/models/tiers?model_id=web-contract-alias', null)).body.classification.tier, 'B');
+    assert.equal((await put('other-web-model', 'A')).status, 409);
+    assert.equal((await put(id, 'A')).status, 409);
+    const updated = await (await put(id, 'C', first.version)).json();
+    assert.equal(updated.tier, 'C');
+    assert.notEqual(updated.version, first.version);
+    assert.equal((await put(id, 'B', first.version)).status, 409);
+    assert.equal((await remove(first.version)).status, 409);
+    assert.equal((await get('/api/dispatch/queue?model_id=web-contract-alias')).body.caller_tier, 'C');
+    assert.equal((await remove(updated.version)).status, 204);
+    assert.equal((await put(id, 'B', updated.version)).status, 409);
+    assert.equal((await get('/api/models/tiers?model_id=web-contract-alias', null)).body.classification.tier, 'U');
+  });
+});
+
 describe('bootstrap & public reads', () => {
   it('keeps public snapshots scrubbed while tokenless workbench rankings return member rows', async () => {
     const publicSnapshot = await fetch(`${tokenlessBase}/api/cluster/live`);

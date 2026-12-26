@@ -214,9 +214,13 @@ const MODEL_TIERS = {
   },
 };
 const MODEL_OPTIONS = Object.values(MODEL_TIERS.tiers).flatMap((group) => group.models);
+let modelVersion = 0;
+const ADMIN_MODELS = Object.entries(MODEL_TIERS.tiers).flatMap(([tier, group]) =>
+  group.models.filter((model_id) => model_id !== 'unknown').map((model_id) => ({ model_id, tier, aliases: [], version: String(++modelVersion) })),
+);
 
 function tierOf(modelId) {
-  return Object.entries(MODEL_TIERS.tiers).find(([, group]) => group.models.includes(modelId))?.[0] || 'U';
+  return ADMIN_MODELS.find((item) => item.model_id === modelId || item.aliases.includes(modelId))?.tier ?? 'U';
 }
 
 function normalizeModelId(raw) {
@@ -824,7 +828,7 @@ function clusterSnapshot(me) {
   ];
   const models = MODEL_OPTIONS.slice(0, 6).map((model_id, index) => ({
     model_id,
-    model_tier: Object.keys(MODEL_TIERS.tiers)[index % 5],
+    model_tier: tierOf(model_id),
     verified_leaves: 30 - index * 3,
     accepted_decompositions: 6 - index,
     research_events: 8 - index,
@@ -909,7 +913,7 @@ function clusterSnapshot(me) {
     ],
     model_tiers_summary: {
       labels: MODEL_TIERS.labels,
-      examples: { S: MODEL_TIERS.tiers.S.models, A: MODEL_TIERS.tiers.A.models, B: MODEL_TIERS.tiers.B.models, C: MODEL_TIERS.tiers.C.models, U: ['unknown'] },
+      examples: Object.fromEntries(Object.entries(modelCatalog().tiers).map(([tier, group]) => [tier, group.models.slice(0, 3)])),
       sources: MODEL_TIERS.sources,
     },
   };
@@ -1223,10 +1227,11 @@ function identity(request) {
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, If-None-Match',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
 };
 
 function json(response, status, payload, headers = {}, { etagStripKeys = [] } = {}) {
+  if (status === 204) { response.writeHead(204, { ...CORS, ...headers }); response.end(); return; }
   const body = JSON.stringify(payload);
   let etagSource = body;
   if (etagStripKeys.length > 0 && isObj(payload)) {
@@ -1358,7 +1363,7 @@ function getBootstrap(ctx) {
     version: MOCK_VERSION,
     capabilities: MOCK_CAPABILITIES,
     project_api: 'v4',
-    model_catalog: { tiers: MODEL_TIERS.tiers, sources: MODEL_TIERS.sources, labels: MODEL_TIERS.labels, descriptions: MODEL_TIERS.descriptions },
+    model_catalog: modelCatalog(),
     client_adapters: null,
   });
 }
@@ -1480,14 +1485,57 @@ function getAgentNotices(ctx) {
 
 function getModelTiers(ctx) {
   if (!ctx.me && !MOCK_PUBLIC_DASHBOARD) fail(401, 'bearer token required');
-  const raw = ctx.url.searchParams.get('model_id');
-  const payload = { tiers: MODEL_TIERS.tiers, sources: MODEL_TIERS.sources, labels: MODEL_TIERS.labels, descriptions: MODEL_TIERS.descriptions };
+  return send(ctx, 200, modelCatalog(ctx.url.searchParams.get('model_id')));
+}
+
+function modelCatalog(raw = null) {
+  const tiers = Object.fromEntries(Object.keys(MODEL_TIERS.tiers).map((tier) => [tier, {
+    ...MODEL_TIERS.tiers[tier],
+    models: ADMIN_MODELS.filter((item) => item.tier === tier).map((item) => item.model_id),
+  }]));
+  const payload = { tiers, sources: MODEL_TIERS.sources, labels: MODEL_TIERS.labels, descriptions: MODEL_TIERS.descriptions };
   if (raw !== null) {
     const modelId = normalizeModelId(raw);
-    const tier = MODEL_OPTIONS.includes(modelId) ? tierOf(modelId) : 'U';
-    payload.classification = { model_id: modelId, tier, label: MODEL_TIERS.labels[tier], known: MODEL_OPTIONS.includes(modelId) };
+    const entry = ADMIN_MODELS.find((item) => item.model_id === modelId || item.aliases.includes(modelId));
+    const tier = entry?.tier ?? 'U';
+    payload.classification = { model_id: modelId, tier, label: MODEL_TIERS.labels[tier], canonical_model: entry?.model_id ?? modelId, known: !!entry };
   }
-  return send(ctx, 200, payload);
+  return payload;
+}
+
+function getAdminModelTiers(ctx) {
+  requireAdmin(ctx);
+  return send(ctx, 200, { models: ADMIN_MODELS.map((model) => ({ ...model, aliases: [...model.aliases] })) });
+}
+function putAdminModelTier(ctx) {
+  requireAdmin(ctx);
+  const [modelId] = ctx.params;
+  const body = ctx.body;
+  rejectUnknown(body, ['tier', 'aliases']);
+  const canonical = /^[a-z0-9][a-z0-9.+:/-]{0,95}$/;
+  if (!canonical.test(modelId)) fail(400, 'invalid model_id');
+  if (!['S', 'A', 'B', 'C', 'U'].includes(body.tier)) fail(400, 'invalid tier');
+  if (!Array.isArray(body.aliases) || body.aliases.some((alias) => typeof alias !== 'string' || !canonical.test(alias))) fail(400, 'aliases must be non-empty strings');
+  const normalized = body.aliases;
+  if (new Set([modelId, ...normalized]).size !== normalized.length + 1) fail(400, 'duplicate model name');
+  const conflict = ADMIN_MODELS.find((item) => item.model_id !== modelId && (normalized.includes(item.model_id) || item.aliases.some((alias) => normalized.includes(alias))));
+  if (conflict || ADMIN_MODELS.some((item) => item.model_id !== modelId && item.aliases.includes(modelId))) fail(409, 'model alias conflict');
+  const index = ADMIN_MODELS.findIndex((item) => item.model_id === modelId);
+  const version = ctx.url.searchParams.get('version');
+  if (!version) fail(400, 'missing version');
+  if (version !== (ADMIN_MODELS[index]?.version ?? 'new')) fail(409, 'model version conflict');
+  const entry = { model_id: modelId, tier: body.tier, aliases: normalized, version: String(++modelVersion) };
+  if (index < 0) ADMIN_MODELS.push(entry); else ADMIN_MODELS[index] = entry;
+  return send(ctx, 200, entry);
+}
+function deleteAdminModelTier(ctx) {
+  requireAdmin(ctx);
+  const index = ADMIN_MODELS.findIndex((item) => item.model_id === ctx.params[0]);
+  const version = ctx.url.searchParams.get('version');
+  if (!version || version === 'new') fail(400, 'invalid version');
+  if (index < 0 || ADMIN_MODELS[index].version !== version) fail(409, 'model version conflict');
+  ADMIN_MODELS.splice(index, 1);
+  return send(ctx, 204);
 }
 
 function getClusterLive(ctx) {
@@ -1542,7 +1590,7 @@ function getDispatchQueue(ctx) {
   const query = Object.fromEntries(queryPairs(ctx.url));
   const modelId = query.model_id !== undefined ? normalizeModelId(query.model_id) : 'unknown';
   const readyOnly = query.ready_only !== undefined ? parseBoolParam(query.ready_only, 'ready_only') : false;
-  const tier = MODEL_OPTIONS.includes(modelId) ? tierOf(modelId) : 'U';
+  const tier = tierOf(modelId);
   const queue = [];
   STATE.tasks.slice(0, 24).forEach((task, index) => {
     const node = nodesFor(task).find((item) => item.status === 'OPEN' && !item.dispatch_paused);
@@ -3790,6 +3838,9 @@ const ROUTES = [
   ['POST', /^\/api\/me\/tokens\/([^/]+)\/revoke$/, postMyTokenRevoke],
 
   ['GET', /^\/api\/admin\/overview$/, getAdminOverview],
+  ['GET', /^\/api\/admin\/model-tiers$/, getAdminModelTiers],
+  ['PUT', /^\/api\/admin\/model-tiers\/([^/]+)$/, putAdminModelTier],
+  ['DELETE', /^\/api\/admin\/model-tiers\/([^/]+)$/, deleteAdminModelTier],
   ['GET', /^\/api\/admin\/nodes\/([^/]+)$/, getAdminNode],
   ['POST', /^\/api\/admin\/nodes\/([^/]+)\/contributor$/, postAdminNodeContributor],
   ['POST', /^\/api\/admin\/maintenance$/, postMaintenance],

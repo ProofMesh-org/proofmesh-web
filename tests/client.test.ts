@@ -39,6 +39,21 @@ describe('ApiClient', () => {
     expect((secondInit.headers as Record<string, string>)['If-None-Match']).toBe('W/"v1"');
   });
 
+  it('clears old model reads without invalidating a concurrent write', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(respond(200, {}, { ETag: 'W/"old"' }))
+      .mockResolvedValueOnce(respond(200, { saved: true }))
+      .mockResolvedValueOnce(respond(200, {}));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new ApiClient(() => '', undefined, () => '');
+    await api.get('/api/models/tiers');
+    const write = api.post('/api/tasks', {});
+    api.clearReadCache();
+    await expect(write).resolves.toEqual({ saved: true });
+    await api.get('/api/models/tiers');
+    expect(fetchMock.mock.calls[2][1].headers['If-None-Match']).toBeUndefined();
+  });
+
   it('rejects a 2xx non-JSON response instead of treating HTML as data', async () => {
     const html = '<!doctype html><html><body>SPA fallback</body></html>';
     const fetchMock = vi.fn(async () =>

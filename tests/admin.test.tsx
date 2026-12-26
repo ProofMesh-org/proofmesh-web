@@ -2378,3 +2378,131 @@ describe('Tab 6: Goldbach sync & catalogue', () => {
     });
   });
 });
+
+describe('Model directory management', () => {
+  const row = { version: 'v1', model_id: 'example-model', tier: 'B', aliases: ['example-alias'] };
+  const routes = (extra: Record<string, MockRoute> = {}) => adminBaseRoutes({
+    'GET /api/admin/model-tiers': { body: { models: [row] } },
+    ...extra,
+  });
+
+  it('keeps ordinary users out of the model management API', async () => {
+    writeStoredToken('pm_mock_member');
+    const { calls } = mockHost({
+      'GET /api/web/bootstrap': { body: { github_enabled: true, github_username: 'member', github_bound: true, installer_origin: null } },
+      '/api/health': { body: { ok: true, role: 'prover', roles: ['prover'], member_id: 'bob' } },
+    });
+    renderAdmin('/admin?tab=models');
+    expect(await screen.findByText('当前账号没有管理员权限')).toBeInTheDocument();
+    expect(calls.some((call) => call.path.includes('/api/admin/model-tiers'))).toBe(false);
+  });
+
+  it('reports an old Host as unavailable', async () => {
+    mockHost(routes({ 'GET /api/admin/model-tiers': { status: 404, body: { error: 'not found' } } }));
+    renderAdmin('/admin?tab=models');
+    expect(await screen.findByText(/当前 Host 尚未提供模型目录管理接口/)).toBeInTheDocument();
+  });
+
+  it('renders an empty catalog', async () => {
+    mockHost(routes({ 'GET /api/admin/model-tiers': { body: { models: [] } } }));
+    renderAdmin('/admin?tab=models');
+    expect(await screen.findByText('模型目录为空。')).toBeInTheDocument();
+  });
+
+  it.each(['changed', 'deleted'])('keeps the draft when another tab %s the model', async (change) => {
+    let notify = () => {};
+    vi.stubGlobal('BroadcastChannel', class {
+      set onmessage(handler: () => void) { notify = handler; }
+      close() {}
+    });
+    let models = [row];
+    const { calls } = mockHost(routes({
+      'GET /api/admin/model-tiers': () => ({ body: { models } }),
+    }));
+    renderAdmin('/admin?tab=models');
+    fireEvent.click(await screen.findByRole('button', { name: '编辑' }));
+    const aliases = screen.getByLabelText('别名（逗号或换行分隔）');
+    fireEvent.change(aliases, { target: { value: 'my-draft' } });
+    models = change === 'changed' ? [{ ...row, tier: 'C', version: 'v2' }] : [];
+    act(notify);
+    expect(await screen.findByText(/该模型已被修改或删除/)).toBeInTheDocument();
+    expect(aliases).toHaveValue('my-draft');
+    expect(screen.getByRole('button', { name: '保存修改' })).toBeDisabled();
+    fireEvent.submit(aliases.closest('form')!);
+    expect(calls.some((call) => call.method === 'PUT')).toBe(false);
+  });
+
+  it('preserves a draft rejected by the Host after the last read', async () => {
+    let models = [row];
+    mockHost(routes({
+      'GET /api/admin/model-tiers': () => ({ body: { models } }),
+      'PUT /api/admin/model-tiers/example-model?version=v1': () => {
+        models = [{ ...row, tier: 'C', version: 'v2' }];
+        return { status: 409, body: { error: 'model version conflict' } };
+      },
+    }));
+    renderAdmin('/admin?tab=models');
+    fireEvent.click(await screen.findByRole('button', { name: '编辑' }));
+    fireEvent.change(screen.getByLabelText('等级'), { target: { value: 'A' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    expect(await screen.findByText(/该模型已被修改或删除/)).toBeInTheDocument();
+    expect(screen.getByLabelText('等级')).toHaveValue('A');
+    expect(screen.getByText('model version conflict')).toBeInTheDocument();
+  });
+
+  it('blocks stale actions after a successful create if refreshing fails', async () => {
+    let saved = false;
+    mockHost(routes({
+      'GET /api/admin/model-tiers': () => saved
+        ? { status: 500, body: { error: 'catalog offline' } }
+        : { body: { models: [row] } },
+      'PUT /api/admin/model-tiers/new-model?version=new': () => {
+        saved = true;
+        return { body: { ...row, model_id: 'new-model', version: 'v2' } };
+      },
+    }));
+    renderAdmin('/admin?tab=models');
+    fireEvent.change(await screen.findByLabelText('规范 model_id'), { target: { value: 'new-model' } });
+    fireEvent.click(screen.getByRole('button', { name: '新增模型' }));
+    expect(await screen.findByText('catalog offline')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '编辑' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '删除' })).toBeDisabled();
+  });
+
+  it('preserves a failed form and lets the admin cancel or confirm deletion and change tier', async () => {
+    let savedBody: unknown;
+    let models = [row];
+    const { calls } = mockHost(routes({
+      'PUT /api/admin/model-tiers/new-model?version=new': (init) => { savedBody = JSON.parse(String(init?.body)); return { status: 400, body: { error: 'alias conflict' } }; },
+      'PUT /api/admin/model-tiers/example-model?version=v1': { body: { ...row, tier: 'S' } },
+      'GET /api/admin/model-tiers': () => ({ body: { models } }),
+      'DELETE /api/admin/model-tiers/example-model?version=v1': () => {
+        models = [];
+        return { status: 204 };
+      },
+    }));
+    renderAdmin('/admin?tab=models');
+    await screen.findByText('example-model');
+    fireEvent.change(screen.getByLabelText('规范 model_id'), { target: { value: 'new-model' } });
+    fireEvent.change(screen.getByLabelText('别名（逗号或换行分隔）'), { target: { value: 'new-alias' } });
+    fireEvent.click(screen.getByRole('button', { name: '新增模型' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('alias conflict');
+    expect(screen.getByLabelText('规范 model_id')).toHaveValue('new-model');
+    expect(savedBody).toEqual({ tier: 'B', aliases: ['new-alias'] });
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+    fireEvent.change(screen.getByLabelText('等级'), { target: { value: 'S' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(calls.some((call) => call.method === 'PUT' && call.path.endsWith('/example-model?version=v1'))).toBe(true));
+    expect(calls.find((call) => call.method === 'PUT' && call.path.endsWith('/example-model?version=v1'))?.body).toEqual({ tier: 'S', aliases: ['example-alias'] });
+
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('example-model');
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    expect(calls.some((call) => call.method === 'DELETE')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认删除' }));
+    expect(await screen.findByText('模型目录为空。')).toBeInTheDocument();
+  });
+});
