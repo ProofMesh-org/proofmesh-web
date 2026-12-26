@@ -249,10 +249,11 @@ describe('landing page', () => {
 
 describe.each(['/', '/join'])('installer on %s', (path) => {
   it.each([
-    ['https://proofmesh.goldbach.tech', 'https://proofmesh.goldbach.tech/client/v3', false],
+    ['https://prod-new.example', 'https://prod-new.example/client/v3', false],
     ['https://stage-new.example', 'https://stage-new.example/client/v3', true],
   ])('shows and copies the selected platform command for %s', async (host, scripts, expectDev) => {
     vi.stubEnv('VITE_API_BASE', host);
+    vi.stubEnv('VITE_PRODUCTION_ORIGIN', 'https://prod-new.example');
     vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', 'v3-dist');
     const { calls } = mockHost({
       ...anonymousHost(),

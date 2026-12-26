@@ -14,7 +14,7 @@
     "typecheck": "tsc -b --pretty false",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:api": "node --test tests/mock-contract.test.mjs tests/check-public-rankings.test.mjs",
+    "test:api": "node --test tests/mock-contract.test.mjs tests/check-public-rankings.test.mjs tests/check-production-origin.test.mjs tests/check-published-client.test.mjs tests/check-standalone-receiver.test.mjs",
     "check:public-rankings": "node scripts/check_public_rankings.mjs"
   },
   "dependencies": {
