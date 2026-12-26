@@ -321,7 +321,14 @@ function DispatchQueueSection({ active }: { active: boolean }) {
         header: '任务 ID',
         mono: true,
         sortValue: (row) => row.task_id,
-        render: (row) => row.task_id,
+        render: (row) => (
+          <Link
+            to={`/workbench/${encodeURIComponent(row.task_id)}`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {row.task_id}
+          </Link>
+        ),
       },
       {
         key: 'node_id',

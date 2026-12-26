@@ -107,7 +107,7 @@ export function AdminPage() {
       const next = new URLSearchParams(prev);
       next.set('tab', tab);
       return next;
-    });
+    }, { replace: true });
   };
 
   const overviewQuery = useQuery<AdminOverview>({
@@ -211,7 +211,9 @@ export function AdminPage() {
           {overview?.live?.runtime?.server_time ? (
             <span className="sync-status" data-state={overviewQuery.error ? 'stale' : 'live'}>
               <span className="pulse" aria-hidden="true" />
-              更新于 {formatClock(overview.live.runtime.server_time)}
+              {overviewQuery.error
+                ? '刷新失败，显示上次数据'
+                : `更新于 ${formatClock(overview.live.runtime.server_time)}`}
             </span>
           ) : null}
           <button

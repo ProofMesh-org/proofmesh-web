@@ -438,7 +438,6 @@ export function GoldbachTab({ overview, onRefreshOverview }: GoldbachTabProps) {
             searchText={(row) => `${row.task_id} ${row.tags.join(' ')} ${row.root ?? ''}`}
             loading={catalogueQuery.loading && !catalogueQuery.data}
             empty="暂无 Goldbach 目录项"
-            onRowClick={(row) => openGapDetail(row.task_id)}
             pageSize={20}
           />
         )}

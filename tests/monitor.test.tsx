@@ -91,7 +91,9 @@ describe('monitor page', () => {
     renderMonitor();
 
     const verifiers = await screen.findByRole('region', { name: '验证集群' });
-    expect(within(verifiers).getByText('在线 Worker').parentElement).toHaveTextContent('—');
+    const workerStat = within(verifiers).getByText('在线 Worker').parentElement!;
+    expect(workerStat).toHaveTextContent('—');
+    expect(workerStat.querySelector('.stat-unit')).toBeNull();
     expect(within(verifiers).getByText('旧接口返回空池，无法据此判断独立 Verifier 在线数。')).toBeInTheDocument();
     expect(within(verifiers).queryByText('各验证档位')).toBeNull();
   });
@@ -148,7 +150,10 @@ describe('monitor page', () => {
     mockHost(anonymousHost({ body: snapshot }));
     renderMonitor();
     const region = await screen.findByRole('region', { name: '验证集群' });
-    expect(within(region).getByText('在线 Worker').parentElement).toHaveTextContent(/0.*已登记 3/);
+    const workerStat = within(region).getByText('在线 Worker').parentElement!;
+    expect(workerStat).toHaveTextContent(/0.*已登记 3/);
+    expect(workerStat.querySelector('.stat-value')).toHaveTextContent('0个');
+    expect(workerStat.querySelector('.stat-unit')).toHaveTextContent('个');
   });
 
   it('explains the signed-in compatibility pool without inferring an online count', async () => {
@@ -202,7 +207,7 @@ describe('monitor page', () => {
     expect(await screen.findByRole('heading', { level: 1, name: '集群监控' })).toBeInTheDocument();
     const online = await screen.findByRole('region', { name: '在线' });
     expect(within(online).getByText('44')).toBeInTheDocument();
-    expect(within(online).getByText('领取中 28 个节点')).toBeInTheDocument();
+    expect(within(online).getByText('正在证明 28 个节点')).toBeInTheDocument();
 
     const tasks = screen.getByRole('region', { name: '任务' });
     expect(within(tasks).getByText('368')).toBeInTheDocument();
@@ -220,10 +225,39 @@ describe('monitor page', () => {
     expect(within(verifiers).getByText('通过 1')).toBeInTheDocument();
     expect(within(verifiers).getByText('失败 1')).toBeInTheDocument();
 
-    const alerts = screen.getByRole('region', { name: '提醒' });
+    const alerts = screen.getByRole('region', { name: /项需要关注/ });
     expect(within(alerts).getByText('部分验证节点有可用升级')).toBeInTheDocument();
     expect(within(alerts).getByText('8 个节点等待 Planner 重规划')).toBeInTheDocument();
+    expect(within(alerts).getByText('需要处理')).toBeInTheDocument();
+    expect(within(alerts).getByRole('link', { name: '查看验证容量' })).toHaveAttribute('href', '/monitor?tab=models');
+    expect(within(alerts).getByRole('link', { name: '查看任务工作台' })).toHaveAttribute('href', '/workbench');
     expect(screen.getByText('v3.0.0')).toBeInTheDocument();
+  });
+
+  it('omits stat units when a metric is not reported', async () => {
+    const snapshot = sampleSnapshot();
+    mockHost(
+      anonymousHost({
+        body: {
+          ...snapshot,
+          outcomes: {
+            ...snapshot.outcomes,
+            tasks_total: undefined,
+            verified_lines: undefined,
+          },
+        },
+      }),
+    );
+    renderMonitor();
+    const tasks = await screen.findByRole('region', { name: '任务' });
+    const totalStat = within(tasks).getByText('任务总数').parentElement!;
+    expect(totalStat.querySelector('.stat-value')).toHaveTextContent('未上报');
+    expect(totalStat.querySelector('.stat-unit')).toBeNull();
+
+    const outcomes = screen.getByRole('region', { name: '成果' });
+    const linesStat = within(outcomes).getByText('验证代码').parentElement!;
+    expect(linesStat.querySelector('.stat-value')).toHaveTextContent('未上报');
+    expect(linesStat.querySelector('small')).toBeNull();
   });
 
   it('never renders member names, worker ids or raw alert messages', async () => {
@@ -1532,7 +1566,7 @@ describe('monitor helpers', () => {
   it('labels alerts by code only', () => {
     expect(alertLabel({ code: 'NEEDS_REPLAN' })).toBe('有节点等待 Planner 重规划');
     expect(alertLabel({ code: 'EXPIRING_LEASES' })).toBe('部分节点租约即将到期');
-    expect(alertLabel({ code: 'CAPACITY_LOW' })).toBe('集群提醒 CAPACITY_LOW');
+    expect(alertLabel({ code: 'CAPACITY_LOW' })).toBe('集群状态发生变化，需要关注');
     expect(alertLabel({ code: '<script>' })).toBe('集群提醒');
     expect(alertLabel({})).toBe('集群提醒');
   });
