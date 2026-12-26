@@ -1,4 +1,4 @@
-/* Quiet authentication gate shown when the caller cannot open the workbench. */
+/* Quiet authentication gate shared by member surfaces (workbench, private projects). */
 
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
@@ -6,7 +6,16 @@ import { paths } from '@/api/endpoints';
 import { GithubMark } from '@/components/icons';
 import { githubBindingState, useSession } from '@/core/session';
 
-export function WorkbenchAuthGate({ verifierOnly = false }: { verifierOnly?: boolean }) {
+export interface MemberAuthGateProps {
+  verifierOnly?: boolean;
+  /** Human-readable surface label shown in headings and copy. */
+  surfaceLabel?: string;
+}
+
+export function MemberAuthGate({
+  verifierOnly = false,
+  surfaceLabel = '证明工作台',
+}: MemberAuthGateProps) {
   const { bootstrap, setToken, memberId } = useSession();
   const [draft, setDraft] = useState('');
 
@@ -14,7 +23,7 @@ export function WorkbenchAuthGate({ verifierOnly = false }: { verifierOnly?: boo
     return (
       <section className="card wb-gate" aria-label="权限提示">
         <div className="stack" data-gap="sm">
-          <h2>当前身份无权访问证明工作台</h2>
+          <h2>当前身份无权访问{surfaceLabel}</h2>
           <p className="hint">
             账号 <strong>{memberId ?? 'verifier'}</strong> 仅持有验证节点（verifier）角色，仅限访问 Worker 端点。如需浏览或协作证明任务，请切换为 Prover、Planner 或管理员凭据。
           </p>
@@ -35,9 +44,9 @@ export function WorkbenchAuthGate({ verifierOnly = false }: { verifierOnly?: boo
     return (
       <section className="card wb-gate" aria-label="工作台身份绑定引导">
         <div className="stack" data-gap="sm">
-          <h2>完成绑定后进入证明工作台</h2>
+          <h2>完成绑定后进入{surfaceLabel}</h2>
           <p className="hint">
-            GitHub 已登录为 <strong>{bootstrap.github_username}</strong>，但尚未绑定 ProofMesh 成员身份。请在个人中心填写成员 ID 并选择角色，完成加入团队。
+            GitHub 已登录为 <strong>{bootstrap.github_username}</strong>，但尚未绑定 ProofMesh 成员身份。请在个人中心完成加入团队后再继续操作。
           </p>
         </div>
         <div className="cluster">
@@ -60,7 +69,7 @@ export function WorkbenchAuthGate({ verifierOnly = false }: { verifierOnly?: boo
   return (
     <section className="card wb-gate" aria-label="工作台登录引导">
       <div className="stack" data-gap="sm">
-        <h2>登录后进入证明工作台</h2>
+        <h2>登录后进入{surfaceLabel}</h2>
         <p className="hint">
           当前 Host 未开放匿名只读工作台。请通过 GitHub 登录并绑定成员身份，或输入成员访问令牌以查看任务目录、证明树与协同面板。
         </p>

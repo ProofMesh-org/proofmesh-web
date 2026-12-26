@@ -11,7 +11,10 @@ function respond(status: number, body: unknown, headers: Record<string, string> 
 }
 
 describe('ApiClient', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   it('sends the bearer token and parses JSON', async () => {
     const fetchMock = vi.fn(async () => respond(200, { ok: true }, { ETag: 'W/"abc"' }));
@@ -34,6 +37,21 @@ describe('ApiClient', () => {
     await expect(api.get('/api/tasks')).resolves.toEqual({ tasks: [] });
     const [, secondInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
     expect((secondInit.headers as Record<string, string>)['If-None-Match']).toBe('W/"v1"');
+  });
+
+  it('clears old model reads without invalidating a concurrent write', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(respond(200, {}, { ETag: 'W/"old"' }))
+      .mockResolvedValueOnce(respond(200, { saved: true }))
+      .mockResolvedValueOnce(respond(200, {}));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new ApiClient(() => '', undefined, () => '');
+    await api.get('/api/models/tiers');
+    const write = api.post('/api/tasks', {});
+    api.clearReadCache();
+    await expect(write).resolves.toEqual({ saved: true });
+    await api.get('/api/models/tiers');
+    expect(fetchMock.mock.calls[2][1].headers['If-None-Match']).toBeUndefined();
   });
 
   it('rejects a 2xx non-JSON response instead of treating HTML as data', async () => {
@@ -137,15 +155,31 @@ describe('ApiClient', () => {
     expect(init.body).toBe('{"expected_revision":0,"enabled":true}');
   });
 
-  it('reports the engine timeouts as a friendly message', async () => {
+  it('reports real timer timeouts as a friendly message while rethrowing non-timeout AbortErrors (C-069)', async () => {
+    vi.useFakeTimers();
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => {
-        throw new DOMException('aborted', 'AbortError');
-      }),
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('aborted', 'AbortError'));
+            });
+          }),
+      ),
     );
     const api = new ApiClient(() => '', undefined, () => '');
-    await expect(api.get('/api/health')).rejects.toThrow('请求超时，请检查网络或 Host 状态');
+    const timedReq = api.get('/api/health', { timeoutMs: 250 });
+    vi.advanceTimersByTime(250);
+    await expect(timedReq).rejects.toThrow('请求超时，请检查网络或 Host 状态');
+
+    // Non-timeout AbortError (e.g. caller cancel / unmount) must NOT be rewritten as timeout
+    const caller = new AbortController();
+    const cancelledReq = api.get('/api/health', { signal: caller.signal, timeoutMs: 5_000 });
+    caller.abort();
+    const err = await cancelledReq.catch((e) => e);
+    expect(err).toBeInstanceOf(DOMException);
+    expect((err as DOMException).name).toBe('AbortError');
   });
 
   it('omits the Authorization header when omitAuth is set on GET or POST', async () => {
@@ -163,7 +197,7 @@ describe('ApiClient', () => {
     expect((getAuthInit.headers as Record<string, string>).Authorization).toBe('Bearer secret');
   });
 
-  it('ignores a 401 from a GET started before the session was invalidated', async () => {
+  it('aborts a 401 from a GET started before the session was invalidated', async () => {
     let resolveFetch!: (value: Response) => void;
     const pending = new Promise<Response>((resolve) => {
       resolveFetch = resolve;
@@ -174,11 +208,13 @@ describe('ApiClient', () => {
     const request = api.get('/api/health');
     api.invalidate();
     resolveFetch(respond(401, { error: 'old session expired' }));
-    await expect(request).rejects.toBeInstanceOf(ApiError);
+    const err = await request.catch((e) => e);
+    expect(err).toBeInstanceOf(DOMException);
+    expect((err as DOMException).name).toBe('AbortError');
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
-  it('ignores a 401 when invalidation happens while the response body is being read', async () => {
+  it('aborts a 401 when invalidation happens while the response body is being read', async () => {
     let resolveText!: (value: string) => void;
     const pendingText = new Promise<string>((resolve) => {
       resolveText = resolve;
@@ -198,35 +234,57 @@ describe('ApiClient', () => {
     await Promise.resolve();
     api.invalidate();
     resolveText(JSON.stringify({ error: 'old session expired' }));
-    await expect(request).rejects.toBeInstanceOf(ApiError);
+    const err = await request.catch((e) => e);
+    expect(err).toBeInstanceOf(DOMException);
+    expect((err as DOMException).name).toBe('AbortError');
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
-  it('does not write a stale 200 response or a noCache read into the current ETag cache', async () => {
-    let resolveFetch!: (value: Response) => void;
-    const pending = new Promise<Response>((resolve) => {
-      resolveFetch = resolve;
+  it('aborts stale 200 and stale 304 GET responses after session invalidation without polluting ETag cache', async () => {
+    let resolveStale200!: (value: Response) => void;
+    const pending200 = new Promise<Response>((resolve) => {
+      resolveStale200 = resolve;
+    });
+    let resolveStale304!: (value: Response) => void;
+    const pending304 = new Promise<Response>((resolve) => {
+      resolveStale304 = resolve;
     });
     const fetchMock = vi
       .fn()
-      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(respond(200, { cached: 'old-user' }, { ETag: 'W/"old"' }))
+      .mockReturnValueOnce(pending304)
+      .mockReturnValueOnce(pending200)
       .mockResolvedValueOnce(respond(200, { fresh: true }, { ETag: 'W/"no-cache"' }))
       .mockResolvedValueOnce(respond(200, { latest: true }));
     vi.stubGlobal('fetch', fetchMock);
     const api = new ApiClient(() => 'token-a', undefined, () => '');
-    const stale = api.get('/api/tasks');
+
+    // Seed cache, start a conditional GET that resolves 304 after invalidation -> must abort, never leak old-user cache
+    await expect(api.get('/api/tasks')).resolves.toEqual({ cached: 'old-user' });
+    const stale304 = api.get('/api/tasks');
     api.invalidate();
-    resolveFetch(respond(200, { stale: true }, { ETag: 'W/"stale"' }));
-    await expect(stale).resolves.toEqual({ stale: true });
+    resolveStale304(respond(304, {}));
+    const err304 = await stale304.catch((e) => e);
+    expect(err304).toBeInstanceOf(DOMException);
+    expect((err304 as DOMException).name).toBe('AbortError');
+
+    // Start another GET that resolves 200 after invalidation -> must abort and never populate cache
+    const stale200 = api.get('/api/tasks');
+    api.invalidate();
+    resolveStale200(respond(200, { stale: true }, { ETag: 'W/"stale"' }));
+    const err200 = await stale200.catch((e) => e);
+    expect(err200).toBeInstanceOf(DOMException);
+    expect((err200 as DOMException).name).toBe('AbortError');
+
     await expect(api.get('/api/tasks', { noCache: true })).resolves.toEqual({ fresh: true });
     await expect(api.get('/api/tasks')).resolves.toEqual({ latest: true });
-    const [, secondInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
-    const [, thirdInit] = fetchMock.mock.calls[2] as unknown as [string, RequestInit];
-    expect((secondInit.headers as Record<string, string>)['If-None-Match']).toBeUndefined();
-    expect((thirdInit.headers as Record<string, string>)['If-None-Match']).toBeUndefined();
+    const [, noCacheInit] = fetchMock.mock.calls[3] as unknown as [string, RequestInit];
+    const [, latestInit] = fetchMock.mock.calls[4] as unknown as [string, RequestInit];
+    expect((noCacheInit.headers as Record<string, string>)['If-None-Match']).toBeUndefined();
+    expect((latestInit.headers as Record<string, string>)['If-None-Match']).toBeUndefined();
   });
 
-  it('ignores a stale 401 response from a POST started before invalidation', async () => {
+  it('aborts a stale 401 response from a POST started before invalidation', async () => {
     let resolveFetch!: (value: Response) => void;
     const pending = new Promise<Response>((resolve) => {
       resolveFetch = resolve;
@@ -234,10 +292,12 @@ describe('ApiClient', () => {
     vi.stubGlobal('fetch', vi.fn(() => pending));
     const onUnauthorized = vi.fn();
     const api = new ApiClient(() => 'token-a', onUnauthorized, () => '');
-    const request = api.post('/api/admin/reload', {});
+    const request = api.post('/api/admin/maintenance', { enabled: false });
     api.invalidate();
     resolveFetch(respond(401, { error: 'old session expired' }));
-    await expect(request).rejects.toBeInstanceOf(ApiError);
+    const err = await request.catch((e) => e);
+    expect(err).toBeInstanceOf(DOMException);
+    expect((err as DOMException).name).toBe('AbortError');
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 });

@@ -4,11 +4,11 @@
 
 | 请求 | 成功响应 |
 | --- | --- |
-| `GET /api/admin/model-tiers` | `{"models":[{"model_id":"demo-model","tier":"B","aliases":["demo-alias"]}]}` |
-| `PUT /api/admin/model-tiers/demo-model`，正文 `{"tier":"B","aliases":["demo-alias"]}` | 完整的单条模型记录 |
-| `DELETE /api/admin/model-tiers/demo-model` | 204，空正文 |
+| `GET /api/admin/model-tiers` | `{"models":[{"model_id":"demo-model","tier":"B","aliases":["demo-alias"],"version":"v1"}]}` |
+| `PUT /api/admin/model-tiers/demo-model?version=new`，正文 `{"tier":"B","aliases":["demo-alias"]}` | 完整的单条模型记录 |
+| `DELETE /api/admin/model-tiers/demo-model?version=v1` | 204，空正文 |
 
-保存会整体替换档位和别名。非法输入或重名时保留表单，显示 Host 的错误。删除会同时移除该模型的别名。当前客户端清除读取缓存，支持 BroadcastChannel 的浏览器还会通知同源监控标签页重查目录、当前试查和派单队列。通知不携带模型数据或凭据。
+新增使用 `version=new`。编辑和删除使用开始操作时返回的 `version`，按不透明字符串进行 URL 编码。保存会整体替换档位和别名，并返回最新版本。若其他管理员已修改或删除记录，页面会保留草稿并提示冲突。如在提交时才检测到冲突，Host 返回 409，页面自动刷新目录。非法输入或重名时保留表单，显示 Host 的错误。删除会同时移除该模型的别名。当前客户端清除读取缓存，支持 BroadcastChannel 的浏览器还会通知同源管理标签页刷新列表，通知监控标签页重查目录、当前试查和派单队列。通知不携带模型数据或凭据。
 
 ## 验证
 

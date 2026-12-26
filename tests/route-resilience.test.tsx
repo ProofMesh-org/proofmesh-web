@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
 import { mockHost, sampleSnapshot } from './helpers';
 
-const patrolImport = vi.hoisted(() => {
+const noticesImport = vi.hoisted(() => {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {
     resolve = done;
@@ -11,15 +11,15 @@ const patrolImport = vi.hoisted(() => {
   return { promise, resolve };
 });
 
-vi.mock('../src/pages/PatrolPage', async () => {
-  await patrolImport.promise;
+vi.mock('../src/pages/NoticesPage', async () => {
+  await noticesImport.promise;
   const React = await import('react');
   return {
-    PatrolPage: function PatrolPage() {
+    NoticesPage: function NoticesPage() {
       React.useEffect(() => {
-        document.title = '成果巡检 · ProofMesh';
+        document.title = '站点公告 · ProofMesh';
       }, []);
-      return React.createElement('h1', null, '成果巡检');
+      return React.createElement('h1', null, '站点公告');
     },
   };
 });
@@ -31,12 +31,11 @@ vi.mock('../src/pages/AdminPage', () => {
 function hostRoutes() {
   return {
     'GET /api/web/bootstrap': { status: 401, body: {} },
-    '/api/runtime': { body: { github_login: true, version: '3.0.0' } },
+    '/api/runtime': { body: { github_login: true, version: '4.2.1' } },
     '/auth/github/session': { body: { login: null, bound: false } },
     '/api/cluster/live?public=1&view=online': { body: sampleSnapshot() },
     '/api/cluster/live?public=1&omit=leaderboards': { body: sampleSnapshot() },
     '/api/site-notices': { body: { notices: [] } },
-    '/client-bundle.json': { status: 404, body: { error: 'not hosted' } },
   };
 }
 
@@ -64,19 +63,22 @@ describe('route resilience during a deployment window', () => {
     await waitFor(() => expect(document.title).toBe('集群监控 · ProofMesh'));
 
     const nav = screen.getByRole('navigation', { name: '主导航' });
-    fireEvent.click(within(nav).getByRole('link', { name: '巡检' }));
+    fireEvent.click(within(nav).getByRole('link', { name: '公告' }));
 
     expect(await screen.findByText('正在加载页面…')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: '集群监控' })).not.toBeInTheDocument();
     await waitFor(() => expect(document.title).toBe('正在加载页面… · ProofMesh'));
 
     await act(async () => {
-      patrolImport.resolve();
-      await patrolImport.promise;
+      noticesImport.resolve();
+      await noticesImport.promise;
     });
-    expect(await screen.findByRole('heading', { name: '成果巡检' })).toBeInTheDocument();
-    await waitFor(() => expect(document.title).toBe('成果巡检 · ProofMesh'));
+    expect(await screen.findByRole('heading', { name: '站点公告' })).toBeInTheDocument();
+    await waitFor(() => expect(document.title).toBe('站点公告 · ProofMesh'));
     expect(screen.queryByRole('heading', { name: '集群监控' })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('navigation', { name: '主导航' }).querySelector('[aria-current="page"]'),
+    ).toHaveTextContent('公告');
   });
 
   it('renders a recoverable card when a lazy route chunk cannot be loaded', async () => {

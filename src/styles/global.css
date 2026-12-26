@@ -49,7 +49,7 @@
   --line-strong: rgba(214, 226, 190, 0.26);
   --text: #e6eadb;
   --muted: #9aa48c;
-  --subtle: #7e886f;
+  --subtle: #a0ab93;
   --accent: #b9c98f;
   --accent-hover: #c9d7a3;
   --on-accent: #10140c;
@@ -68,12 +68,22 @@
 }
 
 :root {
-  --font-sans: 'Inter var', Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI',
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI',
     'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Mono', Consolas, 'Liberation Mono', monospace;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-body: 15px;
+  --fs-md: 17px;
+  --fs-lg: 20px;
+  --fs-xl: 24px;
+  --fs-2xl: 30px;
+  --fs-display: 44px;
   --radius-lg: 18px;
   --radius-md: 12px;
   --radius-sm: 9px;
+  --control-radius: 999px;
+  --touch-min: 44px;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   --speed: 170ms;
 }
@@ -97,7 +107,7 @@ body {
     var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: var(--fs-body);
   line-height: 1.75;
   font-feature-settings: 'cv11', 'ss01';
   -webkit-font-smoothing: antialiased;
@@ -212,7 +222,7 @@ main:focus {
   align-items: center;
   gap: 10px;
   color: var(--text);
-  font-size: 16px;
+  font-size: var(--fs-md);
   font-weight: 600;
   letter-spacing: -0.015em;
   text-decoration: none;
@@ -236,7 +246,7 @@ main:focus {
   padding: 5px 12px;
   border-radius: 999px;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--fs-body);
   text-decoration: none;
   white-space: nowrap;
   transition: color var(--speed) var(--ease), background-color var(--speed) var(--ease);
@@ -311,7 +321,7 @@ main:focus {
   gap: 10px 16px;
   padding-block: 26px 36px;
   color: var(--subtle);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   letter-spacing: 0.01em;
 }
 
@@ -337,7 +347,7 @@ main:focus {
   border-radius: 999px;
   background: transparent;
   color: var(--text);
-  font-size: 14.5px;
+  font-size: var(--fs-body);
   font-weight: 500;
   letter-spacing: 0.01em;
   text-decoration: none;
@@ -375,7 +385,7 @@ main:focus {
 .button-small {
   height: 34px;
   padding: 0 14px;
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
 }
 
 .button-primary {
@@ -419,7 +429,7 @@ main:focus {
   align-items: center;
   gap: 6px;
   color: var(--accent-text);
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   text-decoration: none;
 }
 
@@ -526,7 +536,7 @@ main:focus {
   padding: 0 4px 0 12px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
 }
 
 .account-chip-unbound {
@@ -574,7 +584,7 @@ main:focus {
   border-radius: var(--radius-md);
   background: var(--surface-raised);
   box-shadow: var(--shadow);
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
 }
 
 .token-form input {
@@ -596,7 +606,7 @@ main:focus {
   border-radius: 999px;
   background: var(--surface-raised);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   cursor: pointer;
   transition: color var(--speed) var(--ease), border-color var(--speed) var(--ease);
 }
@@ -627,6 +637,16 @@ main:focus {
   -webkit-backdrop-filter: blur(14px) saturate(120%);
   backdrop-filter: blur(14px) saturate(120%);
   transition: border-color var(--speed) var(--ease);
+}
+
+.member-project-card h2,
+.member-project-card p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.member-project-card code {
+  overflow-wrap: anywhere;
 }
 
 /* Dark cards: one step brighter than the ground, with a crisp top edge so the
@@ -664,7 +684,7 @@ main:focus {
 
 .card h2 {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   letter-spacing: 0.14em;
 }
@@ -680,13 +700,13 @@ main:focus {
 .card-meta {
   color: var(--subtle);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   letter-spacing: 0.04em;
 }
 
 .hint {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.7;
 }
 
@@ -701,7 +721,7 @@ main:focus {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--accent-soft);
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
 }
 
 .empty-state {
@@ -835,12 +855,12 @@ main:focus {
   border-radius: 999px;
   background: var(--surface);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .online-badge strong {
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-body);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -849,7 +869,7 @@ main:focus {
   padding-left: 8px;
   border-left: 1px solid var(--line);
   color: var(--subtle);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 /* A quiet breathing dot: colour and halo fade together, no expanding ring. */
@@ -903,7 +923,7 @@ main:focus {
   border-radius: 999px;
   background: transparent;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   cursor: pointer;
   transition: color var(--speed) var(--ease), background-color var(--speed) var(--ease);
 }
@@ -928,7 +948,7 @@ main:focus {
   border-radius: var(--radius-md);
   background: var(--well);
   font-family: var(--font-mono);
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
 }
 
 .prompt {
@@ -967,7 +987,7 @@ main:focus {
   background: var(--well);
   border: 1px dashed var(--line-strong);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   text-align: center;
 }
 
@@ -980,7 +1000,7 @@ main:focus {
 
 .label {
   color: var(--subtle);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   letter-spacing: 0.04em;
 }
 
@@ -992,7 +1012,7 @@ main:focus {
 }
 
 .qq-number {
-  font-size: 24px;
+  font-size: var(--fs-xl);
   font-weight: 500;
   letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
@@ -1010,7 +1030,7 @@ main:focus {
 }
 
 .page-head h1 {
-  font-size: 30px;
+  font-size: var(--fs-2xl);
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.03em;
@@ -1026,7 +1046,7 @@ main:focus {
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1053,7 +1073,7 @@ main:focus {
 
 .stat dt {
   color: var(--subtle);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   letter-spacing: 0.02em;
 }
 
@@ -1065,7 +1085,7 @@ main:focus {
 }
 
 .stat-value {
-  font-size: 26px;
+  font-size: var(--fs-xl);
   font-weight: 500;
   line-height: 1.15;
   letter-spacing: -0.02em;
@@ -1073,21 +1093,32 @@ main:focus {
   white-space: nowrap;
 }
 
+/* The runtime panel puts a version string beside duration metrics. Keep the
+   version in its own roomy column at desktop widths. */
+.runtime-stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr));
+}
+
+.runtime-stats .stat:first-child .stat-value {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .stat-text {
-  font-size: 16px;
+  font-size: var(--fs-md);
   white-space: normal;
   word-break: break-word;
 }
 
 .stat-emphasis .stat-value {
   color: var(--accent-text);
-  font-size: 44px;
+  font-size: var(--fs-display);
   letter-spacing: -0.035em;
 }
 
 .stat dd small {
   color: var(--subtle);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1131,7 +1162,7 @@ main:focus {
   padding: 0;
   list-style: none;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1180,7 +1211,7 @@ main:focus {
 .capacity {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1188,7 +1219,7 @@ main:focus {
 .recent-runs figcaption {
   margin-bottom: 10px;
   color: var(--subtle);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   text-align: left;
 }
 
@@ -1202,7 +1233,7 @@ main:focus {
 .capacity th:first-child {
   padding-left: 0;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   letter-spacing: 0.03em;
   text-align: left;
@@ -1291,7 +1322,7 @@ main:focus {
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 14px;
+  font-size: var(--fs-body);
 }
 
 .alerts li {
@@ -1332,7 +1363,7 @@ main:focus {
 .account-head h2 {
   margin: 0;
   color: var(--text);
-  font-size: 20px;
+  font-size: var(--fs-lg);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -1341,7 +1372,7 @@ main:focus {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 
 .avatar {
@@ -1353,7 +1384,7 @@ main:focus {
   border-radius: 50%;
   background: var(--accent-soft);
   color: var(--accent-text);
-  font-size: 20px;
+  font-size: var(--fs-lg);
   font-weight: 600;
 }
 
@@ -1421,7 +1452,7 @@ main:focus {
 
   .site-nav a {
     padding: 5px 10px;
-    font-size: 13.5px;
+    font-size: var(--fs-sm);
   }
 
   .account-name {
@@ -1447,7 +1478,7 @@ main:focus {
   .command {
     flex-wrap: wrap;
     padding: 12px 12px 10px 14px;
-    font-size: 12.5px;
+    font-size: var(--fs-sm);
   }
 
   .prompt {
@@ -1474,11 +1505,11 @@ main:focus {
   }
 
   .stat-value {
-    font-size: 22px;
+    font-size: var(--fs-lg);
   }
 
   .stat-emphasis .stat-value {
-    font-size: 36px;
+    font-size: var(--fs-2xl);
   }
 }
 
@@ -1570,7 +1601,7 @@ main:focus {
 .section-head h3 {
   margin: 0;
   color: var(--text);
-  font-size: 16px;
+  font-size: var(--fs-md);
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: -0.01em;
@@ -1582,7 +1613,7 @@ main:focus {
   gap: 8px;
   padding: 32px 16px;
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   text-align: center;
 }
 
@@ -1591,7 +1622,7 @@ main:focus {
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 8px 20px;
   margin: 0;
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
 }
 
 .kv dt {
@@ -1615,19 +1646,19 @@ main:focus {
 
 .field-label {
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   font-weight: 500;
 }
 
 .field-hint {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
 }
 
 .field-error {
   color: var(--pit);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
 }
 
@@ -1653,7 +1684,7 @@ main:focus {
   background-color: var(--well);
   color: var(--text);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body);
   transition: border-color var(--speed) var(--ease), box-shadow var(--speed) var(--ease);
 }
 
@@ -1720,7 +1751,7 @@ main:focus {
   width: auto;
   height: 34px;
   padding-left: 10px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .switch {
@@ -1775,7 +1806,7 @@ main:focus {
   align-items: center;
   gap: 10px;
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-body);
   line-height: 1.5;
   cursor: pointer;
 }
@@ -1800,7 +1831,7 @@ main:focus {
   border-radius: 999px;
   background: color-mix(in srgb, var(--tone, var(--bar-idle)) 14%, transparent);
   color: var(--badge-ink, var(--muted));
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -1845,7 +1876,7 @@ main:focus {
   border-radius: 999px;
   background: transparent;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   white-space: nowrap;
   cursor: pointer;
   transition: color var(--speed) var(--ease), background-color var(--speed) var(--ease);
@@ -1872,7 +1903,7 @@ main:focus {
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   line-height: 18px;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -1927,7 +1958,7 @@ main:focus {
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   line-height: 1.55;
   font-variant-numeric: tabular-nums;
 }
@@ -1935,7 +1966,7 @@ main:focus {
 .data-table caption {
   padding: 12px 14px 0;
   color: var(--subtle);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   text-align: left;
 }
 
@@ -1950,7 +1981,7 @@ main:focus {
 
 .data-table thead th {
   color: var(--subtle);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   letter-spacing: 0.02em;
   vertical-align: bottom;
@@ -1988,7 +2019,7 @@ main:focus {
 
 .data-table .is-mono {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 
@@ -2012,7 +2043,7 @@ main:focus {
 
 .sort-indicator {
   color: var(--subtle);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .sort-indicator[data-dir='asc'],
@@ -2040,7 +2071,7 @@ main:focus {
   justify-content: space-between;
   gap: 10px 16px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2110,12 +2141,14 @@ main:focus {
 }
 
 .modal-title {
+  min-width: 0;
   margin: 0;
   color: var(--text);
-  font-size: 17px;
+  font-size: var(--fs-md);
   font-weight: 600;
   line-height: 1.45;
   letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
 }
 
 .modal-close {
@@ -2139,7 +2172,7 @@ main:focus {
   min-height: 0;
   overflow-y: auto;
   padding: 12px 24px 22px;
-  font-size: 14px;
+  font-size: var(--fs-body);
   overflow-wrap: break-word;
 }
 
@@ -2191,7 +2224,7 @@ main:focus {
   -webkit-backdrop-filter: blur(16px) saturate(120%);
   backdrop-filter: blur(16px) saturate(120%);
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
   pointer-events: auto;
   animation: ui-rise var(--speed) var(--ease);
@@ -2255,12 +2288,15 @@ main:focus {
   outline-offset: 0;
 }
 
-/* Site notice bars (below the header). */
+/* Site notice bars (below the header). Every notice is one single-line row:
+   level pill, ellipsised body, the 查看 link to `/notices/:id`, and a session
+   dismiss button. The full text lives on the detail page. */
 
 .notice-bars {
   position: relative;
   z-index: 1;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   width: 100%;
   max-width: 1040px;
@@ -2268,26 +2304,38 @@ main:focus {
   padding: 0 28px 8px;
 }
 
-.notice-bar {
+/* The level palette is shared by every notice surface (bar, index row, detail
+   card): each carries `data-level` and reads `--notice-ink` for its pill. */
+.notice-bar,
+.notice-detail,
+.notice-list-row {
   --notice-ink: var(--accent-text);
+}
+
+.notice-bar {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
+  min-width: 0;
   padding: 6px 6px 6px 10px;
   border: 1px solid var(--notice-line, var(--line));
   border-radius: var(--radius-md);
   background: var(--notice-bg, var(--accent-soft));
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
 }
 
-.notice-bar[data-level='warning'] {
+.notice-bar[data-level='warning'],
+.notice-detail[data-level='warning'],
+.notice-list-row[data-level='warning'] {
   --notice-ink: color-mix(in srgb, var(--pit) 80%, var(--text));
   --notice-bg: color-mix(in srgb, var(--pit) 12%, transparent);
   --notice-line: color-mix(in srgb, var(--pit) 32%, transparent);
 }
 
-.notice-bar[data-level='critical'] {
+.notice-bar[data-level='critical'],
+.notice-detail[data-level='critical'],
+.notice-list-row[data-level='critical'] {
   --notice-ink: color-mix(in srgb, var(--pit) 70%, var(--text));
   --notice-bg: color-mix(in srgb, var(--pit) 22%, transparent);
   --notice-line: color-mix(in srgb, var(--pit) 62%, transparent);
@@ -2295,12 +2343,11 @@ main:focus {
 
 .notice-bar-level {
   flex-shrink: 0;
-  margin-top: 2px;
   padding: 0 7px;
   border: 1px solid color-mix(in srgb, var(--notice-ink) 35%, transparent);
   border-radius: 999px;
   color: var(--notice-ink);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   line-height: 18px;
 }
@@ -2309,10 +2356,96 @@ main:focus {
   flex: 1;
   min-width: 0;
   margin: 0;
-  padding-top: 1px;
   color: var(--text);
-  white-space: pre-line;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notice-bar-more {
+  flex-shrink: 0;
+  color: var(--accent-text);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+  white-space: nowrap;
+  transition: text-decoration-color var(--speed) var(--ease);
+}
+
+.notice-bar-more:hover {
+  text-decoration-color: currentColor;
+}
+
+/* Site notice detail page (`/notices/:noticeId`): the same level vocabulary as
+   the bar — the pill reuses `.notice-bar-level`, the card carries `data-level`
+   for the shared `--notice-ink` palette. */
+
+.notice-detail {
+  display: grid;
+  gap: 14px;
+}
+
+.notice-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.notice-detail-body {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-body);
+  line-height: 1.8;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.notice-detail-meta {
+  margin: 0;
+  color: var(--subtle);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+}
+
+/* Site notice index (`/notices`): newest first, each row links to the detail
+   page and reuses the level pill above. */
+
+.notice-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notice-list-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.notice-list-body {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+}
+
+.notice-list-time {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 /* Lean source. Token colours derive from theme variables, so both themes stay AA. */
@@ -2346,7 +2479,7 @@ main:focus {
   overflow: hidden;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   letter-spacing: 0.03em;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2367,7 +2500,7 @@ main:focus {
   border-radius: 999px;
   background: transparent;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   cursor: pointer;
   transition: color var(--speed) var(--ease), border-color var(--speed) var(--ease);
 }
@@ -2403,7 +2536,7 @@ main:focus {
   padding: 12px 0;
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   line-height: 1.65;
   tab-size: 2;
 }
@@ -2846,4 +2979,419 @@ main:focus {
     left: 0;
     right: auto;
   }
+}
+
+/* ==========================================================================
+   UI refresh — 2026-12-25
+   Hierarchy, touch targets, error/stale feedback and typography foundations.
+   ========================================================================== */
+
+.page-head {
+  padding: 30px 0 22px;
+}
+
+.hero {
+  padding: 52px 0 64px;
+}
+
+.page-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.button {
+  height: auto;
+  min-height: var(--touch-min);
+  padding-block: 7px;
+  border-radius: var(--control-radius);
+}
+
+.button-small {
+  height: auto;
+  min-height: var(--touch-min);
+  padding: 6px 13px;
+}
+
+.icon-button {
+  width: var(--touch-min);
+  height: var(--touch-min);
+}
+
+.brand {
+  min-height: var(--touch-min);
+}
+
+.account-name {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--touch-min);
+  min-height: var(--touch-min);
+  padding: 0 4px;
+}
+
+.account-chip {
+  height: auto;
+  min-height: var(--touch-min);
+}
+
+.account-chip.is-current {
+  border-color: color-mix(in srgb, var(--accent-text) 46%, transparent);
+  background: var(--accent-soft);
+}
+
+.account-chip.is-current .account-name {
+  color: var(--accent-text);
+  font-weight: 650;
+}
+
+.notice-link[aria-current='page'] {
+  border-color: color-mix(in srgb, var(--accent-text) 46%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.skip-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+}
+
+.copy-button {
+  height: var(--touch-min);
+  padding: 0 12px;
+}
+
+.text-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
+  padding: 0 8px;
+}
+
+.text-link {
+  min-height: var(--touch-min);
+}
+
+.tabs [role='tab'] {
+  min-height: var(--touch-min);
+}
+
+.input,
+.select {
+  min-height: var(--touch-min);
+  height: auto;
+  padding-block: 8px;
+}
+
+.header-actions {
+  gap: 8px;
+}
+
+.notice-link {
+  position: relative;
+}
+
+.header-count {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--surface-raised);
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.site-nav {
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.site-nav a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
+  padding: 0 12px;
+  border-radius: 999px;
+}
+
+/* Keep the original capsule tabs; the scrollbar remains visible for overflow. */
+.subtabs {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.subtabs .subtab {
+  height: var(--touch-min);
+  min-width: var(--touch-min);
+}
+
+.notice-bars {
+  padding-bottom: 4px;
+}
+
+.notice-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.notice-layer {
+  grid-area: 1 / 1;
+  min-width: 0;
+  pointer-events: none;
+  transform-origin: 50% 100%;
+}
+
+.notice-layer > .notice-bar {
+  height: 100%;
+}
+
+.notice-layer[data-depth='0'] {
+  z-index: 3;
+  pointer-events: auto;
+}
+
+.notice-layer[data-depth='0'] > .notice-bar {
+  background-color: var(--surface-raised);
+  background-image: linear-gradient(
+    var(--notice-bg, var(--accent-soft)),
+    var(--notice-bg, var(--accent-soft))
+  );
+}
+
+.notice-layer[data-depth='1'] {
+  z-index: 2;
+  opacity: 0.68;
+  transform: translateY(7px) scale(0.985);
+}
+
+.notice-layer[data-depth='2'] {
+  z-index: 1;
+  opacity: 0.38;
+  transform: translateY(14px) scale(0.97);
+}
+
+.notice-stack[data-count='2'] {
+  padding-bottom: 7px;
+}
+
+.notice-stack[data-count='3'] {
+  padding-bottom: 14px;
+}
+
+.notice-bar-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
+  padding: 0 5px;
+  font-size: var(--fs-sm);
+}
+
+.notice-bar-close,
+.toast-close {
+  width: var(--touch-min);
+  height: var(--touch-min);
+}
+
+.data-table-sort {
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
+}
+
+.toast-close {
+  color: var(--muted);
+}
+
+.notice-list-meta {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 10px;
+  margin-left: auto;
+}
+
+.notice-read-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.notice-read-state[data-read='false'] {
+  border-color: color-mix(in srgb, var(--accent-text) 46%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 650;
+}
+
+.breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 22px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.breadcrumb a {
+  color: var(--accent-text);
+}
+
+.breadcrumb + .page-head {
+  padding-top: 14px;
+}
+
+.admin-details > summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--touch-min);
+}
+
+.site-footer a {
+  color: var(--muted);
+  font-size: inherit;
+}
+
+@media (max-width: 560px) {
+  .hero {
+    padding: 28px 0 40px;
+  }
+
+  .page-head {
+    padding: 22px 0 18px;
+  }
+
+  .site-header {
+    gap: 8px;
+    padding-block: 11px 8px;
+  }
+
+  .site-nav a {
+    padding: 0 8px;
+    font-size: var(--fs-sm);
+  }
+
+  .header-actions {
+    gap: 5px;
+  }
+
+  .account-chip .text-button {
+    padding: 0 5px;
+  }
+}
+
+@media (max-width: 360px) {
+  .site-nav a {
+    padding: 0 6px;
+    font-size: var(--fs-xs);
+    min-width: 0;
+  }
+}
+
+/* Narrow screens: collapse the brand to its mark and keep utilities beside it.
+   This removes one full header row and brings the page H1 ~50px earlier. */
+@media (max-width: 520px) {
+  .site-header {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      'brand actions'
+      'nav nav';
+    align-items: center;
+    gap: 8px 10px;
+  }
+
+  .brand > span:last-child {
+    display: none;
+  }
+
+  .header-actions {
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+}
+
+/* On narrow phones the action row still fits on one line: the help link
+   sheds its decorative arrow first, then moves out of the cramped row below
+   the practical one-hand width. No injected punctuation. */
+@media (max-width: 380px) {
+  .header-actions {
+    gap: 2px;
+  }
+
+  .account-chip {
+    max-width: 104px;
+    padding-inline: 9px 2px;
+  }
+
+  .account-chip .account-name {
+    min-width: 0;
+    padding-inline: 0;
+  }
+
+  .account-chip .account-name-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .account-chip .text-button {
+    min-width: 0;
+    padding-inline: 4px;
+  }
+
+  .header-actions .welcome-help {
+    gap: 0;
+    padding-inline: 4px;
+  }
+
+  .header-actions .welcome-help > span[aria-hidden='true'] {
+    display: none;
+  }
+}
+
+@media (max-width: 350px) {
+  .header-actions .welcome-help {
+    display: none;
+  }
+}
+
+/* Secondary mono sub-line inside data table cells (shared across monitor and admin). */
+.cell-sub,
+.admin-cell-sub {
+  display: block;
+  margin-top: 2px;
+  color: var(--subtle);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
 }

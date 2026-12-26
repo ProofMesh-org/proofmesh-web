@@ -8,16 +8,16 @@
  * a one-click GitHub login / member binding guide instead. */
 
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { projectApi } from '@/api/config';
 import { paths } from '@/api/endpoints';
 import { HealthRecoveryCard } from '@/components/HealthRecoveryCard';
+import { MemberAuthGate } from '@/components/MemberAuthGate';
 import { Badge, type BadgeTone } from '@/components/ui';
 import { useQuery } from '@/core/hooks';
+import { isVerifierOnlyRoles } from '@/core/roles';
 import { githubBindingState, useSession, type SessionValue } from '@/core/session';
-import { WorkbenchAuthGate } from '@/features/workbench/AuthGate';
-import { isVerifierOnlyRoles } from '@/features/workbench/utils';
 import { describeResearchProjectError } from './catalog';
 import { CreateProjectModal } from './CreateProjectModal';
 import { ParityLabLauncher, ParityLabOverviewBanner } from './ParityLabLauncher';
@@ -46,11 +46,12 @@ function canCreateProject(session: SessionValue): boolean {
   return canUseMemberControls(session) && session.isPlanner;
 }
 
-/** Remounts reads only on credential changes, never when /api/health fills in a member id. */
+/** Scope reads and in-memory drafts to the verified member as well as the credential. */
 function credentialKey(session: SessionValue): string {
   return JSON.stringify([
     session.authEpoch,
     session.connected,
+    session.memberId,
     session.bootstrap.github_bound,
     session.bootstrap.github_username,
   ]);
@@ -142,6 +143,8 @@ function ProjectListDirectory() {
   });
   const next = query.data?.next_after;
   const canCreate = canCreateProject(session);
+  const parityLabInPage = query.data?.items.some((project) => project.project_id === PARITY_LAB_PROJECT_ID) ?? false;
+  const showParityLabEntry = !after && Boolean(query.data) && !parityLabInPage;
 
   return (
     <div className="section">
@@ -152,17 +155,13 @@ function ProjectListDirectory() {
             公开项目对匿名访客与未绑定 GitHub 账号开放只读浏览；私有项目仅其成员可见。写操作仅限项目内具名成员。
           </p>
         </div>
-        <div className="cluster">
-          {canCreate ? (
+        {canCreate ? (
+          <div className="cluster">
             <button type="button" className="button button-small button-primary" onClick={() => setCreateOpen(true)}>
               新建项目
             </button>
-          ) : null}
-          <Link className="button button-small" to={`/projects/${PARITY_LAB_PROJECT_ID}`}>
-            {PARITY_LAB_NAV_LABEL}
-          </Link>
-          <Link className="button button-small" to="/workbench">工作台</Link>
-        </div>
+          </div>
+        ) : null}
       </div>
       <ProjectAccessNotice />
       {notice ? <p role="status" className="hint">{notice}</p> : null}
@@ -185,8 +184,21 @@ function ProjectListDirectory() {
             </section>
           )}
           <div className="stack" data-gap="sm">
+            {showParityLabEntry ? (
+              <article className="card" aria-label="Parity-Lab 1218 固定研究台入口">
+                <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <h2>
+                    <Link to={`/projects/${PARITY_LAB_PROJECT_ID}`}>{PARITY_LAB_TITLE}</Link>
+                  </h2>
+                  <Badge tone="muted">固定研究台</Badge>
+                </div>
+                <p className="hint">
+                  尚未出现在项目目录时，从这里进入启动与检查；初始化后会作为普通项目出现在列表中。
+                </p>
+              </article>
+            ) : null}
             {query.data.items.map((project) => (
-              <article className="card" key={project.project_id}>
+              <article className="card member-project-card" key={project.project_id}>
                 <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
                   <h2>
                     <Link to={'/projects/' + encodeURIComponent(project.project_id)}>{project.title}</Link>
@@ -233,7 +245,9 @@ function ProjectListDirectory() {
           open={createOpen}
           onClose={() => setCreateOpen(false)}
           onCreated={(created) => {
-            if (query.error || after || next) {
+            // A catalogue read started before creation can still return the old list.
+            // Refresh it instead of patching a partial page that the response would replace.
+            if (query.loading || !query.data || query.error || after || next) {
               if (after) setHistory([]);
               else query.refresh();
             } else {
@@ -257,11 +271,33 @@ function ProjectDetailDirectory({ projectId }: { projectId: string }) {
   const session = useSession();
   const [refreshToken, setRefreshToken] = useState(0);
   const parityLab = isParityLabProject(projectId);
-  const query = useQuery<ProjectDetail>({
-    key: JSON.stringify(['project-detail', projectId, credentialKey(session), refreshToken]),
+  const query = useQuery<ProjectDetail | null>({
+    key: JSON.stringify(['project-detail', projectId, credentialKey(session)]),
     fetcher: (signal) => readProjectDetail(session.client, signal, projectId),
   });
   const project = query.data;
+  const identityUnverified = session.connected && (session.healthLoading || session.healthError !== null);
+  // Keep drafts mounted during a same-member retry. Only a tab return needs
+  // to conceal them while health is pending, not every foreground poll.
+  const [returning, setReturning] = useState(false);
+  useEffect(() => {
+    if (!session.connected) return;
+    const onVisible = () => { if (!document.hidden) setReturning(true); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [session.connected]);
+  useEffect(() => {
+    if (!session.healthLoading) setReturning(false);
+  }, [session.healthLoading, returning]);
+  const conceal = Boolean(session.healthError) || (returning && session.healthLoading);
+  // Refresh in place, but discard the last good response on access loss.
+  // A later network error must never bring a denied project back on screen.
+  const denied = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
+  const stale = Boolean(project && query.error && !denied);
+  const { mutate } = query;
+  useEffect(() => {
+    if (denied && project) mutate(null);
+  }, [denied, project, mutate]);
   const isParityNotFound = parityLab && query.error instanceof ApiError && query.error.status === 404;
   const hasParityBench = project?.benches.some((bench) => bench.bench_id === PARITY_LAB_BENCH_ID) ?? false;
 
@@ -274,6 +310,7 @@ function ProjectDetailDirectory({ projectId }: { projectId: string }) {
   }, [parityLab, project]);
 
   const reloadAll = () => {
+    query.refresh();
     setRefreshToken((count) => count + 1);
   };
 
@@ -287,6 +324,7 @@ function ProjectDetailDirectory({ projectId }: { projectId: string }) {
         </div>
       </div>
       <ProjectAccessNotice />
+      {session.healthError ? <HealthRecoveryCard /> : null}
       {isParityNotFound ? (
         <ParityLabLauncher
           mode="not-created"
@@ -294,14 +332,20 @@ function ProjectDetailDirectory({ projectId }: { projectId: string }) {
           onRecheck={query.refresh}
           rechecking={query.loading}
         />
-      ) : query.error ? (
+      ) : query.error && !stale ? (
         <Failure error={query.error} retry={query.refresh} busy={query.loading} />
       ) : !project ? (
         <p role="status">正在读取项目目录…</p>
       ) : (
-        <div className="stack" data-gap="md">
+        <div className="stack" data-gap="md" style={conceal ? { visibility: 'hidden' } : undefined}>
+          {stale && query.error ? (
+            <div className="stack">
+              <p>项目刷新失败，以下为上次读取的数据。已保留草稿，请重新读取后再发布。</p>
+              <Failure error={query.error} retry={query.refresh} busy={query.loading} />
+            </div>
+          ) : null}
           {parityLab ? <ParityLabOverviewBanner /> : null}
-          {parityLab && !hasParityBench ? (
+          {parityLab && !hasParityBench && !stale ? (
             <ParityLabLauncher
               mode="missing-bench"
               ownerId={project.owner_id}
@@ -341,12 +385,12 @@ function ProjectDetailDirectory({ projectId }: { projectId: string }) {
               </p>
             ) : null}
           </article>
-          <ProjectBenchAndWorkControls project={project} onMutated={reloadAll} />
+          <ProjectBenchAndWorkControls project={project} onMutated={reloadAll} stale={stale || identityUnverified} />
           {canUseMemberControls(session) ? (
             <MemberQueues projectId={project.project_id} refreshToken={refreshToken} />
           ) : null}
           <ProjectBrowser projectId={project.project_id} refreshToken={refreshToken} />
-          {parityLab ? <ProjectKnowledgePanel projectId={project.project_id} /> : null}
+          {parityLab ? <ProjectKnowledgePanel projectId={project.project_id} stale={stale || identityUnverified} /> : null}
           {parityLab || hasParityBench ? <ParityLabCliGuide projectId={project.project_id} /> : null}
         </div>
       )}
@@ -363,6 +407,7 @@ function ProjectResourceDetail({
   workId?: string;
   deliveryId?: string;
 }) {
+  const { state } = useLocation();
   const session = useSession();
   const parityLab = isParityLabProject(projectId);
   const projectQuery = useQuery<ProjectDetail>({
@@ -384,14 +429,14 @@ function ProjectResourceDetail({
           <h1>{parityLab ? PARITY_LAB_NAV_LABEL : '研究项目'}</h1>
           {project ? (
             <p className="hint">
-              <Link to={`/projects/${encodeURIComponent(project.project_id)}`}>{project.title}</Link>
+              <Link state={state} to={`/projects/${encodeURIComponent(project.project_id)}`}>{project.title}</Link>
               {' '}<VisibilityBadge visibility={project.visibility} />
             </p>
           ) : null}
         </div>
         <div className="cluster">
           <Link className="button button-small" to="/projects">全部项目</Link>
-          <Link className="button button-small" to={`/projects/${encodeURIComponent(projectId)}`}>
+          <Link className="button button-small" state={state} to={`/projects/${encodeURIComponent(projectId)}`}>
             {parityLab ? `返回 ${PARITY_LAB_NAV_LABEL}` : '返回项目'}
           </Link>
         </div>
@@ -452,7 +497,7 @@ export function MemberProjects() {
     return (
       <div className="section">
         <h1>研究项目</h1>
-        <WorkbenchAuthGate verifierOnly />
+        <MemberAuthGate verifierOnly surfaceLabel="研究项目" />
       </div>
     );
   }

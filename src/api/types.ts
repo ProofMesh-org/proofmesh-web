@@ -10,7 +10,7 @@
  * only render aggregates — see src/api/live.ts.
  */
 
-import type { LiveOnline, LiveOutcomes, LiveRuntime } from './live';
+import type { LiveOutcomes, LiveRoleCounts, LiveRuntime, LiveVerifiers } from './live';
 
 export type Json = Record<string, unknown>;
 
@@ -46,9 +46,11 @@ export interface HostHealth {
   role: string;
   roles: string[];
   member_id: string | null;
-  /** Planners may approve replan proposals (renamed from allow_agent_approve_replan). */
+  /** Whether named planners may create new tasks (operator kill-switch, C-010). */
+  planner_can_create_tasks?: boolean;
+  /** Human planners may approve replan proposals via Web Console. */
   planner_can_approve_replan?: boolean;
-  /** Legacy name kept by older Hosts during rolling upgrades. */
+  /** MCP autonomous replan approval is permanently `false` on v4.2+ Hosts (DEC-33 Option A). */
   allow_agent_approve_replan?: boolean;
   allow_planner_adopt?: boolean;
   planner_configures_exploration?: boolean;
@@ -70,7 +72,7 @@ export interface ModelCatalog {
   classification?: { model_id: string; canonical_model?: string; tier: string; source?: string; matched_by?: string };
 }
 
-export interface AdminModelTier { model_id: string; tier: string; aliases: string[] }
+export interface AdminModelTier { version: string; model_id: string; tier: string; aliases: string[] }
 export interface AdminModelTiersResponse { models: AdminModelTier[] }
 export interface AdminModelTierBody { tier: string; aliases: string[] }
 
@@ -203,15 +205,9 @@ export interface GithubAccount {
   roles: string[];
   work?: { solved?: WorkGroup; active?: WorkGroup };
   devices?: AccountDevice[];
+  /** Live internal contribution credits populated from `internal_score_events` (DEC-07 Option A; optional when empty/unavailable). */
   credits?: { main_site?: MainSiteCredits | null; internal?: InternalCredits | null } | null;
 }
-
-/** The four request bodies accepted by `POST /auth/github/account`. */
-export type GithubAccountCommand =
-  | Record<string, never>
-  | { token: string }
-  | { code: string; member_id: string; roles: string[] }
-  | { revoke_device: string | number };
 
 /** `GET /api/me/agents(?activity=1)` — parallel Prover instances of the caller.
  *  `solved_hour`, `access_id` and `online_count` are only filled with `activity`. */
@@ -281,62 +277,7 @@ export interface CreatedMemberPat extends MemberPatRecord {
   notice?: string;
 }
 
-/* --------------------------------- invites --------------------------------- */
-
-/** `POST /api/invites/redeem` */
-export interface RedeemInviteBody {
-  code: string;
-  member_id: string;
-  roles?: string[];
-}
-
-/** 201 response of `POST /api/invites/redeem`. */
-export interface RedeemResponse {
-  ok?: boolean;
-  /** Member token, shown once to the redeemer. Never log or persist it elsewhere. */
-  token: string;
-  token_id?: string | null;
-  token_hint?: string;
-  member_id: string;
-  role: string;
-  roles: string[];
-  invite_id?: string | null;
-  trusted_verifier?: boolean;
-  notice?: string | null;
-}
-
-/** `GET /api/admin/invites` — the list never contains the secret code. */
-export interface InviteRecord {
-  invite_id: string;
-  code_hint?: string;
-  role: string;
-  roles: string[];
-  max_uses: number;
-  uses_count: number;
-  expires_at: UnixSeconds | null;
-  created_by?: string | null;
-  created_at?: UnixSeconds;
-  revoked_at?: UnixSeconds | null;
-  note?: string | null;
-  active: boolean;
-}
-
-/** `POST /api/admin/invites` */
-export interface CreateInviteBody {
-  role: string;
-  roles: string[];
-  max_uses: number;
-  expires_hours: number;
-  note: string;
-}
-
-/** 201: the new invite record plus the one-time `code` and its join `url`. */
-export interface CreateInviteResult extends InviteRecord {
-  /** Invite code, shown once. */
-  code: string;
-  /** `/join#invite?code=…&scope=<role>` (relative to the Host origin). */
-  url: string;
-}
+/* --------------------------------- tokens ---------------------------------- */
 
 /** `GET /api/admin/tokens`. Static tokens have `token_id: null`; trust shows as the
  *  `trusted_verifier` role. Revoke/trust return the updated record. */
@@ -401,6 +342,7 @@ export interface TaskListItem {
   verified_leaves?: number;
   total_leaves?: number;
   needs_replan_nodes?: number;
+  pending_replan_proposals?: number;
   solvability?: Solvability | null;
   solvability_tags?: string[] | null;
   counts?: Record<string, number>;
@@ -438,6 +380,7 @@ export interface HypothesisChange {
 }
 
 export interface CountCounterexample {
+  version?: number;
   failure_id: number;
   disposition: 'PENDING' | 'CONFIRMED' | 'DISMISSED' | string;
   instance: string;
@@ -449,6 +392,7 @@ export interface CountCounterexample {
 }
 
 export interface NegativeCacheEntry {
+  version?: number;
   failure_class: string;
   strategy_fingerprint: string;
   [key: string]: unknown;
@@ -461,7 +405,21 @@ export type ModelTier = 'S' | 'A' | 'B' | 'C' | string;
 
 export type DispatchPauseCategory = 'MANUAL' | 'HARD_WALL' | 'DUPLICATE_LEMMA' | 'COMPUTE_WALL' | 'MISSING_IMPORT' | string;
 
+export interface NodeDetail {
+  task_id: string;
+  node_id: string;
+  version: number;
+  status: NodeStatus;
+  planner_guidance: string;
+  pause_reason: string;
+  pause_category: string;
+  imports: string[];
+  verified_body: string | null;
+  verified_helpers: string | null;
+}
+
 export interface NodeRow {
+  has_active_shared_children?: boolean;
   node_id: string;
   parent_node_id: string | null;
   status: NodeStatus;
@@ -479,6 +437,8 @@ export interface NodeRow {
   leaf_check?: string | null;
   /** Agent holding the lease (null unless LEASED). */
   claimed_by?: string | null;
+  /** Absent on older Hosts, null outside an active lease. */
+  lease_epoch?: number | null;
   contributor?: string | null;
   lease_expires_at?: UnixSeconds | null;
   model_id?: string | null;
@@ -486,6 +446,8 @@ export interface NodeRow {
   harness?: string | null;
   depends_on: string[];
   hypothesis_changes?: HypothesisChange[];
+  /** Current node version only. Older Hosts may omit both the flag and the legacy arrays. */
+  has_failure_history?: boolean | null;
   count_counterexamples?: CountCounterexample[];
   negative_cache?: NegativeCacheEntry[];
   planner_guidance?: string | null;
@@ -554,6 +516,10 @@ export interface TaskDetail extends TaskListItem {
   frozen_statement?: string;
   imports?: string[];
   merge_version?: number | null;
+  /** Server Unix timestamp for skew-adjusted lease countdowns (T04 C-009). */
+  server_time?: UnixSeconds;
+  /** Untrusted peer-data spotlighting delimiter for `recent_notes` (T04 C-011). */
+  untrusted_data_delimiter?: string;
   nodes: NodeRow[];
   shared_prelude?: string | null;
   pending_proposals?: ProposalRow[];
@@ -595,94 +561,20 @@ export interface TaskCredits {
   attribution_markdown: string;
 }
 
-/** `GET /api/tasks/{id}/merged` */
-export interface MergedProof {
-  status?: string;
-  merged_source?: string | null;
-  merge_error?: string | null;
-}
-
-/** `GET /api/tasks/{id}/verifications` */
-export interface VerificationRow {
-  run_id?: number | string;
-  node_id: string;
-  tier: string;
-  backend: string;
-  ok: boolean;
-  duration_ms: number;
-  peak_rss_mb?: number | null;
-  created_at?: UnixSeconds;
-}
-
-export interface TaskVerifications {
-  verifications: VerificationRow[];
-}
-
 /** `GET /api/tasks/{id}/notes` */
 export interface TaskNotesResponse {
   notes: TaskNote[];
-}
-
-/** `POST /api/tasks/{id}/notes` */
-export interface PostNoteBody {
-  /** `planner_broadcast` requires planner/admin. */
-  kind: string;
-  node_id: string | null;
-  content: string;
-}
-
-export interface PostNoteResult {
-  ok: boolean;
-  note_id: number | string;
-  note: TaskNote;
-}
-
-export interface ExplorationOrder {
-  work_id: number;
-  status: string;
-  node_id: string;
-  version: number;
-  direction: string;
-  delegated_by: string;
-  planner_agent: string;
-  assigned_to?: string | null;
-  operator?: string | null;
-  agent?: string | null;
-  epoch?: number;
-  minutes: number;
-  tokens_used: number;
-}
-
-export interface ExplorationEvent {
-  event_id: number;
-  work_id: number;
-  kind: string;
-  operator: string;
-  agent: string;
-  /** Untrusted agent-authored text: render as plain text only. */
-  content: string;
-  candidate_id?: number | null;
-  source_event?: number | null;
-  source_operator?: string | null;
-  source_agent?: string | null;
-  source_kind?: string | null;
-  source_content?: string | null;
-}
-
-/** `GET /api/tasks/{id}/explorations?work_id=&since_id=&limit=` */
-export interface ExplorationFeed {
-  orders: ExplorationOrder[];
-  events: ExplorationEvent[];
   untrusted_data_delimiter?: string;
+  latest_note_id?: number;
+  peer_policy?: string;
 }
 
-export type NodeAction = 'replan' | 'guidance' | 'release' | 'routing' | 'review-count-counterexample';
+export type NodeAction = 'guidance' | 'release' | 'routing' | 'review-count-counterexample';
 
 /** Bodies of `POST /api/tasks/{id}/nodes/{nid}/{action}`. */
 export interface NodeActionBodies {
-  replan: { reason?: string };
-  guidance: { guidance: string };
-  release: { reason?: string };
+  guidance: { guidance: string; expected: Pick<NodeDetail, 'version' | 'planner_guidance'> };
+  release: { reason?: string; expected_lease_epoch: number };
   /** `''`/null clears a field. */
   routing: { difficulty?: 'hard' | 'normal' | 'chore' | ''; min_tier?: ModelTier | '' | null; preferred_tier?: ModelTier | '' | null };
   'review-count-counterexample': { failure_id: number; decision: 'confirm' | 'dismiss'; review_note?: string };
@@ -690,7 +582,6 @@ export interface NodeActionBodies {
 
 /** Responses of the node actions. */
 export interface NodeActionResults {
-  replan: { node_id: string; status: NodeStatus; version: number; children?: string[] };
   guidance: { node_id: string; planner_guidance: string | null };
   release: { node_id: string; status: 'OPEN'; released: boolean; reason?: string | null };
   routing: { node_id: string; difficulty: string; min_tier: ModelTier | null; preferred_tier: ModelTier | null };
@@ -732,6 +623,7 @@ export interface TaskPolicyBody {
   co_planners?: string[];
   tags?: string[];
   expected_tags?: string[];
+  expected_co_planners?: string[];
   catalogue_paused?: boolean;
   exploration_enabled?: boolean;
   exploration_active_limit?: number;
@@ -744,7 +636,7 @@ export type TaskPolicyResult = Pick<
   'task_id' | 'module_name' | 'status' | 'backend' | 'owner_planner' | 'co_planners' | 'priority' | 'tags' | 'catalogue_paused' | 'dispatch_enabled'
 >;
 
-/** MCP `set_node_dispatch` arguments (task managers). `reason` is required when pausing. */
+/** Canonical MCP `update_node(action="dispatch")` arguments. `reason` is required when pausing. */
 export interface SetNodeDispatchArgs {
   task_id: string;
   node_ids: string[];
@@ -752,6 +644,7 @@ export interface SetNodeDispatchArgs {
   reason?: string;
   category?: DispatchPauseCategory;
   force_release?: boolean;
+  expected_lease_epoch?: number;
 }
 
 export interface SetNodeDispatchResult {
@@ -815,6 +708,7 @@ export interface WorkerHardwareFields {
 /** One verifier worker. Carries the raw `worker_id`: member/admin views only. */
 export interface PoolWorker extends WorkerHardwareFields {
   worker_id: string;
+  display_name?: string | null;
   status: string;
   backend?: string;
   member_id?: string | null;
@@ -838,6 +732,9 @@ export interface PoolWorker extends WorkerHardwareFields {
 /** `GET /api/verifiers` */
 export interface VerifierPool {
   verifier_mode: 'local' | 'remote' | string;
+  backend?: string;
+  online_workers?: number;
+  total_workers?: number;
   jobs: Record<string, number>;
   workers: PoolWorker[];
 }
@@ -849,46 +746,6 @@ export interface Leaderboard {
   members: CreditMember[];
   totals?: Record<string, number>;
   scoring_formula: string;
-}
-
-/** `GET /api/toolkit/search` entry (verified-lemma catalogue). */
-export interface ToolkitEntry {
-  id: string;
-  kind: string;
-  summary: string;
-  import?: string | null;
-  category?: string | null;
-  status?: string | null;
-  stage?: string | null;
-  importable_in_task?: boolean | null;
-  signature_index_ready?: boolean | null;
-  verifier_ready?: boolean | null;
-  verifier_ready_observed?: boolean | null;
-  reuse_mode?: string | null;
-  /** True when the Host trimmed the entry to fit the page budget. */
-  compacted?: boolean;
-  [key: string]: unknown;
-}
-
-export interface ToolkitSearchParams {
-  query: string;
-  limit?: number;
-  offset?: number;
-  only_importable?: boolean;
-  task_id?: string;
-}
-
-export interface ToolkitSearchResponse {
-  available: boolean;
-  schema_version?: number | string;
-  revision?: string | null;
-  source_repo?: string | null;
-  lean_toolchain?: string | null;
-  mathlib_rev?: string | null;
-  task_id?: string | null;
-  catalog_policy?: string;
-  entries: ToolkitEntry[];
-  next_offset: number | null;
 }
 
 /* ----------------------------------- MCP ----------------------------------- */
@@ -1029,6 +886,7 @@ export interface AdminWorker {
   cooldown_until?: UnixSeconds | null;
   cooldown_reason?: string | null;
   member_id?: string | null;
+  display_name?: string | null;
   advanced_admitted?: boolean | null;
   advanced_authorized?: boolean | null;
 }
@@ -1044,7 +902,14 @@ export interface GithubRequest extends GithubBinding {
   request_id?: string | number;
 }
 
+export interface GithubMemberPage {
+  members: GithubBinding[];
+  total: number;
+  admin_count: number;
+}
+
 export interface GithubReport {
+  member_search?: boolean;
   deadline?: UnixSeconds | null;
   requests: GithubRequest[];
   members: GithubBinding[];
@@ -1052,14 +917,57 @@ export interface GithubReport {
   audit: Array<{ at: UnixSeconds; actor: string; action: string; github_id: number; member_id: string }>;
 }
 
-/** `POST /api/admin/github` — approve/reject a binding request, unbind, etc. */
+/** `POST /api/admin/github` — update member roles or deactivate a member with optimistic `expected_roles` CAS. */
 export interface GithubAdminBody {
-  action: 'approve' | 'reject' | 'unbind' | 'set_roles' | string;
-  github_id?: number;
-  member_id?: string;
+  action: 'roles' | 'remove';
+  github_id: number;
   roles?: string[];
-  request_id?: string | number;
-  [key: string]: unknown;
+  expected_roles?: string[];
+}
+
+/** Online summary emitted by `pm-service::live::verifiers::project_admin_live` (integer `planners`/`provers`). */
+export interface AdminLiveOnline {
+  total_nodes?: number;
+  role_counts?: LiveRoleCounts;
+  planners?: number;
+  provers?: number;
+  verifiers?: LiveVerifiers;
+}
+
+export interface NodeAttribution {
+  node_id: string;
+  task_id: string;
+  status: NodeStatus;
+  difficulty: string;
+  contributor: string | null;
+  canonical_member: string | null;
+}
+
+export interface ContributorChange {
+  id: number;
+  actor: string;
+  old_contributor: string | null;
+  new_contributor: string;
+  reason: string;
+  at: UnixSeconds;
+}
+
+export interface AdminNodeDetail extends NodeAttribution {
+  history: ContributorChange[];
+}
+
+export interface ContributorCorrectionBody {
+  contributor: string;
+  reason: string;
+  /** Always compare the exact value displayed at confirmation, including null. */
+  expected_contributor: string | null;
+}
+
+export interface ContributorCorrectionResult extends NodeAttribution {
+  old_contributor: string | null;
+  new_contributor: string;
+  changed: boolean;
+  audit_id: number | null;
 }
 
 /** `GET /api/admin/overview` */
@@ -1067,7 +975,7 @@ export interface AdminOverview {
   config: AdminConfig;
   live: {
     runtime: LiveRuntime;
-    online: LiveOnline;
+    online: AdminLiveOnline;
     outcomes: LiveOutcomes & { pending_replan_proposals?: number };
     /** Admin view: alert messages may be shown here (admins see worker ids anyway). */
     alerts: Array<{ code: string; message: string; severity: string }>;
@@ -1086,47 +994,21 @@ export interface MaintenanceState {
   updated_at?: UnixSeconds | null;
 }
 
-/** `POST /api/admin/verifiers/cooldown` — `duration_seconds: null` lifts the cooldown.
- *  Returns the appended health event. */
-export interface CooldownBody {
-  worker_id: string;
-  duration_seconds: number | null;
-  reason: string;
-  scope?: 'worker' | 'member';
-}
-
-/** `GET /api/admin/verifiers/health-events?after=` (admin; raw worker ids). */
-export interface HealthEvent {
-  id: number;
-  worker_id: string;
-  at: UnixSeconds;
-  event: string;
-  level?: number | string | null;
-  reason?: string | null;
-  until?: UnixSeconds | null;
-  capability?: string | null;
-  [key: string]: unknown;
-}
-
-export interface HealthEventsResponse {
-  events: HealthEvent[];
-}
-
 /** `GET /api/admin/goldbach` — submission-gateway plan (admin). */
 export interface GoldbachPlan {
   account?: string | null;
   mode?: string;
-  submit_format?: 'source' | 'kproof' | string;
+  submit_format?: 'source' | string;
   candidates?: string[];
   [key: string]: unknown;
 }
 
-/** `GET /api/admin/goldbach/{gap}(?submit_format=source|kproof)` (admin). */
+/** `GET /api/admin/goldbach/{gap}(?submit_format=source)` (admin). */
 export interface GoldbachGap {
   task_id: string;
   account?: string | null;
   mode?: string;
-  submit_format?: 'source' | 'kproof' | string | null;
+  submit_format?: 'source' | string | null;
   backend?: string;
   module_name?: string;
   status?: string;
@@ -1139,7 +1021,6 @@ export interface GoldbachGap {
   /** Root node id. */
   root?: string | null;
   progress?: { verified_leaves?: number; total_leaves?: number; open_nodes?: number; leased_nodes?: number };
-  certificate_ready?: boolean;
   /** Submission source (when available). */
   source?: string | null;
   [key: string]: unknown;
@@ -1157,208 +1038,6 @@ export interface CataloguePolicyBody {
   priority?: number;
   tags?: string[];
   expected_tags?: string[];
-}
-
-/** `POST /api/admin/explorations/{work}/candidates/{candidate}/adopt` */
-export interface AdoptCandidateResult extends CommandResult {
-  adopted?: boolean;
-}
-
-/* -------------------------------- artifacts -------------------------------- */
-
-/** `GET /client-bundle.json` — optional client update manifest. */
-export interface ClientBundleManifest {
-  client_version?: string;
-  sha256?: string;
-  url?: string;
-  [key: string]: unknown;
-}
-
-/* ------------------------------ result patrol ------------------------------ */
-
-/** Impact class of a patrol candidate (issue #642), strongest first. */
-export type PatrolStatusClass =
-  | 'goldbach_proved'
-  | 'merged'
-  | 'preflight_passed'
-  | 'closed_subtree';
-
-/** Human review conclusion of a patrol candidate (issue #642 item 5). */
-export type PatrolReviewState =
-  | 'pending'
-  | 'reviewed'
-  | 'literature_covered'
-  | 'needs_recheck'
-  | 'hold_publication';
-
-/** One status transition kept in a candidate's change history. */
-export interface PatrolStatusChange {
-  status: string;
-  at: number;
-}
-
-/** `GET /api/patrol/candidates` row (issue #642 slice 3). */
-export interface PatrolCandidate {
-  task_id: string;
-  node_id: string;
-  status_class: PatrolStatusClass;
-  statement: string;
-  /** #687 contract: raw merged source never leaves the controlled routes. */
-  has_merged_source: boolean;
-  merge_version: number | null;
-  depends_on: string[];
-  first_seen_at: number;
-  last_seen_at: number;
-  seen_count: number;
-  status_history: PatrolStatusChange[];
-  review_state: PatrolReviewState;
-  review_note: string;
-  reviewed_at: number | null;
-}
-
-/** `GET /api/patrol/digest` payload. */
-export interface PatrolDigest {
-  counts: Record<PatrolReviewState, number>;
-  alerts: PatrolCandidate[];
-  upgrades: Array<{ task_id: string; node_id: string; from: string; to: string; at: number }>;
-}
-
-/** `POST /api/patrol/candidates/review` body and reply. */
-export interface PatrolReviewBody {
-  task_id: string;
-  node_id?: string;
-  state: PatrolReviewState;
-  note?: string;
-}
-
-export interface PatrolReviewResponse {
-  ok: boolean;
-  task_id: string;
-  node_id: string;
-  review_state: PatrolReviewState;
-  reviewed_at: number;
-}
-
-/** `POST /api/patrol/run` report. */
-export interface PatrolRunReport {
-  total: number;
-  new_candidates: PatrolCandidate[];
-  reappeared: number;
-  status_upgrades: Array<{ task_id: string; node_id: string; from: string; to: string }>;
-}
-
-/** #725 1B: server-controlled research project catalogue (read-only). */
-export interface ResearchProjectDirection {
-  id: string;
-  label: string;
-  description: string;
-}
-
-export interface ResearchProjectTaskBinding {
-  task_id: string;
-  node_scope: string[];
-  authorization_source: string;
-  allowed_work_types: string[];
-  max_concurrent: number;
-  enabled: boolean;
-}
-
-export interface ResearchProject {
-  project_id: string;
-  display_name: string;
-  status: 'active' | 'paused' | 'archived';
-  version: string;
-  summary: string;
-  directions: ResearchProjectDirection[];
-  maintainers: string[];
-  cost_hint: string;
-  acceptance: string[];
-  recent_results: string[];
-  binding_status: 'pending' | 'configured';
-  binding_note: string;
-  task_bindings: ResearchProjectTaskBinding[];
-  claimable_count: null;
-  work_count_status: 'not_evaluated';
-  scope_note: string;
-}
-
-export interface ResearchProjectCatalog {
-  schema_version: number;
-  read_only: boolean;
-  catalog_version: string[];
-  projects: ResearchProject[];
-}
-
-/* #725 B-batch E1/E2: server-side closeout delivery ledger.
- *
- * Mirrors the Host `research_closeout` domain types (engine PR #834). Review
- * actions and their status transitions are enforced by the Host; the web only
- * offers the actions the ledger's state machine permits.
- */
-export type CloseoutDeliveryStatus =
-  | 'delivered_pending_review'
-  | 'accepted'
-  | 'repair'
-  | 'disputed'
-  | 'retracted'
-  | string;
-
-export interface CloseoutDeliveryRecord {
-  delivery_id: number;
-  project_id: string;
-  task_id: string;
-  target_version: number;
-  direction: string;
-  direction_sha256?: string;
-  input_fingerprint: string;
-  attempt_purpose: string;
-  work_id: number;
-  member_id: string;
-  instance_id: string;
-  epoch: number;
-  event_ids: number[];
-  status: CloseoutDeliveryStatus;
-  review_version?: number;
-  created_at: number;
-  updated_at: number;
-  /** Optional server-computed flag indicating whether the caller may submit a review decision. */
-  can_review?: boolean;
-  /** Optional assigned reviewer member ID when the Host delegates review per delivery. */
-  assigned_reviewer?: string | null;
-}
-
-export interface CloseoutDeliveryEventRecord {
-  event_id: number;
-  delivery_id: number;
-  actor_member: string;
-  actor_role: string;
-  action: string;
-  note: string;
-  created_at: number;
-}
-
-export interface CloseoutDeliveryListResponse {
-  deliveries: CloseoutDeliveryRecord[];
-  scoped_to_member: boolean;
-  truncated?: boolean;
-  has_more?: boolean;
-  next_after_delivery_id?: number | null;
-}
-
-export type CloseoutDeliveryDecisionAction = 'accepted' | 'repair' | 'disputed' | 'retracted';
-
-export interface CloseoutDeliveryDecisionBody {
-  delivery_id: number;
-  epoch: number;
-  action: CloseoutDeliveryDecisionAction;
-  note?: string;
-  expected_review_version?: number;
-  expected_status?: string;
-}
-
-export interface CloseoutDeliveryDecisionResponse {
-  delivery: CloseoutDeliveryRecord;
-  events: CloseoutDeliveryEventRecord[];
 }
 
 /* v4 research projects (#878 / migration 0018): public read-only browsing & workbench actions. */

@@ -47,6 +47,7 @@ describe('resolveBootstrap', () => {
     });
     await expect(resolveBootstrap(client())).resolves.toEqual({
       github_enabled: true,
+      github_device_pat: true,
       github_username: null,
       github_bound: false,
       installer_origin: location.origin,
@@ -56,6 +57,26 @@ describe('resolveBootstrap', () => {
       metacognition: false,
     });
     expect(calls.map((call) => call.path)).toEqual(['/api/web/bootstrap', '/api/runtime', '/auth/github/session']);
+  });
+
+  it('propagates capabilities and project_api v4 when /api/runtime advertises projects', async () => {
+    mockHost({
+      '/api/web/bootstrap': { status: 404, body: {} },
+      '/api/runtime': {
+        body: {
+          github_login: false,
+          client_artifacts_hosted: false,
+          version: '4.2.1',
+          capabilities: ['projects', 'tasks'],
+        },
+      },
+    });
+    await expect(resolveBootstrap(client())).resolves.toMatchObject({
+      github_enabled: false,
+      version: '4.2.1',
+      capabilities: ['projects', 'tasks'],
+      project_api: 'v4',
+    });
   });
 
   it('skips /auth/github/session when /api/runtime reports GitHub login disabled', async () => {

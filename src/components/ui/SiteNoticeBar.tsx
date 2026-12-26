@@ -1,4 +1,12 @@
-import { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import {
+  NOTICE_LEVEL_LABEL,
+  activeNoticeQueue,
+  noticeKey,
+  noticeLevel,
+  noticePath,
+  useNoticeState,
+} from '@/core/notices';
 import { CloseIcon } from './Modal';
 
 export interface SiteNotice {
@@ -7,73 +15,63 @@ export interface SiteNotice {
   level?: string;
 }
 
-type NoticeLevel = 'info' | 'warning' | 'critical';
+/** Up to three unread notices as a compact layered stack. Only the front card
+ *  is interactive; reading or closing it surfaces the next unread notice. The
+ *  remaining queue is counted by the header bell instead of rendered inline. */
+export function SiteNoticeBar({ notices }: { notices: SiteNotice[] }) {
+  const location = useLocation();
+  const noticeState = useNoticeState();
+  const queue = activeNoticeQueue(notices, noticeState);
 
-const DEFAULT_STORAGE_KEY = 'proofmesh_dismissed_notices';
+  if (location.pathname === '/notices' || location.pathname.startsWith('/notices/')) return null;
+  if (queue.length === 0) return null;
 
-const LEVEL_LABEL: Record<NoticeLevel, string> = { info: '公告', warning: '注意', critical: '重要' };
-
-function noticeLevel(level: string | undefined): NoticeLevel {
-  switch ((level ?? '').toLowerCase()) {
-    case 'warning':
-    case 'warn':
-      return 'warning';
-    case 'critical':
-    case 'bad':
-    case 'error':
-      return 'critical';
-    default:
-      return 'info';
-  }
-}
-
-const noticeKey = (notice: SiteNotice) => (notice.id !== undefined ? `id:${notice.id}` : `body:${notice.body}`);
-
-function readDismissed(storageKey: string): string[] {
-  try {
-    const parsed: unknown = JSON.parse(window.sessionStorage.getItem(storageKey) ?? '[]');
-    return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : [];
-  } catch {
-    /* Storage disabled or corrupt: every notice is visible again. */
-    return [];
-  }
-}
-
-function writeDismissed(storageKey: string, keys: string[]) {
-  try {
-    window.sessionStorage.setItem(storageKey, JSON.stringify(keys));
-  } catch {
-    /* Storage disabled: dismissal lasts until the next reload only. */
-  }
-}
-
-/** Slim site-wide notice bars; each can be hidden for the rest of the browser session. */
-export function SiteNoticeBar({ notices, storageKey = DEFAULT_STORAGE_KEY }: { notices: SiteNotice[]; storageKey?: string }) {
-  const [dismissed, setDismissed] = useState<string[]>(() => readDismissed(storageKey));
-  const visible = notices.filter((notice) => notice.body.trim() && !dismissed.includes(noticeKey(notice)));
-  if (visible.length === 0) return null;
-
-  const dismiss = (key: string) => {
-    const next = [...dismissed.filter((value) => value !== key), key];
-    setDismissed(next);
-    writeDismissed(storageKey, next);
-  };
-
+  const layers = queue.slice(0, 3);
   return (
     <div className="notice-bars" role="region" aria-label="站点公告">
-      {visible.map((notice) => {
-        const key = noticeKey(notice);
-        const level = noticeLevel(notice.level);
-        return (
-          <div key={key} className="notice-bar" data-level={level}>
-            <span className="notice-bar-level">{LEVEL_LABEL[level]}</span>
-            <p className="notice-bar-body">{notice.body}</p>
-            <button type="button" className="notice-bar-close" aria-label="暂时隐藏此公告" onClick={() => dismiss(key)}>
-              <CloseIcon />
-            </button>
-          </div>
-        );
-      })}
+      <div className="notice-stack" data-count={layers.length}>
+        {layers.map((notice, depth) => {
+          const key = noticeKey(notice);
+          const level = noticeLevel(notice.level);
+          const label = NOTICE_LEVEL_LABEL[level];
+          const excerpt = notice.body.replace(/\s+/g, ' ').trim().slice(0, 40);
+          const front = depth === 0;
+          return (
+            <div
+              key={key}
+              className="notice-layer"
+              data-depth={depth}
+              aria-hidden={front ? undefined : true}
+            >
+              <div className="notice-bar" data-level={level}>
+                <span className="notice-bar-level">{label}</span>
+                <p className="notice-bar-body">{notice.body}</p>
+                {front ? (
+                  <>
+                    <Link
+                      className="notice-bar-more"
+                      to={noticePath(notice)}
+                      aria-label={`查看公告详情：${excerpt}`}
+                      onClick={() => noticeState.markRead(notice)}
+                    >
+                      查看
+                    </Link>
+                    <button
+                      type="button"
+                      className="notice-bar-close"
+                      aria-label={`关闭公告：${excerpt}`}
+                      title="关闭这条公告（以后不再显示）"
+                      onClick={() => noticeState.dismiss(notice)}
+                    >
+                      <CloseIcon />
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

@@ -23,9 +23,13 @@ server {
   root /srv/proofmesh-web/current;
   index index.html;
 
+  # Raise Nginx's 1 MiB default body limit to 4 MiB (matching /mcp);
+  # /api/ overrides to 16m (/api/tasks), while /v1/* and /auth/github/* cap at 64k.
+  client_max_body_size 4m;
+
   # Baseline hardening headers. nginx only inherits add_header directives from an
   # outer block while the inner level defines none, so the locations below that
-  # set Cache-Control repeat this block; keep the lists in sync. Deployments
+  # set Cache-Control or Allow repeat this block; keep the lists in sync. Deployments
   # pointing api_base at a remote origin must extend connect-src accordingly.
   add_header X-Content-Type-Options "nosniff" always;
   add_header X-Frame-Options "DENY" always;
@@ -41,10 +45,13 @@ server {
   location = / {
     rewrite ^ /index.html last;
   }
-  location ~ ^/(welcome|monitor|patrol|admin|live|status)/?$ {
+  location ~ ^/(welcome|monitor|admin|live|status)/?$ {
     rewrite ^ /index.html last;
   }
   location ~ ^/account(/tokens)?/?$ {
+    rewrite ^ /index.html last;
+  }
+  location ~ ^/notices(/[^/]+)?/?$ {
     rewrite ^ /index.html last;
   }
   location ~ ^/(workbench|tasks)(/[^/]+)?/?$ {
@@ -73,7 +80,8 @@ server {
     add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://github.com https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
   }
   location = /index.html {
-    add_header Cache-Control "no-store";
+    add_header Cache-Control "no-store" always;
+    add_header Vary "Accept" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
@@ -83,7 +91,7 @@ server {
   # Pre-paint bootstrap: never cached, so overrides/injections take effect on
   # the next paint; repeat the hardening block (nginx add_header inheritance).
   location = /bootstrap.js {
-    add_header Cache-Control "no-store";
+    add_header Cache-Control "no-store" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
@@ -91,27 +99,80 @@ server {
     add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://github.com https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
   }
 
+  # Never expose Host /metrics or loopback-only /internal/* endpoints publicly.
+  location = /metrics { return 404; }
+  location = /internal { return 404; }
+  location ^~ /internal/ { return 404; }
+
+  # Unified verifier worker-only listener (`pm-verifier-server` :8792; NEVER expose
+  # the internal listener). Nested regex inside `location ^~ /v1/` prevents top-level
+  # SPA regex capture and returns 404 for all internal /v1/* paths (/v1/enqueue*,
+  # /v1/status, /v1/stats, /v1/workers/unquarantine).
+  location = /v1 { return 404; }
+  location ^~ /v1/ {
+    location ~ ^/v1/(capacity|resource-claim|start|decline|claim|payload|runner-payload|renew|complete|enroll|draft/enroll|draft/plan)$ {
+      if ($request_method != POST) {
+        add_header Allow "POST" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://github.com https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+        return 405;
+      }
+      client_max_body_size 64k;
+      include snippets/proofmesh-verifier-worker.conf;
+    }
+    return 404;
+  }
+
   # Same-origin split on /auth/github/account:
-  #   GET  /auth/github/account → Web SPA page (also handles OAuth callback #welcome)
-  #   POST /auth/github/account → ProofMesh Host JSON account handler
+  #   GET (Accept: text/html) -> rewrite ^ /index.html last (inherits no-store + Vary: Accept + 5 headers)
+  #   POST or non-HTML GET    -> @proofmesh_host (64k cap, Cache-Control: no-store; pm-host emits Vary: Accept)
   location = /auth/github/account {
     error_page 418 = @proofmesh_host;
-    if ($request_method = POST) { return 418; }
-    try_files /index.html =404;
+    set $account_to_host 0;
+    if ($request_method != GET) { set $account_to_host 1; }
+    if ($http_accept !~* "text/html") { set $account_to_host 1; }
+    if ($account_to_host = 1) { return 418; }
+    rewrite ^ /index.html last;
   }
 
   location @proofmesh_host {
+    client_max_body_size 64k;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://github.com https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
     include snippets/proofmesh-host.conf;
   }
 
-  # Host surface, unchanged from the Engine deployment: REST, MCP, OAuth discovery,
-  # GitHub OAuth/session, installer scripts, member client archive/digest, and
-  # optional update manifest.
-  location ^~ /api/    { include snippets/proofmesh-host.conf; }
-  location = /mcp      { include snippets/proofmesh-host.conf; }
-  location ^~ /.well-known/oauth-protected-resource { include snippets/proofmesh-host.conf; }
-  location = /.well-known/oauth-authorization-server { include snippets/proofmesh-host.conf; }
-  location ^~ /auth/github/ { include snippets/proofmesh-host.conf; }
+  # Host surface mounted by pm-router: REST (/api/), MCP (/mcp), GitHub OAuth/session
+  # (/auth/github/), and installer redirects (/install.sh, /install.ps1).
+  # Retired OAuth discovery metadata and optional root client bundles are NOT proxied
+  # to pm-host; root client artifacts serve statically (or 404 via location /).
+  location ^~ /api/ {
+    client_max_body_size 16m;
+    include snippets/proofmesh-host.conf;
+  }
+  location = /mcp {
+    client_max_body_size 4m;
+    include snippets/proofmesh-host.conf;
+  }
+  location ^~ /auth/github/ {
+    client_max_body_size 64k;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://github.com https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+    include snippets/proofmesh-host.conf;
+  }
   # Serve the four hosted assets and their digests from the same Web release.
   location ^~ /client/v3/ {
     try_files $uri =404;
@@ -120,18 +181,28 @@ server {
       try_files $uri =404;
     }
   }
+  location = /client.pyz.sha256 { default_type text/plain; try_files $uri =404; }
   location = /install.sh   { include snippets/proofmesh-host.conf; }
   location = /install.ps1  { include snippets/proofmesh-host.conf; }
-  location ^~ /client.pyz  { include snippets/proofmesh-host.conf; }
-  location = /client-bundle.json { include snippets/proofmesh-host.conf; }
 
   # snippets/proofmesh-host.conf:
-  #   proxy_pass http://127.0.0.1:8765;
+  #   # Matches ProofMesh/deploy/pm-host.env.example & proofmesh-daemon (127.0.0.1:8788).
+  #   # (Bare `cargo run -p pm-host` defaults to 127.0.0.1:8787 to avoid colliding with systemd.)
+  #   proxy_pass http://127.0.0.1:8788;
   #   proxy_http_version 1.1;
   #   proxy_set_header Host $host;
   #   proxy_set_header X-Forwarded-For $remote_addr;
   #   proxy_set_header X-Forwarded-Proto $scheme;
   #   proxy_read_timeout 300s;   # draft verification can run for minutes (POST has no client timeout)
+
+  # snippets/proofmesh-verifier-worker.conf:
+  #   # Worker-only pm-verifier-server listener (:8792; NEVER point at the internal listener).
+  #   proxy_pass http://127.0.0.1:8792;
+  #   proxy_http_version 1.1;
+  #   proxy_set_header Host $host;
+  #   proxy_set_header X-Forwarded-For $remote_addr;
+  #   proxy_set_header X-Forwarded-Proto $scheme;
+  #   proxy_read_timeout 60s;    # exceeds /v1/resource-claim long-poll (25s) & worker timeout (40s)
 }
 
 # Non-root deployment example (vite --base=/team/): keep the Host/API routes
@@ -146,16 +217,28 @@ server {
 #   }
 #   location = /auth/github/account {
 #     error_page 418 = @proofmesh_host;
-#     if ($request_method = POST) { return 418; }
-#     root /srv/proofmesh-web/current;
-#     add_header Cache-Control "no-store" always;
-#     try_files /index.html =404;
+#     set $account_to_host 0;
+#     if ($request_method != GET) { set $account_to_host 1; }
+#     if ($http_accept !~* "text/html") { set $account_to_host 1; }
+#     if ($account_to_host = 1) { return 418; }
+#     rewrite ^ /team/index.html last;
 #   }
 #   location = /team/index.html {
 #     alias /srv/proofmesh-web/current/index.html;
 #     add_header Cache-Control "no-store" always;
+#     add_header Vary "Accept" always;
+#     add_header X-Content-Type-Options "nosniff" always;
+#     add_header X-Frame-Options "DENY" always;
+#     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+#     add_header Strict-Transport-Security "max-age=31536000" always;
+#     add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://github.com https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
 #   }
 #   location = /team/bootstrap.js {
 #     alias /srv/proofmesh-web/current/bootstrap.js;
 #     add_header Cache-Control "no-store" always;
+#     add_header X-Content-Type-Options "nosniff" always;
+#     add_header X-Frame-Options "DENY" always;
+#     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+#     add_header Strict-Transport-Security "max-age=31536000" always;
+#     add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://github.com https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
 #   }

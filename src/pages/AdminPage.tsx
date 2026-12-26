@@ -6,7 +6,7 @@
 
 import { Suspense, lazy, useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { hasVerifierPool, POLL_INTERVAL_MS } from '@/api/config';
+import { hasGoldbachAdmin, hasVerifierPool, POLL_INTERVAL_MS } from '@/api/config';
 import { errorMessage } from '@/api/client';
 import { commands, paths, reads } from '@/api/endpoints';
 import type { AdminOverview } from '@/api/types';
@@ -19,7 +19,7 @@ import { isMaintenanceError } from '@/core/retry';
 import { githubBindingState, useSession } from '@/core/session';
 import '@/styles/admin.css';
 
-export type AdminTabId = 'overview' | 'access' | 'config' | 'verifiers' | 'github' | 'goldbach' | 'models';
+export type AdminTabId = 'overview' | 'access' | 'config' | 'verifiers' | 'github' | 'goldbach' | 'attribution' | 'models';
 
 /* Administrative panels are intentionally split by tab: opening the console
  * should not download/parse every operator surface up front. */
@@ -30,6 +30,7 @@ const loadVerifiersTab = () => import('@/features/admin/VerifiersTab');
 const loadGithubTab = () => import('@/features/admin/GithubTab');
 const loadGoldbachTab = () => import('@/features/admin/GoldbachTab');
 const loadModelTiersTab = () => import('@/features/admin/ModelTiersTab');
+const loadAttributionTab = () => import('@/features/admin/AttributionTab');
 
 const OverviewTab = lazy(() => loadOverviewTab().then((module) => ({ default: module.OverviewTab })));
 const AccessTab = lazy(() => loadAccessTab().then((module) => ({ default: module.AccessTab })));
@@ -38,6 +39,7 @@ const VerifiersTab = lazy(() => loadVerifiersTab().then((module) => ({ default: 
 const GithubTab = lazy(() => loadGithubTab().then((module) => ({ default: module.GithubTab })));
 const GoldbachTab = lazy(() => loadGoldbachTab().then((module) => ({ default: module.GoldbachTab })));
 const ModelTiersTab = lazy(() => loadModelTiersTab().then((module) => ({ default: module.ModelTiersTab })));
+const AttributionTab = lazy(() => loadAttributionTab().then((module) => ({ default: module.AttributionTab })));
 
 const ADMIN_TAB_PREFETCH: Record<AdminTabId, () => Promise<unknown>> = {
   overview: loadOverviewTab,
@@ -47,13 +49,14 @@ const ADMIN_TAB_PREFETCH: Record<AdminTabId, () => Promise<unknown>> = {
   github: loadGithubTab,
   goldbach: loadGoldbachTab,
   models: loadModelTiersTab,
+  attribution: loadAttributionTab,
 };
 
 function prefetchAdminTab(tab: AdminTabId): void {
   void ADMIN_TAB_PREFETCH[tab]().catch(() => undefined);
 }
 
-const VALID_TABS: readonly AdminTabId[] = ['overview', 'access', 'config', 'verifiers', 'github', 'goldbach', 'models'];
+const VALID_TABS: readonly AdminTabId[] = ['overview', 'access', 'config', 'verifiers', 'github', 'goldbach', 'attribution', 'models'];
 
 function parseTab(raw: string | null): AdminTabId {
   return VALID_TABS.includes(raw as AdminTabId) ? (raw as AdminTabId) : 'overview';
@@ -79,7 +82,10 @@ export function AdminPage() {
   } = session;
   const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = parseTab(searchParams.get('tab'));
+  const requestedTab = parseTab(searchParams.get('tab'));
+  const showGoldbach = hasGoldbachAdmin(bootstrap);
+  const goldbachBlocked = requestedTab === 'goldbach' && !showGoldbach;
+  const activeTab: AdminTabId = goldbachBlocked ? 'overview' : requestedTab;
   const [exitingMaintenance, setExitingMaintenance] = useState(false);
 
   /* Brief grace window while /api/health resolves for a connected session, so
@@ -104,7 +110,7 @@ export function AdminPage() {
       const next = new URLSearchParams(prev);
       next.set('tab', tab);
       return next;
-    });
+    }, { replace: true });
   };
 
   const overviewQuery = useQuery<AdminOverview>({
@@ -168,7 +174,6 @@ export function AdminPage() {
   }
 
   const overview = overviewQuery.data;
-  const pendingGithubCount = overview?.github?.requests?.length ?? 0;
   const maintenanceGated = hostMaintenance || isMaintenanceError(overviewQuery.error);
   const maintenanceOn = Boolean(overview?.maintenance?.enabled) || maintenanceGated;
 
@@ -190,11 +195,12 @@ export function AdminPage() {
 
   const tabs: Array<SubTab<AdminTabId>> = [
     { id: 'overview', label: '总览与运维' },
-    { id: 'access', label: '邀请与令牌' },
+    { id: 'access', label: '成员令牌' },
     { id: 'config', label: '公告与设置' },
     { id: 'verifiers', label: '验证节点' },
-    { id: 'github', label: 'GitHub 团队', count: pendingGithubCount > 0 ? pendingGithubCount : undefined },
-    { id: 'goldbach', label: 'Goldbach 同步' },
+    { id: 'github', label: 'GitHub 团队' },
+    ...(showGoldbach ? [{ id: 'goldbach' as const, label: 'Goldbach 同步' }] : []),
+    { id: 'attribution', label: '归属更正' },
     { id: 'models', label: '模型目录' },
   ];
 
@@ -209,7 +215,9 @@ export function AdminPage() {
           {overview?.live?.runtime?.server_time ? (
             <span className="sync-status" data-state={overviewQuery.error ? 'stale' : 'live'}>
               <span className="pulse" aria-hidden="true" />
-              更新于 {formatClock(overview.live.runtime.server_time)}
+              {overviewQuery.error
+                ? '刷新失败，显示上次数据'
+                : `更新于 ${formatClock(overview.live.runtime.server_time)}`}
             </span>
           ) : null}
           <button
@@ -232,6 +240,12 @@ export function AdminPage() {
           onPrefetch={prefetchAdminTab}
         />
       </div>
+
+      {goldbachBlocked ? (
+        <p className="field-hint" role="status">
+          当前站点未启用 Goldbach 同步能力组，已返回总览页。
+        </p>
+      ) : null}
 
       {maintenanceGated ? (
         <section className="card admin-callout" role="status" aria-label="维护模式恢复">
@@ -283,10 +297,12 @@ export function AdminPage() {
                 onRefreshOverview={overviewQuery.refresh}
               />
             ) : activeTab === 'models' ? (
-              <ModelTiersTab />
-            ) : (
+              <ModelTiersTab key={authEpoch} />
+            ) : activeTab === 'goldbach' && showGoldbach ? (
               <GoldbachTab overview={overview} onRefreshOverview={overviewQuery.refresh} />
-            )}
+            ) : activeTab === 'attribution' ? (
+              <AttributionTab key={authEpoch} />
+            ) : null}
           </Suspense>
         </ErrorBoundary>
       </div>

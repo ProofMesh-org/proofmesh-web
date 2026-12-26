@@ -48,7 +48,7 @@
 
 .admin-gate h2 {
   color: var(--text);
-  font-size: 20px;
+  font-size: var(--fs-lg, 20px);
   font-weight: 600;
   letter-spacing: -0.015em;
 }
@@ -77,7 +77,7 @@
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
   background: var(--accent-soft);
-  font-size: 13.5px;
+  font-size: var(--fs-sm, 13px);
 }
 
 .admin-callout[data-tone='pit'] {
@@ -120,7 +120,7 @@
 
 .admin-secret-head strong {
   color: var(--text);
-  font-size: 14.5px;
+  font-size: var(--fs-body, 15px);
   font-weight: 600;
 }
 
@@ -150,7 +150,7 @@
 
 .admin-op-info strong {
   color: var(--text);
-  font-size: 14.5px;
+  font-size: var(--fs-body, 15px);
   font-weight: 600;
 }
 
@@ -182,7 +182,7 @@
 .admin-filter-summary {
   margin-left: auto;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm, 13px);
   font-variant-numeric: tabular-nums;
 }
 
@@ -228,14 +228,14 @@
 .admin-setting-head label,
 .admin-setting-title {
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-body, 15px);
   font-weight: 600;
 }
 
 .admin-setting-key {
   color: var(--subtle);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-xs, 12px);
 }
 
 .admin-setting-meta {
@@ -244,7 +244,7 @@
   align-items: center;
   gap: 8px;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm, 13px);
   font-variant-numeric: tabular-nums;
 }
 
@@ -267,7 +267,7 @@
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--pit) 14%, transparent);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-sm, 13px);
 }
 
 /* Multi-line text & badges inside tables */
@@ -277,14 +277,6 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.55;
-}
-
-.admin-cell-sub {
-  display: block;
-  margin-top: 2px;
-  color: var(--subtle);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
 }
 
 .admin-cell-actions {
@@ -306,7 +298,7 @@
   background: none;
   color: var(--accent-text);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-sm, 13px);
   text-align: left;
   text-decoration: underline;
   text-decoration-color: var(--line-strong);
@@ -320,7 +312,7 @@
 
 .admin-mono-textarea {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-sm, 13px);
   line-height: 1.55;
 }
 
@@ -331,7 +323,7 @@
   align-items: center;
   gap: 7px;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-sm, 13px);
   white-space: nowrap;
 }
 
@@ -363,7 +355,7 @@
 .admin-details summary {
   cursor: pointer;
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-body, 15px);
   font-weight: 500;
   list-style: none;
   display: flex;
@@ -413,7 +405,7 @@
   align-items: center;
   gap: 8px;
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-body, 15px);
 }
 
 /* Responsive adjustments */
@@ -434,4 +426,64 @@
   .admin-cell-wrap {
     max-width: 240px;
   }
+}
+
+/* --------------------------- admin alert queue --------------------------- */
+
+.stat-unit {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: var(--fs-sm, 13px);
+  font-weight: 500;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.alert-severity {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  color: var(--accent-text);
+  font-size: var(--fs-xs, 12px);
+  font-weight: 650;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.alerts {
+  gap: 10px;
+}
+
+.alerts li {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.alerts li::before {
+  display: none;
+}
+
+.alerts li[data-severity='warning'] .alert-severity {
+  color: color-mix(in srgb, var(--pit) 82%, var(--text));
+  background: color-mix(in srgb, var(--pit) 7%, transparent);
+}
+
+.alerts li[data-severity='critical'] .alert-severity {
+  color: color-mix(in srgb, var(--pit) 72%, var(--text));
+  background: color-mix(in srgb, var(--pit) 12%, transparent);
+}
+
+.admin-alert-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }

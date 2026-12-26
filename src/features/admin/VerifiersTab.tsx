@@ -1,24 +1,21 @@
 /* Tab 4: 验证节点 (verifiers)
  *
- * Reads GET /api/verifiers (merged with overview.live.workers admin metadata)
- * and GET /api/admin/verifiers/health-events(?after=).
- * Supports setting or lifting worker/member cooldown via Modal -> POST /api/admin/verifiers/cooldown.
+ * Reads GET /api/verifiers (merged with overview.live.workers admin metadata).
+ * Legacy health-events stream & manual cooldown endpoints are retired in v4.
  */
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo } from 'react';
 import { errorMessage } from '@/api/client';
-import { commands, reads } from '@/api/endpoints';
+import { reads } from '@/api/endpoints';
 import type {
   AdminOverview,
   AdminWorker,
-  HealthEvent,
-  HealthEventsResponse,
   PoolWorker,
   VerifierPool,
   WorkerHardware,
   WorkerSelfcheck,
 } from '@/api/types';
-import { Badge, DataTable, Modal, useToast, type DataColumn } from '@/components/ui';
+import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { formatInteger } from '@/core/format';
 import { EMPTY_VERIFIER_POOL_HINT } from '@/core/verifierPool';
 import { useQuery } from '@/core/hooks';
@@ -26,7 +23,6 @@ import { useSession } from '@/core/session';
 import {
   formatHardwareSummary,
   formatTimestamp,
-  HEALTH_EVENT_LABELS,
   isCapabilityUnavailableError,
   workerSelfcheckSummary,
 } from './utils';
@@ -40,6 +36,7 @@ interface MergedWorker {
   quarantined?: boolean;
   quarantine_reason?: string | null;
   worker_id: string;
+  display_name: string | null;
   status: string;
   backend: string;
   member_id: string | null;
@@ -66,6 +63,7 @@ function mergeWorkers(poolWorkers: PoolWorker[] | undefined, adminWorkers: Admin
     adminById.set(w.worker_id, w);
     byId.set(w.worker_id, {
       worker_id: w.worker_id,
+      display_name: w.display_name?.trim() || null,
       status: w.status ?? 'UNKNOWN',
       backend: '—',
       member_id: w.member_id ?? null,
@@ -105,6 +103,9 @@ function mergeWorkers(poolWorkers: PoolWorker[] | undefined, adminWorkers: Admin
     const trusted_dispatch = quarantined ? false : (existing?.trusted_dispatch ?? w.trusted_dispatch);
     byId.set(w.worker_id, {
       worker_id: w.worker_id,
+      display_name: w.display_name === undefined
+        ? (existing?.display_name ?? null)
+        : (w.display_name?.trim() || null),
       status,
       backend: w.backend ?? existing?.backend ?? '—',
       member_id: w.member_id ?? existing?.member_id ?? null,
@@ -141,12 +142,6 @@ function isCooling(worker: MergedWorker): boolean {
   return false;
 }
 
-function eventTone(eventName: string): 'flesh' | 'skin' | 'pit' | 'muted' {
-  if (eventName.includes('CLEARED') || eventName.includes('PASSED')) return 'flesh';
-  if (eventName.includes('COOLDOWN') || eventName.includes('FAILED') || eventName.includes('TIMEOUT')) return 'pit';
-  return 'muted';
-}
-
 export interface VerifiersTabProps {
   overview: AdminOverview | null;
   onRefreshOverview: () => void;
@@ -154,26 +149,10 @@ export interface VerifiersTabProps {
 
 export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps) {
   const { client, authEpoch } = useSession();
-  const toast = useToast();
-
-  const [afterCursor, setAfterCursor] = useState<number | undefined>(undefined);
-
-  /* Cooldown modal state */
-  const [modalWorker, setModalWorker] = useState<MergedWorker | null>(null);
-  const [cooldownScope, setCooldownScope] = useState<'worker' | 'member'>('worker');
-  const [cooldownSeconds, setCooldownSeconds] = useState('600');
-  const [cooldownReason, setCooldownReason] = useState('');
-  const [cooldownBusy, setCooldownBusy] = useState(false);
-  const [cooldownError, setCooldownError] = useState('');
 
   const verifiersQuery = useQuery<VerifierPool>({
     key: `admin-verifiers:${authEpoch}`,
     fetcher: (signal) => reads.verifiers(client, signal),
-  });
-
-  const eventsQuery = useQuery<HealthEventsResponse>({
-    key: `admin-health-events:${authEpoch}:${afterCursor ?? 'all'}`,
-    fetcher: (signal) => reads.healthEvents(client, afterCursor, signal),
   });
 
   const workers = useMemo(
@@ -181,81 +160,8 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
     [verifiersQuery.data?.workers, overview?.live?.workers],
   );
 
-  const events = useMemo(
-    () => [...(eventsQuery.data?.events ?? [])].sort((a, b) => b.id - a.id),
-    [eventsQuery.data?.events],
-  );
-
-  const latestEventId = useMemo(
-    () => (eventsQuery.data?.events ?? []).reduce((max, item) => Math.max(max, item.id), afterCursor ?? 0),
-    [eventsQuery.data?.events, afterCursor],
-  );
-  const healthEventsRetired = isCapabilityUnavailableError(eventsQuery.error) && !verifiersQuery.error;
-
-  const openCooldownModal = (worker: MergedWorker) => {
-    const cooling = isCooling(worker);
-    setModalWorker(worker);
-    setCooldownScope('worker');
-    setCooldownSeconds('600');
-    setCooldownReason(cooling ? '解除冷静' : '');
-    setCooldownError('');
-  };
-
-  const closeCooldownModal = () => {
-    if (cooldownBusy) return;
-    setModalWorker(null);
-    setCooldownError('');
-  };
-
-  const submitCooldown = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!modalWorker || cooldownBusy) return;
-    setCooldownError('');
-    const cooling = isCooling(modalWorker);
-    const trimmedReason = cooldownReason.trim();
-    if (!trimmedReason) {
-      setCooldownError('请填写操作原因。');
-      return;
-    }
-    let durationSeconds: number | null = null;
-    if (!cooling) {
-      const parsed = Number(cooldownSeconds);
-      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 30 * 86400) {
-        setCooldownError('冷静时长须为 1 至 2592000 秒之间的整数。');
-        return;
-      }
-      durationSeconds = parsed;
-    }
-    setCooldownBusy(true);
-    try {
-      await commands.cooldownWorker(client, {
-        worker_id: modalWorker.worker_id,
-        duration_seconds: durationSeconds,
-        reason: trimmedReason,
-        scope: cooldownScope,
-      });
-      toast.show(
-        cooling
-          ? `已解除 ${modalWorker.worker_id} 的冷静期`
-          : `已为 ${modalWorker.worker_id} 设置 ${durationSeconds} 秒冷静期`,
-        { tone: 'success' },
-      );
-      setModalWorker(null);
-      verifiersQuery.refresh();
-      eventsQuery.refresh();
-      onRefreshOverview();
-    } catch (err) {
-      const msg = errorMessage(err);
-      setCooldownError(msg);
-      toast.show(`更新冷静期失败：${msg}`, { tone: 'error' });
-    } finally {
-      setCooldownBusy(false);
-    }
-  };
-
   const refreshAll = () => {
     verifiersQuery.refresh();
-    eventsQuery.refresh();
     onRefreshOverview();
   };
 
@@ -264,7 +170,7 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
       key: 'worker_id',
       header: '节点名称',
       mono: true,
-      sortValue: (row) => row.worker_id,
+      sortValue: (row) => row.display_name?.trim() || row.worker_id || '—',
       render: (row) => {
         const online = row.status === 'ONLINE';
         const cooling = isCooling(row);
@@ -277,9 +183,10 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
                 data-cooldown={cooling ? 'true' : undefined}
                 aria-hidden="true"
               />
-              {row.worker_id}
+              <bdi dir="auto">{row.display_name || row.worker_id}</bdi>
             </span>
-            {row.member_id ? <span className="admin-cell-sub">成员 {row.member_id}</span> : null}
+            {row.display_name ? <span className="admin-cell-sub">节点 ID <bdi dir="ltr">{row.worker_id}</bdi></span> : null}
+            {row.member_id ? <span className="admin-cell-sub">成员 <bdi dir="auto">{row.member_id}</bdi></span> : null}
           </div>
         );
       },
@@ -377,80 +284,11 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
         );
       },
     },
-    ...(healthEventsRetired
-      ? []
-      : [
-          {
-            key: 'actions',
-            header: '操作',
-            render: (row: MergedWorker) => {
-              const cooling = isCooling(row);
-              return (
-                <button
-                  type="button"
-                  className={`button button-small ${cooling ? 'button-primary' : 'button-quiet'}`}
-                  onClick={() => openCooldownModal(row)}
-                >
-                  {cooling ? '解除冷静期' : '设置冷静期'}
-                </button>
-              );
-            },
-          },
-        ]),
-  ];
-
-  const eventColumns: Array<DataColumn<HealthEvent>> = [
-    { key: 'id', header: 'ID', mono: true, sortValue: (row) => row.id, render: (row) => `#${row.id}` },
-    { key: 'worker_id', header: '节点', mono: true, sortValue: (row) => row.worker_id, render: (row) => row.worker_id },
-    {
-      key: 'event',
-      header: '事件类型',
-      sortValue: (row) => row.event,
-      render: (row) => (
-        <div className="admin-badge-list">
-          <Badge tone={eventTone(row.event)}>{HEALTH_EVENT_LABELS[row.event] ?? row.event}</Badge>
-          {row.capability ? <Badge tone="muted">{row.capability}</Badge> : null}
-        </div>
-      ),
-    },
-    {
-      key: 'reason',
-      header: '原因与详情',
-      render: (row) => {
-        const untilRaw =
-          typeof row.until === 'number'
-            ? row.until
-            : typeof (row as Record<string, unknown>).cooldown_until === 'number'
-              ? ((row as Record<string, unknown>).cooldown_until as number)
-              : null;
-        const scopeRaw = typeof (row as Record<string, unknown>).scope === 'string'
-          ? String((row as Record<string, unknown>).scope)
-          : null;
-        return (
-          <div className="admin-cell-wrap">
-            <span>{row.reason || '—'}</span>
-            {untilRaw || scopeRaw ? (
-              <span className="admin-cell-sub">
-                {scopeRaw ? `范围 ${scopeRaw}` : ''}
-                {scopeRaw && untilRaw ? ' · ' : ''}
-                {untilRaw ? `冷静至 ${formatTimestamp(untilRaw)}` : ''}
-              </span>
-            ) : null}
-          </div>
-        );
-      },
-    },
-    {
-      key: 'at',
-      header: '时间',
-      mono: true,
-      sortValue: (row) => row.at,
-      render: (row) => formatTimestamp(row.at),
-    },
   ];
 
   const jobs = verifiersQuery.data?.jobs ?? {};
-  const onlineCount = workers.filter((w) => w.status === 'ONLINE').length;
+  const onlineCount = verifiersQuery.data?.online_workers ?? workers.filter((w) => w.status === 'ONLINE').length;
+  const totalCount = verifiersQuery.data?.total_workers ?? workers.length;
   const coolingCount = workers.filter((w) => isCooling(w)).length;
 
   return (
@@ -470,9 +308,9 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
             <dt>在线 / 总节点</dt>
             <dd>
               <span className="stat-value">
-                {workers.length ? `${formatInteger(onlineCount)} / ${formatInteger(workers.length)}` : '—'}
+                {totalCount > 0 ? `${formatInteger(onlineCount)} / ${formatInteger(totalCount)}` : '—'}
               </span>
-              {workers.length > 0 && <small>冷静期 {formatInteger(coolingCount)} 个</small>}
+              {totalCount > 0 && <small>冷静期 {formatInteger(coolingCount)} 个</small>}
             </dd>
           </div>
           <div className="stat">
@@ -512,7 +350,7 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
               label="已登记验证节点"
               searchable
               searchPlaceholder="按节点名或成员筛选…"
-              searchText={(row) => `${row.worker_id} ${row.member_id ?? ''} ${row.status} ${row.backend}`}
+              searchText={(row) => `${row.display_name ?? ''} ${row.worker_id} ${row.member_id ?? ''} ${row.status} ${row.backend}`}
               loading={verifiersQuery.loading && !verifiersQuery.data && workers.length === 0}
               empty={workers.length === 0 ? EMPTY_VERIFIER_POOL_HINT : undefined}
               pageSize={20}
@@ -520,156 +358,6 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
           )}
         </div>
       </section>
-
-      <section className="card" aria-labelledby="admin-health-events-heading">
-        <div className="card-head">
-          <h2 id="admin-health-events-heading">验证节点健康事件流</h2>
-          <div className="cluster">
-            {afterCursor !== undefined ? (
-              <button
-                type="button"
-                className="button button-small button-quiet"
-                onClick={() => setAfterCursor(undefined)}
-              >
-                显示全部
-              </button>
-            ) : latestEventId > 0 ? (
-              <button
-                type="button"
-                className="button button-small button-quiet"
-                onClick={() => setAfterCursor(latestEventId)}
-              >
-                仅拉取 #{latestEventId} 之后
-              </button>
-            ) : null}
-            <button type="button" className="button button-small button-quiet" onClick={eventsQuery.refresh}>
-              刷新事件
-            </button>
-          </div>
-        </div>
-        {eventsQuery.error ? (
-          healthEventsRetired ? (
-            <p className="hint">当前 Host 已停用节点健康事件流与冷静期接口。</p>
-          ) : (
-            <p className="field-error" role="alert">
-              {isCapabilityUnavailableError(eventsQuery.error)
-                ? '当前 Host 未启用验证池能力组（verifiers，健康事件接口返回 404），请检查 PROOFMESH_CAPABILITIES 配置。'
-                : `读取健康事件失败：${errorMessage(eventsQuery.error)}`}
-            </p>
-          )
-        ) : (
-          <DataTable
-            rows={events}
-            columns={eventColumns}
-            rowKey={(row) => String(row.id)}
-            label="验证节点健康事件"
-            searchable
-            searchPlaceholder="按节点名、事件类型或原因搜索…"
-            searchText={(row) => `${row.worker_id} ${row.event} ${HEALTH_EVENT_LABELS[row.event] ?? ''} ${row.reason ?? ''}`}
-            loading={eventsQuery.loading && !eventsQuery.data}
-            empty={afterCursor !== undefined ? `事件 #${afterCursor} 之后暂无新记录` : '暂无健康事件记录'}
-            pageSize={20}
-          />
-        )}
-      </section>
-
-      {/* Cooldown Modal */}
-      <Modal
-        open={Boolean(modalWorker)}
-        onClose={closeCooldownModal}
-        title={modalWorker && isCooling(modalWorker) ? `解除冷静期 · ${modalWorker.worker_id}` : `设置冷静期 · ${modalWorker?.worker_id ?? ''}`}
-        size="sm"
-        footer={
-          <>
-            <button type="button" className="button button-small button-quiet" disabled={cooldownBusy} onClick={closeCooldownModal}>
-              取消
-            </button>
-            <button
-              type="submit"
-              form="admin-cooldown-form"
-              className={`button button-small ${modalWorker && isCooling(modalWorker) ? 'button-primary' : 'button-danger'}`}
-              disabled={cooldownBusy}
-            >
-              {cooldownBusy ? '提交中…' : modalWorker && isCooling(modalWorker) ? '确认解除' : '确认设置冷静期'}
-            </button>
-          </>
-        }
-      >
-        {modalWorker ? (
-          <form id="admin-cooldown-form" className="stack" onSubmit={(event) => void submitCooldown(event)}>
-            <dl className="kv">
-              <dt>目标节点</dt>
-              <dd>{modalWorker.worker_id}</dd>
-              {modalWorker.member_id ? (
-                <>
-                  <dt>所属成员</dt>
-                  <dd>{modalWorker.member_id}</dd>
-                </>
-              ) : null}
-              {isCooling(modalWorker) && modalWorker.cooldown_until ? (
-                <>
-                  <dt>当前冷静至</dt>
-                  <dd>{formatTimestamp(modalWorker.cooldown_until)}</dd>
-                </>
-              ) : null}
-            </dl>
-
-            <label className="field">
-              <span className="field-label">作用范围</span>
-              <select
-                className="select"
-                value={cooldownScope}
-                disabled={cooldownBusy}
-                onChange={(event) => setCooldownScope(event.target.value as 'worker' | 'member')}
-              >
-                <option value="worker">worker（仅此验证节点）</option>
-                <option value="member">member（该成员名下所有节点）</option>
-              </select>
-            </label>
-
-            {!isCooling(modalWorker) ? (
-              <div className="field">
-                <label htmlFor="admin-cooldown-seconds" className="field-label">
-                  冷静时长（秒）
-                </label>
-                <input
-                  id="admin-cooldown-seconds"
-                  type="number"
-                  className="input"
-                  min={1}
-                  max={30 * 86400}
-                  step={1}
-                  required
-                  disabled={cooldownBusy}
-                  value={cooldownSeconds}
-                  onChange={(event) => setCooldownSeconds(event.target.value)}
-                />
-                <span className="field-hint">常用：300（5 分钟）、600（10 分钟）、3600（1 小时）。</span>
-              </div>
-            ) : null}
-
-            <label className="field">
-              <span className="field-label">操作原因</span>
-              <input
-                type="text"
-                className="input"
-                maxLength={512}
-                required
-                placeholder={isCooling(modalWorker) ? '例如：环境已修复' : '例如：编译环境异常'}
-                disabled={cooldownBusy}
-                value={cooldownReason}
-                onChange={(event) => setCooldownReason(event.target.value)}
-              />
-            </label>
-
-            {cooldownError ? (
-              <p className="field-error" role="alert">
-                {cooldownError}
-              </p>
-            ) : null}
-          </form>
-        ) : null}
-      </Modal>
     </div>
   );
 }

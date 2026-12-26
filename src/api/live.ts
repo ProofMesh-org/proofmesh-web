@@ -6,10 +6,9 @@
  * lists and free-text alert messages that embed worker or member names. Those
  * fields are intentionally NOT declared here, so public views cannot render
  * them by accident: alerts are shown by `code` only, verifier rows are
- * aggregated. Member names that the Host publishes on its own public
- * leaderboard (`leaderboards.members[].member`) are declared because the
- * leaderboard is a public ranking. Everything is optional because a protected
- * Host may return a redacted public snapshot.
+ * aggregated. Named contributions are available only in a full snapshot.
+ * Public views use the model and harness aggregates, even on older Hosts
+ * that still include member rows in a public snapshot.
  */
 
 export interface LiveRoleCounts {
@@ -129,7 +128,7 @@ export interface LiveTaskRow {
   solvability_tags?: string[] | null;
 }
 
-/** Public leaderboard row (the Host publishes member handles in this ranking). */
+/** Member row from a full snapshot. Public snapshots may return an empty array. */
 export interface LiveLeaderboardMember {
   member: string;
   online?: boolean;

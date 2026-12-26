@@ -5,6 +5,7 @@
  */
 
 import { useId, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { hasVerifierPool } from '@/api/config';
 import { useSession } from '@/core/session';
 import type {
@@ -18,10 +19,19 @@ import {
   formatDuration,
   formatInteger,
   formatMillis,
+  formatRunsHint,
+  NOT_REPORTED,
 } from '@/core/format';
 import { VerifierCapacityTable } from '@/components/VerifierCapacityTable';
 import { verifierPoolStats } from '@/core/verifierPool';
 import { PassRateValue } from '@/components/PassRateValue';
+import {
+  alertAction,
+  alertLabel,
+  alertSeverity,
+  ALERT_SEVERITY_LABEL,
+  sortAlerts,
+} from '@/core/alerts';
 import { TASK_STATUS } from './types';
 
 export function OverviewTab({ snapshot }: { snapshot: LiveSnapshot }) {
@@ -43,62 +53,72 @@ export function OverviewTab({ snapshot }: { snapshot: LiveSnapshot }) {
 
   return (
     <div className="monitor-grid">
+      <PriorityAlerts alerts={snapshot.alerts ?? []} needsReplan={outcomes?.needs_replan_nodes} />
+
       <Panel title="在线" wide>
         <dl className="stats">
-          <Stat label="在线参与" value={formatInteger(online?.total_nodes)} hint={`近 ${windowMinutes} 分钟`} emphasis />
+          <Stat label="在线节点" value={formatInteger(online?.total_nodes)} unit="个" hint={`近 ${windowMinutes} 分钟活跃`} emphasis />
           <Stat
             label="Prover"
             value={formatInteger(roles?.prover)}
-            hint={`领取中 ${formatInteger(online?.provers?.active_leased_nodes)} 个节点`}
+            unit="个"
+            hint={`正在证明 ${withUnit(formatInteger(online?.provers?.active_leased_nodes), '个节点')}`}
           />
-          {showPool && !poolStats.empty && <Stat label="Verifier" value={formatInteger(roles?.verifier)} />}
-          <Stat label="Planner" value={formatInteger(roles?.planner)} />
-          <Stat label="Researcher" value={formatInteger(roles?.researcher)} />
+          {showPool && !poolStats.empty && <Stat label="Verifier" value={formatInteger(roles?.verifier)} unit="个" />}
+          <Stat label="Planner" value={formatInteger(roles?.planner)} unit="个" />
+          <Stat label="Researcher" value={formatInteger(roles?.researcher)} unit="个" />
         </dl>
       </Panel>
 
-      <Panel title="任务">
+      <Panel title="任务" meta="当前快照">
         <dl className="stats">
-          <Stat label="任务总数" value={formatInteger(outcomes?.tasks_total)} />
-          <Stat label="进行中" value={formatInteger(outcomes?.tasks_active)} />
-          <Stat label={complete ? "已合并" : "累计合并"} value={formatInteger(merged)} />
+          <Stat label="任务总数" value={formatInteger(outcomes?.tasks_total)} unit="项" />
+          <Stat label="进行中" value={formatInteger(outcomes?.tasks_active)} unit="项" />
+          <Stat label={complete ? "已合并" : "累计合并"} value={formatInteger(merged)} unit="项" />
           <Stat
             label="待认领节点"
             value={formatInteger(outcomes?.open_nodes)}
-            hint={`已领取 ${formatInteger(outcomes?.leased_nodes)}`}
+            unit="个"
+            hint={`已认领 ${withUnit(formatInteger(outcomes?.leased_nodes), '个')}`}
           />
         </dl>
         <TaskStatusBar counts={counts} partial={!complete} />
       </Panel>
 
-      <Panel title="成果">
+      <Panel title="成果" meta="累计">
         <dl className="stats">
-          <Stat label="已验证叶子" value={formatInteger(outcomes?.verified_leaves)} />
-          <Stat label="采纳拆分" value={formatInteger(outcomes?.accepted_decompositions)} />
+          <Stat label="已验证叶子" value={formatInteger(outcomes?.verified_leaves)} unit="个" />
+          <Stat label="采纳拆分" value={formatInteger(outcomes?.accepted_decompositions)} unit="次" />
           <Stat
             label="验证代码"
-            value={outcomes?.verified_lines == null ? '—' : (
+            value={outcomes?.verified_lines == null ? NOT_REPORTED : (
               <span className="verified-lines">{formatCompact(outcomes.verified_lines)}<small>行</small></span>
             )}
           />
-          <Stat label="协助交接" value={formatInteger(outcomes?.assisted_handoffs)} />
+          <Stat label="协助交接" value={formatInteger(outcomes?.assisted_handoffs)} unit="次" />
         </dl>
       </Panel>
 
-      <Panel title="验证集群" wide>
+      <Panel title="验证集群" meta="当前容量" wide>
         {showPool ? <>
           <dl className="stats">
             <Stat
               label="验证通过率"
               value={<PassRateValue value={runtime?.verify_pass_rate_pct} />}
-              hint={`${formatInteger(runtime?.verify_runs_passed)} / ${formatInteger(runtime?.verify_runs_total)} 次`}
+              hint={formatRunsHint(runtime?.verify_runs_passed, runtime?.verify_runs_total)}
             />
-            <Stat label="在线 Worker" value={poolStats.online} hint={poolStats.registration} />
+            <Stat
+              label="在线 Worker"
+              value={poolStats.online}
+              unit={poolStats.empty ? undefined : '个'}
+              hint={poolStats.registration}
+            />
             <Stat label="槽位占用" value={poolStats.slots} />
             <Stat
               label="排队任务"
               value={formatInteger(verifiers?.queued?.count)}
-              hint={`等待 p95 ${formatMillis(verifiers?.queue_wait_ms?.p95)}`}
+              unit="个"
+              hint={`P95 等待 ${formatMillis(verifiers?.queue_wait_ms?.p95)}`}
             />
           </dl>
           <div className="verifier-detail">
@@ -108,9 +128,9 @@ export function OverviewTab({ snapshot }: { snapshot: LiveSnapshot }) {
         </> : <p className="hint">当前站点暂未提供独立验证节点的在线和队列统计。</p>}
       </Panel>
 
-      <Panel title="运行">
-        <dl className="stats">
-          <Stat label="Host 版本" value={runtime?.version ? `v${runtime.version}` : '—'} />
+      <Panel title="运行" meta="本次实例">
+        <dl className="stats runtime-stats">
+          <Stat label="Host 版本" value={runtime?.version ? `v${runtime.version}` : NOT_REPORTED} />
           <Stat label="本次运行" value={formatDuration(runtime?.uptime_seconds)} />
           <Stat label="累计编译" value={formatDuration(runtime?.total_compile_seconds)} />
           <Stat
@@ -119,25 +139,39 @@ export function OverviewTab({ snapshot }: { snapshot: LiveSnapshot }) {
               typeof runtime?.total_active_minutes === 'number' ? runtime.total_active_minutes * 60 : null,
             )}
           />
-          <Stat label="自报 Token" value={formatCompact(snapshot.tokens?.self_reported_total)} />
+          <Stat label="自报 Token" value={formatCompact(snapshot.tokens?.self_reported_total)} hint="模型自报，未核验" />
         </dl>
-      </Panel>
-
-      <Panel title="提醒">
-        <AlertList alerts={snapshot.alerts ?? []} needsReplan={outcomes?.needs_replan_nodes} />
       </Panel>
     </div>
   );
 }
 
-function Panel({ title, wide = false, children }: { title: string; wide?: boolean; children: ReactNode }) {
+function Panel({
+  title,
+  meta,
+  wide = false,
+  children,
+}: {
+  title: string;
+  meta?: string;
+  wide?: boolean;
+  children: ReactNode;
+}) {
   const headingId = useId();
   return (
     <section className={wide ? 'card panel panel-wide' : 'card panel'} aria-labelledby={headingId}>
-      <h2 id={headingId}>{title}</h2>
+      <div className="panel-heading">
+        <h2 id={headingId}>{title}</h2>
+        {meta ? <span className="panel-meta">{meta}</span> : null}
+      </div>
       {children}
     </section>
   );
+}
+
+/** Appends a unit only when the metric was actually reported. */
+function withUnit(value: string, unit: string): string {
+  return value === NOT_REPORTED ? value : `${value} ${unit}`;
 }
 
 function Stat({
@@ -145,17 +179,20 @@ function Stat({
   value,
   hint,
   emphasis = false,
+  unit,
 }: {
   label: string;
   value: ReactNode;
   hint?: string;
   emphasis?: boolean;
+  unit?: string;
 }) {
+  const unitNode = unit && value !== NOT_REPORTED ? <span className="stat-unit">{unit}</span> : null;
   return (
     <div className={emphasis ? 'stat stat-emphasis' : 'stat'}>
       <dt>{label}</dt>
       <dd>
-        <span className="stat-value">{value}</span>
+        <span className="stat-value">{value}{unitNode}</span>
         {hint ? <small>{hint}</small> : null}
       </dd>
     </div>
@@ -193,8 +230,12 @@ function TaskStatusBar({ counts, partial }: { counts: ReturnType<typeof taskStat
         {partial && <span className="muted">以下为当前返回的 {formatInteger(total)} 项任务</span>}
         <ul className="legend">
           {counts.map(({ status, count }) => (
-            <li key={status} data-tone={TASK_STATUS[status]?.tone ?? 'muted'}>
-              {TASK_STATUS[status]?.label ?? status} {formatInteger(count)}
+            <li
+              key={status}
+              data-tone={TASK_STATUS[status]?.tone ?? 'muted'}
+              title={TASK_STATUS[status] ? undefined : status}
+            >
+              {TASK_STATUS[status]?.label ?? '其他状态'} {formatInteger(count)}
             </li>
           ))}
         </ul>
@@ -209,68 +250,64 @@ function RecentRuns({ runs }: { runs: LiveVerificationRun[] }) {
   if (!runs.length) return null;
   const ordered = [...runs].reverse();
   const passed = runs.filter((run) => run.ok).length;
-  const longest = Math.max(...runs.map((run) => run.duration_ms ?? 0), 1);
   return (
-    <figure className="recent-runs">
-      <figcaption>
+    <section className="recent-runs" aria-label="最近验证记录">
+      <div className="recent-runs-head">
         <span>最近 {runs.length} 次验证</span>
         <span className="run-legend">
           <span data-ok="true">通过 {passed}</span>
           <span data-ok="false">失败 {runs.length - passed}</span>
         </span>
-      </figcaption>
-      <div className="run-strip" aria-hidden="true">
-        {ordered.map((run, index) => {
-          const ratio = Math.log1p(run.duration_ms ?? 0) / Math.log1p(longest);
-          return (
-            <span
-              key={run.run_id ?? index}
-              data-ok={run.ok ? 'true' : 'false'}
-              style={{ height: `${Math.max(14, Math.round(ratio * 100))}%` }}
-              title={`${run.tier ?? ''} · ${run.ok ? '通过' : '失败'} · ${formatMillis(run.duration_ms)}`}
-            />
-          );
-        })}
       </div>
-    </figure>
+      <ol className="run-list">
+        {ordered.map((run, index) => (
+          <li key={run.run_id ?? index} data-ok={run.ok ? 'true' : 'false'}>
+            <span className="run-outcome">{run.ok ? '通过' : '失败'}</span>
+            <span className="run-tier">{run.tier || '默认档位'}</span>
+            <span className="run-duration">{formatMillis(run.duration_ms)}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
 /* ---------------------------------- alerts ---------------------------------- */
 
-/* Fixed copy per Host alert code (pm-service live/snapshot.rs). The Host's own
- * messages are never shown: several embed worker ids or member names. */
-const ALERT_LABELS: Record<string, string> = {
-  VERIFIER_QUORUM_CONFLICT: '部分正式检查的副本结果不一致，待复核',
-  MODULE_BUILD_PENDING: '验证作业正在等待依赖模块构建',
-  WORKER_OUTDATED: '部分验证节点有可用升级',
-  PENDING_REPLAN_PROPOSALS: '有重拆提案待审批',
-  VERIFIER_CAPACITY: '验证集群空闲槽位偏低',
-  VERIFIER_CAPACITY_EXHAUSTED: '部分验证档位暂无空闲槽位',
-  VERIFIER_BACKLOG: '验证作业积压，需要更多 Verifier',
-  EXPIRING_LEASES: '部分节点租约即将到期',
-};
+export { alertLabel };
 
-export function alertLabel(alert: LiveAlert, needsReplan?: number): string {
-  const code = alert.code ?? '';
-  if (code === 'NEEDS_REPLAN') {
-    return typeof needsReplan === 'number'
-      ? `${formatInteger(needsReplan)} 个节点等待 Planner 重规划`
-      : '有节点等待 Planner 重规划';
-  }
-  if (ALERT_LABELS[code]) return ALERT_LABELS[code];
-  return /^[A-Z0-9_]+$/.test(code) ? `集群提醒 ${code}` : '集群提醒';
-}
-
-function AlertList({ alerts, needsReplan }: { alerts: LiveAlert[]; needsReplan?: number }) {
-  if (!alerts.length) return <p className="muted">一切正常</p>;
+function PriorityAlerts({ alerts, needsReplan }: { alerts: LiveAlert[]; needsReplan?: number }) {
+  if (!alerts.length) return null;
+  const ordered = sortAlerts(alerts);
   return (
-    <ul className="alerts">
-      {alerts.map((alert, index) => (
-        <li key={`${alert.code ?? 'alert'}-${index}`} data-severity={alert.severity ?? 'info'}>
-          {alertLabel(alert, needsReplan)}
-        </li>
-      ))}
-    </ul>
+    <section className="card priority-alerts panel-wide" aria-labelledby="priority-alerts-heading">
+      <div className="priority-alerts-heading">
+        <div>
+          <p className="eyebrow">需要处理</p>
+          <h2 id="priority-alerts-heading">{ordered.length} 项需要关注</h2>
+        </div>
+        <span className="panel-meta">按严重程度排序</span>
+      </div>
+      <ul className="priority-alert-list">
+        {ordered.map((alert, index) => {
+          const severity = alertSeverity(alert);
+          const action = alertAction(alert);
+          return (
+            <li
+              key={`${alert.code ?? 'alert'}-${index}`}
+              className="priority-alert"
+              data-severity={severity}
+              title={alert.code || undefined}
+            >
+              <span className="alert-severity">{ALERT_SEVERITY_LABEL[severity]}</span>
+              <span className="priority-alert-label">{alertLabel(alert, needsReplan)}</span>
+              <Link className="button button-small" to={action.to}>
+                {action.label}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

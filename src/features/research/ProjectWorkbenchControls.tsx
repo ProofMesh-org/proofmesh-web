@@ -9,17 +9,17 @@
  * Write panels are only rendered for bound non-verifier members; anonymous and
  * unbound visitors stay strictly read-only. */
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { ProjectDeliveryReviewDecision, SubmitProjectDeliveryResult } from '@/api/types';
-import { CopyButton } from '@/components/CopyButton';
-import { Badge } from '@/components/ui';
+import { Badge, CopyButton } from '@/components/ui';
+import { SITE } from '@/config/site';
 import { formatClock } from '@/core/format';
 import { useQuery } from '@/core/hooks';
+import { isVerifierOnlyRoles } from '@/core/roles';
 import { useSession, type SessionValue } from '@/core/session';
-import { isVerifierOnlyRoles } from '@/features/workbench/utils';
 import {
   readKnowledgeDetail,
   readKnowledgeList,
@@ -41,6 +41,15 @@ import {
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const MAX_CONTENT_BYTES = 65_536;
+const DEFAULT_SPEC = JSON.stringify({ max_n: 1006, split: 'explore', timeout_secs: 10 }, null, 2);
+
+// Host scopes request_id to (project_id, work_id, author_id). Keep existing
+// retry IDs when valid. The compact form is stable across reloads and claims.
+function deliveryRequestId(work: WorkDetail, author: string) {
+  const lease = `v${work.work_version}-e${work.lease_epoch}`;
+  const legacy = `${work.work_id}-${lease}-${author}`;
+  return ID_RE.test(legacy) ? legacy : `web-${lease}`;
+}
 
 export function isBoundMember(session: SessionValue): boolean {
   return session.connected && session.memberId !== null && !isVerifierOnlyRoles(session.roles);
@@ -73,9 +82,11 @@ function manifestDeliveryKinds(manifest: unknown, benchId: string): string[] {
 export function ProjectBenchAndWorkControls({
   project,
   onMutated,
+  stale = false,
 }: {
   project: ProjectDetail;
   onMutated: () => void;
+  stale?: boolean;
 }) {
   const session = useSession();
   const [busyBench, setBusyBench] = useState<string | null>(null);
@@ -96,16 +107,17 @@ export function ProjectBenchAndWorkControls({
   const [workId, setWorkId] = useState('');
   const [kind, setKind] = useState('hypothesis_probe');
   const [title, setTitle] = useState('');
-  const [specText, setSpecText] = useState('{\n  "max_n": 1006,\n  "split": "explore",\n  "timeout_secs": 10\n}');
+  const [specText, setSpecText] = useState(DEFAULT_SPEC);
   const [creating, setCreating] = useState(false);
   const [workNotice, setWorkNotice] = useState<string | null>(null);
   const [workError, setWorkError] = useState<string | null>(null);
 
   if (!canManageBenches && !canCreateWork) return null;
 
-  const activeBench =
-    enabledBenches.find((bench) => bench.bench_id === selectedBenchId) ?? enabledBenches[0] ?? null;
-  const kindOptions = activeBench ? manifestWorkKinds(activeBench) : ['hypothesis_probe'];
+  // Pin the editor to the chosen bench, even if another one is bound or
+  // sorting changes. Never silently redirect a draft when its bench pauses.
+  const activeBench = enabledBenches.find((bench) => bench.bench_id === selectedBenchId);
+  const kindOptions = activeBench ? manifestWorkKinds(activeBench) : [kind];
   const effectiveKind = kindOptions.includes(kind) ? kind : kindOptions[0];
 
   const toggleBench = async (bench: ProjectBench) => {
@@ -160,7 +172,7 @@ export function ProjectBenchAndWorkControls({
 
   const submitWork = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (creating || !activeBench) return;
+    if (stale || creating || busyBench || !activeBench) return;
     const cleanId = workId.trim();
     const cleanTitle = title.trim();
     if (!ID_RE.test(cleanId)) {
@@ -197,6 +209,9 @@ export function ProjectBenchAndWorkControls({
       setWorkNotice(`已发布工单 ${created.work_id}（${created.bench_id} v${created.manifest_version}）。`);
       setWorkId('');
       setTitle('');
+      setSelectedBenchId('');
+      setKind('hypothesis_probe');
+      setSpecText(DEFAULT_SPEC);
       setCreateOpen(false);
       onMutated();
     } catch (cause) {
@@ -215,7 +230,7 @@ export function ProjectBenchAndWorkControls({
             <button
               type="button"
               className="button button-small button-primary"
-              disabled={busyBench !== null}
+              disabled={stale || busyBench !== null || creating}
               onClick={() => void bindParity725()}
             >
               {busyBench === PARITY_LAB_BENCH_ID
@@ -223,11 +238,12 @@ export function ProjectBenchAndWorkControls({
                 : `绑定 ${PARITY_LAB_BENCH_ID} v${PARITY_LAB_MANIFEST_VERSION}`}
             </button>
           ) : null}
-          {canCreateWork && enabledBenches.length > 0 ? (
+          {canCreateWork && (enabledBenches.length > 0 || createOpen) ? (
             <button
               type="button"
               className="button button-small button-primary"
               onClick={() => {
+                if (!selectedBenchId && enabledBenches.length) setSelectedBenchId(enabledBenches[0].bench_id);
                 setCreateOpen((open) => !open);
                 setWorkError(null);
               }}
@@ -249,7 +265,7 @@ export function ProjectBenchAndWorkControls({
               key={bench.bench_id}
               type="button"
               className="button button-small button-quiet"
-              disabled={busyBench !== null}
+              disabled={stale || busyBench !== null || creating}
               onClick={() => void toggleBench(bench)}
             >
               {busyBench === bench.bench_id
@@ -262,12 +278,12 @@ export function ProjectBenchAndWorkControls({
         </div>
       ) : null}
 
-      {createOpen && activeBench ? (
+      {createOpen ? (
         <form className="stack project-inline-form" data-gap="sm" onSubmit={submitWork}>
           <div className="cluster project-browser-row-head">
             <h3>发布新实验工单</h3>
             {enabledBenches.some((bench) => bench.bench_id === PARITY_LAB_BENCH_ID) ? (
-              <button type="button" className="button button-small button-quiet" onClick={fillStarterTemplate}>
+              <button type="button" className="button button-small button-quiet" disabled={creating} onClick={fillStarterTemplate}>
                 填入 725 基线探针模板
               </button>
             ) : null}
@@ -278,10 +294,12 @@ export function ProjectBenchAndWorkControls({
               <label className="field-label" htmlFor="work-create-bench">目标研究台</label>
               <select
                 id="work-create-bench"
+                disabled={creating}
                 className="input"
-                value={activeBench.bench_id}
+                value={activeBench?.bench_id ?? ''}
                 onChange={(event) => setSelectedBenchId(event.target.value)}
               >
+                {!activeBench && <option value="" disabled>原研究台不可用，请恢复或另选研究台</option>}
                 {enabledBenches.map((bench) => (
                   <option key={bench.bench_id} value={bench.bench_id}>
                     {bench.bench_id} · v{bench.manifest_version}
@@ -293,6 +311,7 @@ export function ProjectBenchAndWorkControls({
               <label className="field-label" htmlFor="work-create-kind">工作类型（kind）</label>
               <select
                 id="work-create-kind"
+                disabled={creating || !activeBench}
                 className="input"
                 value={effectiveKind}
                 onChange={(event) => setKind(event.target.value)}
@@ -306,6 +325,7 @@ export function ProjectBenchAndWorkControls({
               <label className="field-label" htmlFor="work-create-id">工单 ID</label>
               <input
                 id="work-create-id"
+                disabled={creating}
                 className="input"
                 value={workId}
                 onChange={(event) => setWorkId(event.target.value)}
@@ -317,6 +337,7 @@ export function ProjectBenchAndWorkControls({
               <label className="field-label" htmlFor="work-create-title">工单标题</label>
               <input
                 id="work-create-title"
+                disabled={creating}
                 className="input"
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
@@ -329,6 +350,7 @@ export function ProjectBenchAndWorkControls({
             <label className="field-label" htmlFor="work-create-spec">工单规格（JSON 对象）</label>
             <textarea
               id="work-create-spec"
+              disabled={creating}
               className="input project-textarea-mono"
               rows={5}
               value={specText}
@@ -337,7 +359,7 @@ export function ProjectBenchAndWorkControls({
             />
           </div>
           <div className="cluster">
-            <button type="submit" className="button button-small button-primary" disabled={creating}>
+            <button type="submit" className="button button-small button-primary" disabled={stale || creating || busyBench !== null || !activeBench}>
               {creating ? '正在发布…' : '提交工单'}
             </button>
             <button
@@ -373,13 +395,17 @@ export function WorkActionControls({
     () => manifestDeliveryKinds(work.manifest, work.bench_id),
     [work.manifest, work.bench_id],
   );
-  const defaultRequestId = `${work.work_id}-v${work.work_version}-e${work.lease_epoch}-${session.memberId ?? 'member'}`;
+  const defaultRequestId = deliveryRequestId(work, session.memberId ?? 'member');
   const [kind, setKind] = useState(deliveryKinds[0]);
-  const [requestId, setRequestId] = useState(defaultRequestId);
+  const [customRequest, setCustomRequest] = useState<{ lease: string; value: string } | null>(null);
+  const requestId = customRequest?.lease === defaultRequestId ? customRequest.value : defaultRequestId;
   const [configSha, setConfigSha] = useState('');
   const [inputFingerprint, setInputFingerprint] = useState('');
   const [evidenceLevel, setEvidenceLevel] = useState('numerical');
   const [content, setContent] = useState('');
+  const autoFilledConfigRef = useRef(false);
+  const autoFilledFingerprintRef = useRef(false);
+  const autoFilledEvidenceRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<SubmitProjectDeliveryResult | null>(null);
@@ -401,7 +427,7 @@ export function WorkActionControls({
         work_version: work.work_version,
         expected_epoch: work.lease_epoch,
       });
-      setRequestId(`${work.work_id}-v${res.work_version}-e${res.lease_epoch}-${res.holder_id}`);
+      setCustomRequest(null);
       setClaimNotice(`已认领工单（持有者 ${res.holder_id} · 租约轮次 ${res.lease_epoch}）。`);
       onUpdated();
     } catch (cause) {
@@ -413,17 +439,39 @@ export function WorkActionControls({
 
   const handleContentChange = (next: string) => {
     setContent(next);
+    let extracted = false;
     try {
       const parsed = JSON.parse(next) as Record<string, unknown>;
       if (parsed && typeof parsed === 'object' && typeof parsed.config_sha256 === 'string' && SHA256_RE.test(parsed.config_sha256)) {
         setConfigSha(parsed.config_sha256);
         setInputFingerprint(`sha256:${parsed.config_sha256}`);
+        extracted = true;
+        autoFilledConfigRef.current = true;
+        autoFilledFingerprintRef.current = true;
         if (typeof parsed.proof_status === 'string' && parsed.proof_status.trim()) {
           setEvidenceLevel(parsed.proof_status.trim());
+          autoFilledEvidenceRef.current = true;
+        } else if (autoFilledEvidenceRef.current) {
+          setEvidenceLevel('numerical');
+          autoFilledEvidenceRef.current = false;
         }
       }
     } catch {
       /* Allow arbitrary UTF-8 report text or partial JSON while typing. */
+    }
+    if (!extracted) {
+      if (autoFilledConfigRef.current) {
+        setConfigSha('');
+        autoFilledConfigRef.current = false;
+      }
+      if (autoFilledFingerprintRef.current) {
+        setInputFingerprint('');
+        autoFilledFingerprintRef.current = false;
+      }
+      if (autoFilledEvidenceRef.current) {
+        setEvidenceLevel('numerical');
+        autoFilledEvidenceRef.current = false;
+      }
     }
   };
 
@@ -516,7 +564,7 @@ export function WorkActionControls({
           {submitError ? <p role="alert" className="notice">{submitError}</p> : null}
           <div className="field">
             <label className="field-label" htmlFor="delivery-content">
-              报告正文（粘贴 pm-parity-lab 11 键 JSON 摘要时会自动提取 config_sha256 与 input_fingerprint）
+              报告正文（粘贴 pm-parity-lab 11 键 JSON 摘要时会自动提取配置摘要、输入指纹和证据等级；正文修改后请复核这些值）
             </label>
             <textarea
               id="delivery-content"
@@ -548,7 +596,10 @@ export function WorkActionControls({
                 id="delivery-evidence"
                 className="input"
                 value={evidenceLevel}
-                onChange={(event) => setEvidenceLevel(event.target.value)}
+                onChange={(event) => {
+                  autoFilledEvidenceRef.current = false;
+                  setEvidenceLevel(event.target.value);
+                }}
                 required
               />
             </div>
@@ -558,7 +609,7 @@ export function WorkActionControls({
                 id="delivery-req-id"
                 className="input"
                 value={requestId}
-                onChange={(event) => setRequestId(event.target.value)}
+                onChange={(event) => setCustomRequest({ lease: defaultRequestId, value: event.target.value })}
                 required
               />
             </div>
@@ -568,7 +619,10 @@ export function WorkActionControls({
                 id="delivery-config-sha"
                 className="input"
                 value={configSha}
-                onChange={(event) => setConfigSha(event.target.value)}
+                onChange={(event) => {
+                  autoFilledConfigRef.current = false;
+                  setConfigSha(event.target.value);
+                }}
                 required
               />
             </div>
@@ -579,7 +633,10 @@ export function WorkActionControls({
               id="delivery-fingerprint"
               className="input"
               value={inputFingerprint}
-              onChange={(event) => setInputFingerprint(event.target.value)}
+              onChange={(event) => {
+                autoFilledFingerprintRef.current = false;
+                setInputFingerprint(event.target.value);
+              }}
               placeholder="sha256:<config_sha256>"
               required
             />
@@ -606,9 +663,11 @@ export function DeliveryReviewControls({
 }) {
   const session = useSession();
   const [note, setNote] = useState('');
+  const [acceptanceConfirmed, setAcceptanceConfirmed] = useState(false);
   const [busyDecision, setBusyDecision] = useState<ProjectDeliveryReviewDecision | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const approvalNote = note.trim() || '已核对报告摘要与参数，允许下游引用。';
 
   if (!isBoundMember(session) || delivery.review_status !== 'pending') return null;
 
@@ -627,6 +686,14 @@ export function DeliveryReviewControls({
 
   const decide = async (decision: ProjectDeliveryReviewDecision) => {
     if (busyDecision) return;
+    if (decision === 'accepted' && !acceptanceConfirmed) {
+      setError('请先确认已查看报告原文，并确认下面显示的通过声明。');
+      return;
+    }
+    if (decision === 'needs_revision' && !note.trim()) {
+      setError('退修时请填写具体原因。');
+      return;
+    }
     setBusyDecision(decision);
     setError(null);
     setNotice(null);
@@ -638,7 +705,7 @@ export function DeliveryReviewControls({
         {
           version: delivery.version,
           decision,
-          note: note.trim() || (decision === 'accepted' ? '已核对报告摘要与参数，允许下游引用。' : '需要补充或修订后重新提交。'),
+          note: decision === 'accepted' ? approvalNote : note.trim(),
         },
       );
       setNotice(`复核已记录：${result.review_status}（复核者 ${result.reviewer_id}）。`);
@@ -666,15 +733,29 @@ export function DeliveryReviewControls({
           className="input"
           rows={3}
           value={note}
-          onChange={(event) => setNote(event.target.value)}
-          placeholder="记录三摘要核对结论或退修原因…"
+          onChange={(event) => {
+            setNote(event.target.value);
+            setAcceptanceConfirmed(false);
+          }}
+          placeholder="通过时可补充核对结论；退修时必须填写具体原因。"
         />
       </div>
+      <label className="field">
+        <span className="cluster">
+          <input
+            type="checkbox"
+            checked={acceptanceConfirmed}
+            onChange={(event) => setAcceptanceConfirmed(event.target.checked)}
+          />
+          我已查看上方报告原文，并确认提交以下通过声明
+        </span>
+      </label>
+      <p className="hint">通过声明：{approvalNote}</p>
       <div className="cluster">
         <button
           type="button"
           className="button button-small button-primary"
-          disabled={busyDecision !== null}
+          disabled={busyDecision !== null || !acceptanceConfirmed}
           onClick={() => void decide('accepted')}
         >
           {busyDecision === 'accepted' ? '提交中…' : '通过（accepted）'}
@@ -682,7 +763,7 @@ export function DeliveryReviewControls({
         <button
           type="button"
           className="button button-small"
-          disabled={busyDecision !== null}
+          disabled={busyDecision !== null || !note.trim()}
           onClick={() => void decide('needs_revision')}
         >
           {busyDecision === 'needs_revision' ? '提交中…' : '退修（needs_revision）'}
@@ -747,10 +828,14 @@ function KnowledgeRow({
   );
 }
 
-export function ProjectKnowledgePanel({ projectId }: { projectId: string }) {
+export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId: string; stale?: boolean }) {
   const session = useSession();
   const [searchInput, setSearchInput] = useState('');
   const [q, setQ] = useState('');
+  const [cursors, setCursors] = useState<string[]>([]);
+  const after = cursors.at(-1);
+  const [lookup, setLookup] = useState('');
+  const searchRef = useRef<HTMLFormElement>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [entryId, setEntryId] = useState('');
   const [kind, setKind] = useState('barrier_note');
@@ -759,23 +844,37 @@ export function ProjectKnowledgePanel({ projectId }: { projectId: string }) {
   const [content, setContent] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [savedId, setSavedId] = useState<string | null>(null);
 
   const query = useQuery({
-    key: JSON.stringify(['project-knowledge', projectId, q, session.authEpoch]),
-    fetcher: (signal) => readKnowledgeList(session.client, signal, projectId, { q: q || undefined, limit: 20 }),
+    key: JSON.stringify(['project-knowledge', projectId, q, after, session.authEpoch]),
+    fetcher: (signal) => readKnowledgeList(session.client, signal, projectId, { q: q || undefined, limit: 20, after }),
   });
+
+  const next = query.data?.next_after;
+  const detail = useQuery({
+    key: lookup ? JSON.stringify(['knowledge-by-id', projectId, lookup, session.authEpoch]) : null,
+    fetcher: (signal) => readKnowledgeDetail(session.client, signal, projectId, lookup),
+  });
+
+  const changePage = (history: string[]) => {
+    setCursors(history);
+    setLookup('');
+    searchRef.current?.scrollIntoView?.({ block: 'start' });
+  };
 
   const canWrite = isBoundMember(session) && session.isPlanner;
 
   const search = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setLookup('');
+    setCursors([]);
     setQ(searchInput.trim());
   };
 
   const publish = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving) return;
+    if (stale || saving) return;
     const cleanId = entryId.trim();
     const cleanKind = kind.trim();
     const cleanTitle = title.trim();
@@ -794,7 +893,7 @@ export function ProjectKnowledgePanel({ projectId }: { projectId: string }) {
       .filter(Boolean);
     setSaving(true);
     setSaveError(null);
-    setSaveNotice(null);
+    setSavedId(null);
     try {
       const created = await commands.createProjectKnowledge(session.client, projectId, {
         entry_id: cleanId,
@@ -804,7 +903,8 @@ export function ProjectKnowledgePanel({ projectId }: { projectId: string }) {
         tags,
         metadata: {},
       });
-      setSaveNotice(`已沉淀知识条目 ${created.entry_id}。`);
+      setSavedId(created.entry_id);
+      setLookup('');
       setEntryId('');
       setTitle('');
       setContent('');
@@ -826,6 +926,7 @@ export function ProjectKnowledgePanel({ projectId }: { projectId: string }) {
             <button
               type="button"
               className="button button-small button-primary"
+              disabled={saving}
               onClick={() => {
                 setCreateOpen((open) => !open);
                 setSaveError(null);
@@ -840,7 +941,7 @@ export function ProjectKnowledgePanel({ projectId }: { projectId: string }) {
         </div>
       </header>
 
-      <form className="cluster project-knowledge-search" onSubmit={search}>
+      <form ref={searchRef} className="cluster project-knowledge-search" onSubmit={search}>
         <input
           className="input"
           aria-label="检索知识库关键词"
@@ -849,13 +950,20 @@ export function ProjectKnowledgePanel({ projectId }: { projectId: string }) {
           placeholder="整词检索标题或正文（websearch 语法）…"
         />
         <button type="submit" className="button button-small">检索</button>
-        {q ? (
+        {ID_RE.test(searchInput.trim()) ? (
+          <button type="button" className="button button-small" onClick={() => setLookup(searchInput.trim())}>
+            按 ID 查看
+          </button>
+        ) : null}
+        {q || lookup ? (
           <button
             type="button"
             className="button button-small button-quiet"
             onClick={() => {
               setSearchInput('');
               setQ('');
+              setCursors([]);
+              setLookup('');
             }}
           >
             清空
@@ -863,7 +971,32 @@ export function ProjectKnowledgePanel({ projectId }: { projectId: string }) {
         ) : null}
       </form>
 
-      {saveNotice ? <p role="status" className="hint">{saveNotice}</p> : null}
+      {savedId ? (
+        <p role="status" className="hint">
+          已沉淀知识条目 {savedId}。
+          <button type="button" className="text-button" onClick={() => setLookup(savedId)}>查看已保存条目</button>
+        </p>
+      ) : null}
+
+      {lookup ? (
+        <section className="stack" data-gap="xs" aria-label="按 ID 查看知识条目">
+          <div className="cluster">
+            <strong>条目 ID {lookup}</strong>
+            <button type="button" className="text-button" onClick={() => setLookup('')}>关闭条目</button>
+          </div>
+          {detail.error ? (
+            <p role="alert">
+              {errorMessage(detail.error)}{' '}
+              <button type="button" className="text-button" disabled={detail.loading} onClick={detail.refresh}>重试</button>
+            </p>
+          ) : detail.data ? (
+            <>
+              <h3>{detail.data.title}</h3>
+              <pre className="project-delivery-content">{detail.data.content}</pre>
+            </>
+          ) : <p role="status">正在读取全文…</p>}
+        </section>
+      ) : null}
 
       {createOpen && canWrite ? (
         <form className="stack project-inline-form" data-gap="sm" onSubmit={publish}>
@@ -874,6 +1007,7 @@ export function ProjectKnowledgePanel({ projectId }: { projectId: string }) {
               <input
                 id="knowledge-id"
                 className="input"
+                disabled={saving}
                 value={entryId}
                 onChange={(event) => setEntryId(event.target.value)}
                 placeholder="例如 barrier-note-001"
@@ -885,6 +1019,7 @@ export function ProjectKnowledgePanel({ projectId }: { projectId: string }) {
               <input
                 id="knowledge-kind"
                 className="input"
+                disabled={saving}
                 value={kind}
                 onChange={(event) => setKind(event.target.value)}
                 required
@@ -895,6 +1030,7 @@ export function ProjectKnowledgePanel({ projectId }: { projectId: string }) {
               <input
                 id="knowledge-title"
                 className="input"
+                disabled={saving}
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
                 required
@@ -905,6 +1041,7 @@ export function ProjectKnowledgePanel({ projectId }: { projectId: string }) {
               <input
                 id="knowledge-tags"
                 className="input"
+                disabled={saving}
                 value={tagsText}
                 onChange={(event) => setTagsText(event.target.value)}
               />
@@ -915,6 +1052,7 @@ export function ProjectKnowledgePanel({ projectId }: { projectId: string }) {
             <textarea
               id="knowledge-content"
               className="input"
+              disabled={saving}
               rows={4}
               value={content}
               onChange={(event) => setContent(event.target.value)}
@@ -922,7 +1060,7 @@ export function ProjectKnowledgePanel({ projectId }: { projectId: string }) {
             />
           </div>
           <div className="cluster">
-            <button type="submit" className="button button-small button-primary" disabled={saving}>
+            <button type="submit" className="button button-small button-primary" disabled={stale || saving}>
               {saving ? '正在保存…' : '保存知识条目'}
             </button>
           </div>
@@ -942,6 +1080,15 @@ export function ProjectKnowledgePanel({ projectId }: { projectId: string }) {
           ))}
         </ul>
       )}
+      {after || next ? (
+        <div className="cluster" role="group" aria-label="知识库分页">
+          <button type="button" className="button button-small" disabled={!after || query.loading}
+            onClick={() => changePage(cursors.slice(0, -1))}>上一页</button>
+          <span>第 {cursors.length + 1} 页</span>
+          <button type="button" className="button button-small" disabled={!next || query.loading || Boolean(query.error)}
+            onClick={() => next && changePage([...cursors, next])}>下一页</button>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -952,7 +1099,7 @@ export function ParityLabCliGuide({ projectId }: { projectId: string }) {
   const origin =
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
-      : 'https://proofmesh.dwknowledge.cloud';
+      : SITE.fallbackInstallerOrigin;
   const snippet = buildParityLabCliSnippet(origin, projectId);
   return (
     <section className="card" aria-label="725 算力机接入速查">

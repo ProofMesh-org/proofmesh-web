@@ -1,7 +1,7 @@
 /* Site copy and community contacts.
  *
- * Deployment-facing text lives here so it can be changed without touching the
- * components.
+ * Deployment-facing text and origin fallbacks live here so they can be changed
+ * via environment variables without touching UI components.
  */
 
 import qqGroupQr from '@/assets/qq-group-qr-standardized.svg?raw';
@@ -15,6 +15,8 @@ export interface CommunityConfig {
   qrImage: string | null;
 }
 
+const parsedMinMemoryGiB = Number(import.meta.env.VITE_VERIFIER_MIN_MEMORY_GIB || 8);
+
 export const SITE = {
   name: 'ProofMesh',
   tagline: '把大定理拆成可验证的小引理，汇聚社区 AI 算力并行求解的 Lean 4 协作证明网络。',
@@ -23,7 +25,15 @@ export const SITE = {
    * `installer_origin`). Matches the install commands in the
    * ProofMesh-org/proofmesh-client README.
    */
-  fallbackInstallerOrigin: 'https://proofmesh.goldbach.tech',
+  fallbackInstallerOrigin:
+    import.meta.env.VITE_FALLBACK_INSTALLER_ORIGIN || 'https://proofmesh.goldbach.tech',
+  /** Optional staging host origin that switches JoinPage onto the dev channel. */
+  stagingOrigin:
+    import.meta.env.VITE_STAGING_ORIGIN || 'https://proofmesh.dwknowledge.cloud',
+  verifierRequirements: {
+    toolchainLabel: import.meta.env.VITE_VERIFIER_TOOLCHAIN || 'Lean 4.36.0 与 Mathlib',
+    minMemoryGiB: Number.isFinite(parsedMinMemoryGiB) && parsedMinMemoryGiB > 0 ? parsedMinMemoryGiB : 8,
+  },
   repository: 'https://github.com/ProofMesh-org/ProofMesh',
   /** Static bug-report URL (web#77: never append current path, query or credentials). */
   feedbackUrl: 'https://github.com/ProofMesh-org/ProofMesh/issues/new?template=bug_report.yml',

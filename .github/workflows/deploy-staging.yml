@@ -45,10 +45,14 @@ jobs:
         run: npm ci
       - name: Build static artifacts
         run: npm run build
+      - name: Check backend public rankings privacy before upload
+        env:
+          STAGING_URL: ${{ vars.STAGING_URL }}
+        run: npm run check:public-rankings -- "${STAGING_URL:-https://proofmesh.dwknowledge.cloud}"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ProofMesh-org/proofmesh-client
-          ref: 4bb65d4135a3e2b1a281a5bb303735b892543773
+          ref: c3f8c4c2c7634311c18f29d0d3996044d4e67958
           path: installer-source
           persist-credentials: false
       - name: Include same-origin DEV installer with the published verifier revision

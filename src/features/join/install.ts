@@ -7,7 +7,6 @@
 import { SITE } from '@/config/site';
 import { apiBase } from '@/api/config';
 import { paths } from '@/api/endpoints';
-import type { ClientBundleManifest } from '@/api/types';
 
 export type Platform = 'windows' | 'linux' | 'macos';
 
@@ -59,7 +58,7 @@ function quotePosixUrl(value: string): string {
   return /[[\]]/.test(value) ? `'${value}'` : value;
 }
 
-const STAGING = 'https://proofmesh.dwknowledge.cloud';
+const STAGING = SITE.stagingOrigin;
 const DEV_CHANNEL = 'https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist';
 const RELEASE_CHANNEL = 'https://raw.githubusercontent.com/ProofMesh-org/proofmesh-client/v3-dist';
 const PRODUCTION_V3 = `${SITE.fallbackInstallerOrigin}${paths.v3InstallerBase()}`;
@@ -68,8 +67,6 @@ export function installerChannel(advertised: string | null, devicePat = false) {
   const host = safeInstallerOrigin(apiBase() || location.origin);
   const origin = safeInstallerOrigin(advertised) ?? host ?? SITE.fallbackInstallerOrigin;
   if (host === STAGING || origin === STAGING) return { scripts: devicePat ? STAGING + paths.v3InstallerBase() : DEV_CHANNEL, dev: true, external: true };
-  // The same-origin v3 scripts are still external to the root bundle:
-  // /client-bundle.json is reserved for v2 profile upgrades.
   if (import.meta.env.VITE_PROOFMESH_INSTALLER_CHANNEL === 'v3-dist' &&
       host === SITE.fallbackInstallerOrigin && origin === host) {
     return { scripts: PRODUCTION_V3, dev: false, external: true };
@@ -81,43 +78,34 @@ export function installerChannel(advertised: string | null, devicePat = false) {
   };
 }
 
-export function installCommand(platform: Platform, origin: string): string {
-  return platform === 'windows'
-    ? `irm ${origin}${paths.installPs1()} | iex`
-    : `curl -fsSL ${quotePosixUrl(`${origin}${paths.installSh()}`)} | sh`;
+export type AutoUpgradeFlag = 'enable' | 'disable';
+
+export interface InstallCommandOptions {
+  autoUpgrade?: AutoUpgradeFlag;
 }
 
-export interface BundleArtifactInfo {
-  version: string | null;
-  sha256: string | null;
-  sizeBytes: number | null;
-}
-
-/** Reads client version, SHA-256 and archive size from `GET /client-bundle.json`. */
-export function extractBundleInfo(manifest: ClientBundleManifest | null | undefined): BundleArtifactInfo {
-  if (!manifest) return { version: null, sha256: null, sizeBytes: null };
-  const version =
-    typeof manifest.client_version === 'string' && manifest.client_version.trim()
-      ? manifest.client_version.trim()
-      : null;
-
-  let sha256 =
-    typeof manifest.sha256 === 'string' && manifest.sha256.trim() ? manifest.sha256.trim() : null;
-  let sizeBytes: number | null = null;
-
-  const files = manifest.files;
-  if (files && typeof files === 'object' && !Array.isArray(files)) {
-    const pyz = (files as Record<string, unknown>)['client.pyz'];
-    if (pyz && typeof pyz === 'object') {
-      const record = pyz as { sha256?: unknown; size?: unknown };
-      if (!sha256 && typeof record.sha256 === 'string' && record.sha256.trim()) {
-        sha256 = record.sha256.trim();
-      }
-      if (typeof record.size === 'number' && Number.isFinite(record.size) && record.size >= 0) {
-        sizeBytes = record.size;
-      }
+export function installCommand(
+  platform: Platform,
+  origin: string,
+  options?: InstallCommandOptions,
+): string {
+  const autoUpgrade = options?.autoUpgrade;
+  if (platform === 'windows') {
+    const scriptUrl = `${origin}${paths.installPs1()}`;
+    if (autoUpgrade === 'enable') {
+      return `& ([scriptblock]::Create((irm ${scriptUrl}))) -AutoUpgrade`;
     }
+    if (autoUpgrade === 'disable') {
+      return `& ([scriptblock]::Create((irm ${scriptUrl}))) -NoAutoUpgrade`;
+    }
+    return `irm ${scriptUrl} | iex`;
   }
-
-  return { version, sha256, sizeBytes };
+  const scriptUrl = quotePosixUrl(`${origin}${paths.installSh()}`);
+  if (autoUpgrade === 'enable') {
+    return `curl -fsSL ${scriptUrl} | sh -s -- --auto-upgrade`;
+  }
+  if (autoUpgrade === 'disable') {
+    return `curl -fsSL ${scriptUrl} | sh -s -- --no-auto-upgrade`;
+  }
+  return `curl -fsSL ${scriptUrl} | sh`;
 }

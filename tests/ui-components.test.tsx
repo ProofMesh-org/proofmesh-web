@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   Badge,
@@ -15,6 +16,7 @@ import {
   useToast,
   type ConfirmOptions,
   type DataColumn,
+  type SiteNotice,
 } from '../src/components/ui';
 
 afterEach(() => {
@@ -449,7 +451,7 @@ describe('Toast', () => {
     );
   }
 
-  it('shows a polite status toast that auto-dismisses after 3200ms', () => {
+  it('shows a polite status toast that auto-dismisses after 5000ms', () => {
     vi.useFakeTimers();
     render(
       <ToastProvider>
@@ -463,7 +465,7 @@ describe('Toast', () => {
     expect(toast).toHaveAttribute('data-tone', 'success');
 
     act(() => {
-      vi.advanceTimersByTime(3199);
+      vi.advanceTimersByTime(4999);
     });
     expect(screen.getByText('已保存设置')).toBeInTheDocument();
     act(() => {
@@ -472,11 +474,11 @@ describe('Toast', () => {
     expect(screen.queryByText('已保存设置')).toBeNull();
   });
 
-  it('uses role=alert for errors and can be dismissed manually', () => {
+  it('keeps errors as role=alert until dismissed by default', () => {
     vi.useFakeTimers();
     render(
       <ToastProvider>
-        <Trigger message="提交失败" tone="error" duration={0} />
+        <Trigger message="提交失败" tone="error" />
       </ToastProvider>,
     );
     fireEvent.click(screen.getByRole('button', { name: '通知' }));
@@ -485,7 +487,7 @@ describe('Toast', () => {
       vi.advanceTimersByTime(60_000);
     });
     expect(screen.getByRole('alert')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '关闭提示' }));
+    fireEvent.click(screen.getByRole('button', { name: /关闭提示/ }));
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -501,6 +503,97 @@ describe('Toast', () => {
     expect(document.querySelector('.toast-stack')).not.toBeNull();
   });
 
+  function ShowButton({ label, message, tone }: { label: string; message: string; tone?: 'info' | 'success' | 'error' }) {
+    const toast = useToast();
+    return (
+      <button type="button" onClick={() => toast.show(message, { tone })}>
+        {label}
+      </button>
+    );
+  }
+
+  it('never evicts a newly shown error when the stack is full', () => {
+    render(
+      <ToastProvider>
+        <ShowButton label="普通" message="普通提示" />
+        <ShowButton label="错误" message="保存失败" tone="error" />
+      </ToastProvider>,
+    );
+    const normal = screen.getByRole('button', { name: '普通' });
+    for (let i = 0; i < 4; i += 1) fireEvent.click(normal);
+    expect(screen.getAllByRole('status')).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button', { name: '错误' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('保存失败');
+    expect(screen.getAllByRole('status')).toHaveLength(3);
+  });
+
+  it('evicts the oldest non-error toast before any persistent error', () => {
+    render(
+      <ToastProvider>
+        <ShowButton label="普通" message="普通提示" />
+        <ShowButton label="错误" message="保存失败" tone="error" />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '错误' }));
+    const normal = screen.getByRole('button', { name: '普通' });
+    for (let i = 0; i < 4; i += 1) fireEvent.click(normal);
+    expect(screen.getByRole('alert')).toHaveTextContent('保存失败');
+    expect(screen.getAllByRole('status')).toHaveLength(3);
+  });
+
+  it('evicts the oldest error only when every toast is an error', () => {
+    render(
+      <ToastProvider>
+        <ShowButton label="一" message="错误一" tone="error" />
+        <ShowButton label="二" message="错误二" tone="error" />
+        <ShowButton label="三" message="错误三" tone="error" />
+        <ShowButton label="四" message="错误四" tone="error" />
+        <ShowButton label="五" message="错误五" tone="error" />
+      </ToastProvider>,
+    );
+    for (const label of ['一', '二', '三', '四']) fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(screen.getAllByRole('alert')).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button', { name: '五' }));
+    expect(screen.getAllByRole('alert')).toHaveLength(4);
+    expect(screen.queryByText('错误一')).toBeNull();
+    expect(screen.getByText('错误五')).toBeInTheDocument();
+  });
+
+  it('stays paused until both hover and focus have left', () => {
+    vi.useFakeTimers();
+    render(
+      <ToastProvider>
+        <Trigger message="悬停与焦点" tone="success" duration={1000} />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '通知' }));
+    const toast = screen.getByRole('status');
+    const close = screen.getByRole('button', { name: /关闭提示/ });
+
+    fireEvent.mouseEnter(toast);
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(screen.getByText('悬停与焦点')).toBeInTheDocument();
+
+    fireEvent.focusIn(close);
+    fireEvent.mouseLeave(toast);
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(screen.getByText('悬停与焦点')).toBeInTheDocument();
+
+    fireEvent.focusOut(close, { relatedTarget: document.body });
+    act(() => {
+      vi.advanceTimersByTime(999);
+    });
+    expect(screen.getByText('悬停与焦点')).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(screen.queryByText('悬停与焦点')).toBeNull();
+  });
+
   it('throws a clear error outside the provider', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect(() => render(<Trigger message="x" />)).toThrow(/ToastProvider/);
@@ -512,69 +605,129 @@ describe('SiteNoticeBar', () => {
     { id: 7, body: '今晚 23:00 维护\n预计 30 分钟', level: 'warning' },
     { id: 'n2', body: '<b>新版本</b> 已上线', level: 'info' },
     { body: '验证节点异常', level: 'critical' },
+    { id: 10, body: '第四条补充公告', level: 'info' },
   ];
+  const storageKey = 'proofmesh_dismissed_notices_v2';
+  const readKey = 'proofmesh_read_notices_v1';
+
+  function renderBar(list: SiteNotice[] = notices, path = '/') {
+    return render(
+      <MemoryRouter initialEntries={[path]}>
+        <SiteNoticeBar notices={list} />
+      </MemoryRouter>,
+    );
+  }
 
   beforeEach(() => {
     sessionStorage.clear();
+    localStorage.clear();
   });
 
-  it('renders levelled notices as plain text in a labelled region', () => {
-    const { container } = render(<SiteNoticeBar notices={notices} />);
+  it('shows three unread notices as a layered stack with only the front card interactive', () => {
+    const { container } = renderBar();
     const region = screen.getByRole('region', { name: '站点公告' });
-    const bars = region.querySelectorAll('.notice-bar');
-    expect(Array.from(bars).map((bar) => bar.getAttribute('data-level'))).toEqual(['warning', 'info', 'critical']);
+    const layers = Array.from(region.querySelectorAll<HTMLElement>('.notice-layer'));
+    expect(layers).toHaveLength(3);
+    expect(layers.map((layer) => layer.getAttribute('data-depth'))).toEqual(['0', '1', '2']);
+    expect(layers.map((layer) => layer.getAttribute('aria-hidden'))).toEqual([null, 'true', 'true']);
+    expect(layers[0].querySelector('.notice-bar')).toHaveAttribute('data-level', 'critical');
+    expect(layers[0]).toHaveTextContent('验证节点异常');
+    expect(region.querySelector('.notice-stack')).toHaveAttribute('data-count', '3');
+    expect(within(layers[0]).getByRole('link', { name: '查看公告详情：验证节点异常' })).toBeInTheDocument();
+    expect(region.querySelectorAll('.notice-bar-more')).toHaveLength(1);
+    expect(region.querySelectorAll('.notice-bar-close')).toHaveLength(1);
+    expect(within(region).queryByText(/还有/)).toBeNull();
+    expect(container.querySelector('b')).toBeNull();
+  });
+
+  it('renders notice markup as plain text', () => {
+    const { container } = renderBar([notices[1]]);
     expect(screen.getByText('<b>新版本</b> 已上线')).toBeInTheDocument();
     expect(container.querySelector('b')).toBeNull();
-    expect(bars[0].querySelector('.notice-bar-body')?.textContent).toBe('今晚 23:00 维护\n预计 30 分钟');
   });
 
   it('maps legacy level names', () => {
-    render(
-      <SiteNoticeBar
-        notices={[
-          { id: 1, body: 'a', level: 'warn' },
-          { id: 2, body: 'b', level: 'bad' },
-          { id: 3, body: 'c', level: 'error' },
-          { id: 4, body: 'd' },
-        ]}
-      />,
-    );
-    const levels = Array.from(document.querySelectorAll('.notice-bar')).map((bar) => bar.getAttribute('data-level'));
-    expect(levels).toEqual(['warning', 'critical', 'critical', 'info']);
+    for (const [level, expected] of [['warn', 'warning'], ['bad', 'critical'], ['error', 'critical'], [undefined, 'info']] as const) {
+      const { unmount } = renderBar([{ id: 1, body: 'a', level }]);
+      expect(document.querySelector('.notice-bar')).toHaveAttribute('data-level', expected);
+      unmount();
+    }
   });
 
-  it('hides a dismissed notice for the session', () => {
-    const { unmount } = render(<SiteNoticeBar notices={notices} />);
-    const buttons = screen.getAllByRole('button', { name: '暂时隐藏此公告' });
-    expect(buttons).toHaveLength(3);
-    fireEvent.click(buttons[0]);
-    expect(screen.queryByText(/今晚 23:00 维护/)).toBeNull();
-    expect(JSON.parse(sessionStorage.getItem('proofmesh_dismissed_notices') ?? '[]')).toEqual(['id:7']);
+  it('links the visible notice to its detail page with a context-specific name', () => {
+    renderBar();
+    const link = screen.getByRole('link', { name: '查看公告详情：验证节点异常' });
+    expect(link).toHaveAttribute('href', `/notices/${encodeURIComponent('body-验证节点异常')}`);
+    expect(screen.getByRole('button', { name: '关闭公告：验证节点异常' })).toBeInTheDocument();
+  });
+
+  it('persists a dismissal across reloads and pulls the fourth notice into the stack', () => {
+    const { unmount } = renderBar();
+    fireEvent.click(screen.getByRole('button', { name: '关闭公告：验证节点异常' }));
+    expect(screen.queryByText('验证节点异常')).toBeNull();
+    expect(screen.getByText(/今晚 23:00 维护/)).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(storageKey) ?? '[]')).toEqual(['body:验证节点异常']);
+    expect(JSON.parse(localStorage.getItem(readKey) ?? '[]')).toContain('body:验证节点异常');
+    expect(document.querySelectorAll('.notice-layer')).toHaveLength(3);
+    expect(screen.getByText('第四条补充公告')).toBeInTheDocument();
     unmount();
 
-    render(<SiteNoticeBar notices={notices} />);
-    expect(screen.queryByText(/今晚 23:00 维护/)).toBeNull();
-    expect(screen.getAllByRole('button', { name: '暂时隐藏此公告' })).toHaveLength(2);
+    renderBar();
+    expect(screen.queryByText('验证节点异常')).toBeNull();
+    expect(screen.getByText(/今晚 23:00 维护/)).toBeInTheDocument();
+    expect(document.querySelector('.notice-layer')).toHaveTextContent('今晚 23:00 维护');
+  });
+
+  it('marks a viewed notice as read, removes it from the top, and pulls the fourth notice in', () => {
+    const { unmount } = renderBar();
+    fireEvent.click(screen.getByRole('link', { name: '查看公告详情：验证节点异常' }));
+    expect(JSON.parse(localStorage.getItem(readKey) ?? '[]')).toContain('body:验证节点异常');
+    unmount();
+
+    renderBar();
+    expect(screen.queryByText('验证节点异常')).toBeNull();
+    expect(screen.getByText(/今晚 23:00 维护/)).toBeInTheDocument();
+    expect(document.querySelectorAll('.notice-layer')).toHaveLength(3);
+    expect(screen.getByText('第四条补充公告')).toBeInTheDocument();
+  });
+
+  it('does not repeat notices on the notice index route', () => {
+    const { container } = renderBar(notices, '/notices');
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('renders nothing when every notice is hidden or empty', () => {
-    sessionStorage.setItem('proofmesh_dismissed_notices', JSON.stringify(['id:7']));
-    const { container } = render(<SiteNoticeBar notices={[{ id: 7, body: 'x' }, { id: 8, body: '   ' }]} />);
+    localStorage.setItem(storageKey, JSON.stringify(['id:7']));
+    const { container } = renderBar([{ id: 7, body: 'x' }, { id: 8, body: '   ' }]);
     expect(container).toBeEmptyDOMElement();
-    const { container: none } = render(<SiteNoticeBar notices={[]} />);
+    const { container: none } = renderBar([]);
     expect(none).toBeEmptyDOMElement();
   });
 
-  it('tolerates disabled storage', () => {
+  it('tolerates disabled storage and still hides the notice for this visit', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('denied');
     });
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('denied');
     });
-    render(<SiteNoticeBar notices={notices} />);
-    fireEvent.click(screen.getAllByRole('button', { name: '暂时隐藏此公告' })[1]);
-    expect(screen.queryByText('<b>新版本</b> 已上线')).toBeNull();
-    expect(screen.getAllByRole('button', { name: '暂时隐藏此公告' })).toHaveLength(2);
+    renderBar([notices[1]]);
+    fireEvent.click(screen.getByRole('button', { name: '关闭公告：<b>新版本</b> 已上线' }));
+    expect(screen.queryByRole('region', { name: '站点公告' })).toBeNull();
+  });
+
+  it('keeps a dismissal in memory when reads work but writes fail', () => {
+    const quotaNotice = { id: 999, body: '配额已满时的公告', level: 'info' as const };
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    const { unmount } = renderBar([quotaNotice]);
+    fireEvent.click(screen.getByRole('button', { name: '关闭公告：配额已满时的公告' }));
+    expect(screen.queryByRole('region', { name: '站点公告' })).toBeNull();
+    unmount();
+
+    // Re-reading storage succeeds (empty), but reads merge the in-memory fallback.
+    renderBar([quotaNotice]);
+    expect(screen.queryByRole('region', { name: '站点公告' })).toBeNull();
   });
 });

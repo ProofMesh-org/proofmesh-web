@@ -1,4 +1,5 @@
 export { Badge, type BadgeTone } from './Badge';
+export { CopyButton } from './CopyButton';
 export { DataTable, Pager, usePagination, type DataColumn, type DataTableProps, type Pagination, type PagerProps } from './DataTable';
 export { LeanCode, type LeanCodeProps } from './LeanCode';
 export {

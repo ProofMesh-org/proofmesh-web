@@ -1,8 +1,6 @@
 name: Deploy Production
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [dev, main]
     paths:
@@ -50,8 +48,9 @@ jobs:
   deploy:
     needs: verify
     if: >-
-      github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'ProofMesh-org/proofmesh-web'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: prod-deploy
@@ -68,10 +67,14 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Check production backend public rankings privacy before upload
+        env:
+          PRODUCTION_HEALTH_BASE: ${{ vars.PRODUCTION_HEALTH_BASE }}
+        run: npm run check:public-rankings -- "${PRODUCTION_HEALTH_BASE:-https://proofmesh.goldbach.tech}"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ProofMesh-org/proofmesh-client
-          ref: 4bb65d4135a3e2b1a281a5bb303735b892543773
+          ref: c3f8c4c2c7634311c18f29d0d3996044d4e67958
           path: installer-source
           persist-credentials: false
       - name: Build production static artifacts (v3-dist)

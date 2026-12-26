@@ -1,6 +1,6 @@
 {
   "name": "proofmesh-web",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "private": true,
   "type": "module",
   "description": "ProofMesh web front end: landing page, one-click onboarding and cluster monitor",
@@ -8,12 +8,14 @@
     "dev": "vite",
     "dev:mock": "node mock/server.mjs",
     "dev:all": "concurrently -k -n api,web -c magenta,cyan \"node mock/server.mjs\" \"vite\"",
+    "preview:offline": "concurrently -k -n api,web -c magenta,cyan \"node mock/server.mjs --port 8799\" \"vite preview --host 127.0.0.1 --port 4180 --strictPort\"",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b --pretty false",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:api": "node --test tests/mock-contract.test.mjs"
+    "test:api": "node --test tests/mock-contract.test.mjs tests/check-public-rankings.test.mjs",
+    "check:public-rankings": "node scripts/check_public_rankings.mjs"
   },
   "dependencies": {
     "katex": "^0.19.1",

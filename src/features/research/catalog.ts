@@ -1,7 +1,4 @@
 import { ApiError, errorMessage } from '@/api/client';
-import { reads, type Reader } from '@/api/endpoints';
-import type { ResearchProjectCatalog } from '@/api/types';
-import { retryTransientRead } from '@/core/retry';
 
 /* A small read must not leave the page waiting through a rolling deployment.
  * Three bounded attempts with short timeouts finish in under ten seconds even
@@ -9,21 +6,6 @@ import { retryTransientRead } from '@/core/retry';
 export const RESEARCH_PROJECTS_TIMEOUT_MS = 3_000;
 export const RESEARCH_PROJECTS_MAX_ATTEMPTS = 3;
 export const RESEARCH_PROJECTS_RETRY_DELAYS_MS = [100, 250] as const;
-
-export function fetchResearchProjectCatalog(
-  client: Reader,
-  signal: AbortSignal,
-): Promise<ResearchProjectCatalog> {
-  return retryTransientRead(
-    (attemptSignal) =>
-      reads.researchProjects(client, attemptSignal, RESEARCH_PROJECTS_TIMEOUT_MS),
-    signal,
-    {
-      attempts: RESEARCH_PROJECTS_MAX_ATTEMPTS,
-      delaysMs: RESEARCH_PROJECTS_RETRY_DELAYS_MS,
-    },
-  );
-}
 
 export interface ResearchProjectErrorCopy {
   heading: string;

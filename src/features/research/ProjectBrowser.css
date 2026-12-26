@@ -5,7 +5,7 @@
 
 .project-access h2 {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--fs-md);
   font-weight: 650;
   letter-spacing: normal;
   color: var(--text);
@@ -47,7 +47,7 @@
 
 .project-detail h2 {
   margin: 0;
-  font-size: 21px;
+  font-size: var(--fs-lg);
   font-weight: 650;
   letter-spacing: normal;
   color: var(--text);
@@ -58,7 +58,7 @@
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 6px 16px;
   margin: 16px 0;
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
 }
 
 .project-detail-grid dt {
@@ -98,7 +98,7 @@
 
 .project-detail-section h3 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--fs-body);
 }
 
 .project-json,
@@ -118,7 +118,7 @@
 .project-event-list {
   margin: 0;
   padding-left: 20px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .project-event-list li {
@@ -137,7 +137,7 @@
   align-items: center;
   gap: 8px;
   margin-top: 8px;
-  font-size: 14px;
+  font-size: var(--fs-body);
   color: var(--text);
 }
 
@@ -147,7 +147,7 @@
 
 .parity-lab-hero h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: var(--fs-lg);
   font-weight: 650;
   color: var(--text);
 }
@@ -172,7 +172,7 @@
 
 .parity-lab-launcher h2 {
   margin: 0;
-  font-size: 19px;
+  font-size: var(--fs-lg);
 }
 
 .project-inline-form {
@@ -183,7 +183,7 @@
 .project-inline-form h3,
 .project-inline-form h4 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--fs-body);
 }
 
 .project-form-grid {

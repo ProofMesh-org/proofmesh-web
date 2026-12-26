@@ -1,5 +1,5 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
-import { CopyButton } from '../CopyButton';
+import { CopyButton } from './CopyButton';
 import { leanTokenClass, tokenizeLeanLines } from '@/core/lean';
 
 export interface LeanCodeProps {

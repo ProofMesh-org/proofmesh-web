@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useMemo, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, reads } from '@/api/endpoints';
 import type { AdminModelTier } from '@/api/types';
@@ -27,16 +27,31 @@ export function ModelTiersTab() {
   const [modelId, setModelId] = useState('');
   const [tier, setTier] = useState('B');
   const [aliases, setAliases] = useState('');
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<AdminModelTier | null>(null);
+  const stale = editing && models.find((model) => model.model_id === editing.model_id)?.version !== editing.version;
+  const locked = busy || catalog.loading || !!catalog.error;
+  const channel = useRef<BroadcastChannel | null>(null);
+  const { refresh } = catalog;
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const updates = new BroadcastChannel('proofmesh-model-tiers');
+    channel.current = updates;
+    updates.onmessage = refresh;
+    return () => {
+      channel.current = null;
+      updates.close();
+    };
+  }, [refresh]);
+
+  const writeFailed = (caught: unknown) => {
+    setError(errorMessage(caught));
+    if (caught instanceof ApiError && caught.status === 409) refresh();
+  };
 
   const afterWrite = () => {
-    client.invalidate();
-    catalog.refresh();
-    if (typeof BroadcastChannel !== 'undefined') {
-      const channel = new BroadcastChannel('proofmesh-model-tiers');
-      channel.postMessage('refresh');
-      channel.close();
-    }
+    client.clearReadCache();
+    refresh();
+    channel.current?.postMessage('refresh');
   };
   const visible = useMemo(
     () =>
@@ -55,11 +70,11 @@ export function ModelTiersTab() {
     setModelId('');
     setTier('B');
     setAliases('');
-    setEditing(false);
+    setEditing(null);
   };
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy) return;
+    if (locked || stale) return;
     const id = modelId.trim();
     if (!id) {
       setError('请输入规范 model_id');
@@ -72,7 +87,7 @@ export function ModelTiersTab() {
     setBusy(true);
     setError('');
     try {
-      await commands.saveAdminModelTier(client, id, {
+      await commands.saveAdminModelTier(client, id, editing?.version ?? 'new', {
         tier,
         aliases: aliases
           .split(/[\n,]/)
@@ -83,7 +98,7 @@ export function ModelTiersTab() {
       afterWrite();
       toast.show('模型目录已保存', { tone: 'success' });
     } catch (caught) {
-      setError(errorMessage(caught));
+      writeFailed(caught);
     } finally {
       setBusy(false);
     }
@@ -99,12 +114,12 @@ export function ModelTiersTab() {
     setBusy(true);
     setError('');
     try {
-      await commands.deleteAdminModelTier(client, model.model_id);
+      await commands.deleteAdminModelTier(client, model.model_id, model.version);
       if (editing && modelId === model.model_id) reset();
       afterWrite();
       toast.show('模型已删除', { tone: 'success' });
     } catch (caught) {
-      setError(errorMessage(caught));
+      writeFailed(caught);
     } finally {
       setBusy(false);
     }
@@ -125,6 +140,11 @@ export function ModelTiersTab() {
           当前 Host 尚未提供模型目录管理接口。请更新 Host 后使用；原有模型只读页仍可查看。
         </p>
       ) : null}
+      {stale && !unsupported && (
+        <p className="field-error" role="alert">
+          该模型已被修改或删除，草稿已保留。请复制需要保留的内容，再取消编辑并核对最新目录。
+        </p>
+      )}
       {error && !unsupported ? (
         <p className="field-error" role="alert">
           {error}
@@ -140,7 +160,7 @@ export function ModelTiersTab() {
               <input
                 className="input"
                 value={modelId}
-                disabled={editing || busy}
+                disabled={!!editing || busy}
                 onChange={(e) => setModelId(e.target.value)}
                 placeholder="example-model"
               />
@@ -169,7 +189,7 @@ export function ModelTiersTab() {
               />
             </label>
             <div className="admin-op-row">
-              <button className="button button-primary button-small" disabled={busy}>
+              <button className="button button-primary button-small" disabled={locked || !!stale}>
                 {busy ? '保存中…' : editing ? '保存修改' : '新增模型'}
               </button>
               {editing ? (
@@ -225,10 +245,10 @@ export function ModelTiersTab() {
                       <td>
                         <button
                           className="button button-small"
-                          disabled={busy}
+                          disabled={locked || !model.version}
                           onClick={() => {
                             setError('');
-                            setEditing(true);
+                            setEditing(model);
                             setModelId(model.model_id);
                             setTier(model.tier);
                             setAliases(model.aliases.join('\n'));
@@ -238,7 +258,7 @@ export function ModelTiersTab() {
                         </button>{' '}
                         <button
                           className="button button-small button-quiet"
-                          disabled={busy}
+                          disabled={locked || !model.version}
                           onClick={() => void remove(model)}
                         >
                           删除

@@ -36,7 +36,7 @@ export const TASK_STATUS: Record<string, { label: string; tone: BadgeTone }> = {
 
 export function taskStatusInfo(status: string | null | undefined): { label: string; tone: BadgeTone } {
   const key = status || 'UNKNOWN';
-  return TASK_STATUS[key] ?? { label: key === 'UNKNOWN' ? '未知' : key, tone: 'muted' };
+  return TASK_STATUS[key] ?? { label: key === 'UNKNOWN' ? '未知状态' : '其他状态', tone: 'muted' };
 }
 
 export interface MonitorTaskRow {

@@ -1,48 +1,32 @@
-/* Sub-tab 2: Merged Proof view (GET /api/tasks/:taskId/merged) with LeanCode + .lean download. */
+/* Sub-tab 2: Merged Proof view (GET /api/tasks/:taskId?include_proofs=1) with LeanCode + .lean download. */
 
 import { ApiError, errorMessage } from '@/api/client';
-import { reads } from '@/api/endpoints';
-import type { MergedProof, TaskDetail } from '@/api/types';
-import { CopyButton } from '@/components/CopyButton';
-import { Badge, LeanCode, useToast } from '@/components/ui';
+import { paths, reads } from '@/api/endpoints';
+import type { TaskDetail } from '@/api/types';
+import { Badge, CopyButton, LeanCode, useToast } from '@/components/ui';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
-import { taskStatusMeta } from './utils';
+import { downloadLeanFile, taskStatusMeta } from './utils';
 
 export interface MergedProofTabProps {
   task: TaskDetail;
-}
-
-function downloadLeanFile(filename: string, source: string): void {
-  const blob = new Blob([source], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
 }
 
 export function MergedProofTab({ task }: MergedProofTabProps) {
   const { client, authEpoch } = useSession();
   const toast = useToast();
 
-  const { data, error, loading, refresh } = useQuery<MergedProof>({
+  const { data, error, loading, refresh } = useQuery<TaskDetail>({
     key: `wb-merged:${task.task_id}:${authEpoch}`,
     fetcher: async (signal) => {
-      try {
-        return await reads.taskMerged(client, task.task_id, signal);
-      } catch (error) {
-        // Some Hosts expose the planner source only on the full task overview.
-        if (!(error instanceof ApiError) || ![404, 405].includes(error.status)) throw error;
-        const full = await reads.task(client, task.task_id, signal);
-        if (!('merged_source' in full)) {
-          throw new ApiError('当前身份无权查看完整合并源码', { status: 403, path: error.path });
-        }
-        return full;
+      const full = await reads.task(client, task.task_id, signal);
+      if (!('merged_source' in full)) {
+        throw new ApiError('当前身份无权查看完整合并源码', {
+          status: 403,
+          path: paths.task(task.task_id),
+        });
       }
+      return full;
     },
   });
 
@@ -91,7 +75,7 @@ export function MergedProofTab({ task }: MergedProofTabProps) {
       {forbidden ? (
         <div className="wb-callout">
           <strong>当前身份无权查看完整合并源码</strong>
-          <p className="hint">{errorMessage(error)}（仅 Planner 或管理员可访问合并证明接口）。</p>
+          <p className="hint">{errorMessage(error)}（仅 Planner 或管理员可访问合并证明源码）。</p>
         </div>
       ) : error && !source ? (
         <div className="empty-state" role="alert">

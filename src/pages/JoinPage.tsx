@@ -1,30 +1,21 @@
 /* Join page (`/join` and `/join/form`):
- *   1. One-click onboarding wizard & client artifact verification
+ *   1. One-click onboarding wizard (v3+ installer with GitHub Device Flow + PAT)
  *   2. Independent draft Verifier onboarding through the v3 installer
- *   3. Invite code redemption (`#invite`, `?code=...`, `#invite?code=...`)
- *   4. Official QQ community & static feedback / help entries
+ *   3. Official QQ community & static feedback / help entries
  */
 
 import { useEffect } from 'react';
-import { reads } from '@/api/endpoints';
-import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import { installerChannel } from '@/features/join/install';
 import { CommunityHelpSection } from '@/features/join/CommunityHelpSection';
-import { InviteRedeemSection } from '@/features/join/InviteRedeemSection';
 import { QuickStartSection } from '@/features/join/QuickStartSection';
 import { VerifierEnrollSection } from '@/features/join/VerifierEnrollSection';
 import '@/styles/monitor-join.css';
 
 export function JoinPage() {
-  const { client, bootstrap, bootstrapReady } = useSession();
+  const { bootstrap, bootstrapReady } = useSession();
   const channel = installerChannel(bootstrap.installer_origin, bootstrap.github_device_pat);
-  const bundle = useQuery({
-    key: bootstrapReady && !channel.external ? 'join-client-bundle' : null,
-    fetcher: (signal) => reads.clientBundle(client, signal),
-  });
-  const clientMajor = Number.parseInt(bundle.data?.client_version ?? '', 10);
-  const v3 = bootstrapReady && (channel.external || (Number.isFinite(clientMajor) && clientMajor >= 3));
+  const v3 = bootstrapReady;
   const canInstallVerifier = v3 && bootstrap.remote_verifier !== false && channel.scripts.startsWith('https://');
 
   useEffect(() => {
@@ -37,20 +28,24 @@ export function JoinPage() {
         <div>
           <h1>接入指南</h1>
           <p className="section-intro">
-            运行安装命令，选择角色，在 GitHub 输入终端显示的一次性设备码。
+            {bootstrap.github_enabled
+              ? '运行安装命令，选择角色，在 GitHub 输入终端显示的一次性设备码。'
+              : '运行安装命令，选择角色，并按安装器提示完成凭据配置。'}
           </p>
         </div>
         <nav className="join-nav-pills" aria-label="接入分区导航">
           <a href="#quick-start">一键接入</a>
           <a href="#verifier">Verifier 节点</a>
-          {!bootstrap.github_device_pat && <a href="#invite">邀请码兑换</a>}
           <a href="#community">社群与帮助</a>
         </nav>
       </div>
 
-      <QuickStartSection channel={channel} bundleQuery={bundle} v3={v3} canInstallVerifier={canInstallVerifier} />
-      <VerifierEnrollSection canInstall={canInstallVerifier} />
-      {!bootstrap.github_device_pat && <InviteRedeemSection />}
+      <QuickStartSection channel={channel} v3={v3} canInstallVerifier={canInstallVerifier} />
+      <VerifierEnrollSection
+        canInstall={canInstallVerifier}
+        dev={channel.dev}
+        githubEnabled={bootstrap.github_enabled}
+      />
       <CommunityHelpSection />
     </div>
   );
