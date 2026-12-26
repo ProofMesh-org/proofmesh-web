@@ -36,11 +36,11 @@ jobs:
     runs-on: ubuntu-latest
     environment: staging
     env:
-      STAGING_URL: ${{ vars.STAGING_URL }}
+      PROOFMESH_STAGING_ORIGIN: ${{ vars.PROOFMESH_STAGING_ORIGIN }}
     steps:
       - name: Require staging URL
         run: |
-          : "${STAGING_URL:?Configure STAGING_URL in the staging environment}"
+          : "${PROOFMESH_STAGING_ORIGIN:?Configure PROOFMESH_STAGING_ORIGIN in organization Actions variables}"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -49,13 +49,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Build static artifacts
-        run: npm run build
+        run: VITE_STAGING_ORIGIN="$PROOFMESH_STAGING_ORIGIN" npm run build
       - name: Check backend public rankings privacy before upload
-        run: npm run check:public-rankings -- "$STAGING_URL"
+        run: npm run check:public-rankings -- "$PROOFMESH_STAGING_ORIGIN"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ProofMesh-org/proofmesh-client
-          ref: c3f8c4c2c7634311c18f29d0d3996044d4e67958
+          ref: a1988799c9936e9c02b8c3295499e79f0f06a3cf
           path: installer-source
           persist-credentials: false
       - name: Include same-origin DEV installer with the published verifier revision
@@ -64,7 +64,7 @@ jobs:
           set -euo pipefail
           manifest=https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist/client-bundle.json
           revision=$(curl -fsS --retry 3 "$manifest" | jq -er 'select(.schema == 1 and .channel == "dev") | .engine_commit | select(test("^[0-9a-f]{40}$"))')
-          python3 -m scripts.build_hosted ../dist/client/v3 --dev-revision "$revision"
+          python3 -m scripts.build_hosted ../dist/client/v3 --dev-revision "$revision" --staging-origin "$PROOFMESH_STAGING_ORIGIN"
           python3 scripts/check_bundle.py ../dist/client/v3 --dev-revision "$revision"
           node ../scripts/hosted_checksums.mjs ../dist/client/v3
       - name: Deploy static release archive over SSH
@@ -102,7 +102,7 @@ jobs:
       - name: External frontend & backend health check
         run: |
           set -euo pipefail
-          base="$STAGING_URL"
+          base="$PROOFMESH_STAGING_ORIGIN"
           base="${base%/}"
           for file in install.sh{,.sha256} install.ps1{,.sha256} client.pyz{,.sha256} client-bundle.json{,.sha256}; do
             curl -fsS --compressed --max-time 30 "$base/client/v3/$file" | cmp - "dist/client/v3/$file"

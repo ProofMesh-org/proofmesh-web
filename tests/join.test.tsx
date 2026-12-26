@@ -132,7 +132,7 @@ describe('join page — Verifier node onboarding', () => {
       dev: false,
       external: false,
     });
-    expect(installerChannel('https://proofmesh.dwknowledge.cloud').dev).toBe(true);
+    expect(installerChannel('https://unconfigured-stage.example').dev).toBe(false);
     const { calls } = mockHost(
       defaultHost({
         'GET /api/web/bootstrap': { body: { github_enabled: true, github_device_pat: true, installer_origin: production } },
@@ -306,7 +306,8 @@ describe('join page — Verifier node onboarding', () => {
           body: {
             github_enabled: true,
             github_device_pat: true,
-            installer_origin: 'https://proofmesh.dwknowledge.cloud',
+            installer_origin: 'https://stage-new.example',
+            installer_channel: 'dev',
             remote_verifier: true,
           },
         },
@@ -338,6 +339,36 @@ describe('join page — community & static feedback links', () => {
 });
 
 describe('join pure helpers', () => {
+  it('takes the announced installer channel and origin ahead of legacy deployment configuration', () => {
+    vi.stubEnv('VITE_API_BASE', 'https://stage-fixture.example');
+    vi.stubEnv('VITE_STAGING_ORIGIN', 'https://stage-fixture.example');
+
+    expect(installerChannel('https://stage-new.example', true, 'dev')).toEqual({
+      scripts: 'https://stage-new.example/client/v3', dev: true, external: true,
+    });
+    expect(installerChannel('https://stage-new.example', false, 'dev')).toEqual({
+      scripts: 'https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist',
+      dev: true, external: true,
+    });
+    expect(installerChannel('https://stage-fixture.example', true, 'stable')).toEqual({
+      scripts: 'https://stage-fixture.example', dev: false, external: false,
+    });
+    // Omitted or null channel is the sole compatibility window for older Hosts.
+    expect(installerChannel(null, true)).toEqual({
+      scripts: 'https://stage-fixture.example/client/v3', dev: true, external: true,
+    });
+    expect(installerChannel(null, true, null).dev).toBe(true);
+    vi.stubEnv('VITE_STAGING_ORIGIN', '');
+    expect(installerChannel(null, true).dev).toBe(false);
+  });
+
+  it('does not fall back to the production host for invalid DEV installer origins', () => {
+    vi.stubEnv('VITE_API_BASE', 'javascript:alert(1)');
+    expect(installerChannel('http://insecure.example', true, 'dev')).toEqual({
+      scripts: '', dev: true, external: true,
+    });
+  });
+
   it('validates installer origin and platform commands', () => {
     expect(safeInstallerOrigin('https://proofmesh.goldbach.tech/')).toBe('https://proofmesh.goldbach.tech');
     expect(safeInstallerOrigin('http://localhost:4173')).toBe('http://localhost:4173');
@@ -364,7 +395,8 @@ describe('join pure helpers', () => {
 });
 
 it('uses the local staging device installer without probing retired invitations', async () => {
-  vi.stubEnv('VITE_API_BASE', 'https://proofmesh.dwknowledge.cloud');
+  vi.stubEnv('VITE_API_BASE', 'https://stage-fixture.example');
+  vi.stubEnv('VITE_STAGING_ORIGIN', 'https://stage-fixture.example');
   const { calls } = mockHost(
     defaultHost({
       'GET /api/web/bootstrap': {
@@ -376,7 +408,7 @@ it('uses the local staging device installer without probing retired invitations'
   await screen.findByText(/无需复制个人令牌/);
   fireEvent.click(screen.getByRole('tab', { name: 'Linux / WSL' }));
   expect(document.querySelector('.install-command')).toHaveTextContent(
-    'curl -fsSL https://proofmesh.dwknowledge.cloud/client/v3/install.sh | sh',
+    'curl -fsSL https://stage-fixture.example/client/v3/install.sh | sh',
   );
   expect(screen.queryByText('邀请码兑换')).not.toBeInTheDocument();
   expect(calls.some(({ path }) => path === '/api/github/join')).toBe(false);

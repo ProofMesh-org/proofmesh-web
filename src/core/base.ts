@@ -78,3 +78,32 @@ export function relocateBareAuthCallback(): void {
     `${base}${callbackPath}${search}${hash}`,
   );
 }
+
+/** Loopback hosts may use http:// for local development; everything else must be HTTPS. */
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+}
+
+/** Accepts only a bare https origin (plus optional deployment path); plaintext http
+ *  is limited to loopback development hosts so copied install commands cannot be
+ *  fetched over an interceptable channel. Brackets are only allowed on IPv6 hosts,
+ *  never inside the deployment pathname (which would trigger curl/shell globbing). */
+export function safeInstallerOrigin(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'http:') {
+      if (!isLoopbackHost(url.hostname)) return null;
+    } else if (url.protocol !== 'https:') {
+      return null;
+    }
+    if (url.username || url.password || url.search || url.hash) return null;
+    const baseOrigin = url.origin;
+    const pathname = url.pathname.replace(/\/+$/, '');
+    if (!/^[A-Za-z0-9:/._~%[\]-]+$/.test(baseOrigin)) return null;
+    if (!/^[A-Za-z0-9/._~%-]*$/.test(pathname)) return null;
+    return `${baseOrigin}${pathname}`;
+  } catch {
+    return null;
+  }
+}

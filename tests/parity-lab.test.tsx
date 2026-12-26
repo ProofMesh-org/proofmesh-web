@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import App from '../src/App';
+import { ParityLabCliGuide } from '../src/features/research/ProjectWorkbenchControls';
 import {
   PARITY_LAB_BENCH_ID,
   PARITY_LAB_DEFAULT_WORK,
@@ -40,6 +41,16 @@ afterEach(() => {
   delete window.__PROOFMESH_CONFIG__;
   localStorage.clear();
   sessionStorage.clear();
+});
+
+describe('Parity-Lab CLI guide host origin', () => {
+  it('uses the configured API Host rather than the browser or a fixed domain', () => {
+    window.__PROOFMESH_CONFIG__ = { api_base: 'https://stage-new.example/team' };
+    render(<ParityLabCliGuide projectId={PARITY_LAB_PROJECT_ID} />);
+    expect(screen.getByRole('region', { name: '725 算力机接入速查' })).toHaveTextContent(
+      'https://stage-new.example/team/api/v4/projects/' + PARITY_LAB_PROJECT_ID + '/work?claimable=true',
+    );
+  });
 });
 
 describe('Parity-Lab 1218 workbench (#162)', () => {

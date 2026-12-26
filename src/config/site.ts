@@ -27,9 +27,10 @@ export const SITE = {
    */
   fallbackInstallerOrigin:
     import.meta.env.VITE_FALLBACK_INSTALLER_ORIGIN || 'https://proofmesh.goldbach.tech',
-  /** Optional staging host origin that switches JoinPage onto the dev channel. */
-  stagingOrigin:
-    import.meta.env.VITE_STAGING_ORIGIN || 'https://proofmesh.dwknowledge.cloud',
+  /** Explicit deployment fallback for older Hosts without installer_channel. */
+  get stagingOrigin(): string | null {
+    return import.meta.env.VITE_STAGING_ORIGIN || null;
+  },
   verifierRequirements: {
     toolchainLabel: import.meta.env.VITE_VERIFIER_TOOLCHAIN || 'Lean 4.36.0 与 Mathlib',
     minMemoryGiB: Number.isFinite(parsedMinMemoryGiB) && parsedMinMemoryGiB > 0 ? parsedMinMemoryGiB : 8,

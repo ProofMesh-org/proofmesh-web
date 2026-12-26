@@ -142,6 +142,8 @@ export function QuickStartSection({ channel, v3, canInstallVerifier }: QuickStar
               <InstallCommand command={command} />
               <CopyButton text={command} label="安装命令" />
             </>
+          ) : bootstrapReady ? (
+            <span role="status">站点未提供有效安装地址，请联系维护者。</span>
           ) : (
             <span className="skeleton-line" role="status">
               <span className="sr-only">正在读取安装地址</span>
