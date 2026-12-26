@@ -49,6 +49,13 @@ export function hasAgentsCapability(bootstrap: BootstrapResponse): boolean {
   return hasCapability(bootstrap, 'agents');
 }
 
+/** Personal Access Token routes (/api/me/tokens) mount when agents or GitHub WebFlow is enabled.
+ *  Defaults to true on legacy Hosts without a capabilities manifest. */
+export function hasPersonalTokensCapability(bootstrap: BootstrapResponse): boolean {
+  if (!bootstrap.capabilities) return true;
+  return hasAgentsCapability(bootstrap) || Boolean(bootstrap.github_enabled);
+}
+
 /** Host admin control plane (/api/admin). Defaults to true on legacy Hosts without a manifest. */
 export function hasAdminControlCapability(bootstrap: BootstrapResponse): boolean {
   return hasCapability(bootstrap, 'admin-control');

@@ -1,6 +1,6 @@
 /* Capability-gating regression tests for core / core-read / full Host deployments (#230). */
 
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider, ToastProvider } from '../src/components/ui';
@@ -149,15 +149,68 @@ afterEach(() => {
 });
 
 describe('PROOFMESH_CAPABILITIES=core (no agents, admin-control, projects)', () => {
-  it('skips /api/me/agents* polling on AccountPage while keeping /api/me/tokens available', async () => {
+  it('skips /api/me/agents* polling on AccountPage while keeping /api/me/tokens when GitHub WebFlow is enabled', async () => {
     const { calls } = mockHost(baseAuthRoutes(CORE_CAPS));
     renderPage('/account', '/account', <AccountPage />);
 
     expect(
       await screen.findByText(/当前 Host 未启用在线 Prover 实例管理能力组（agents）/),
     ).toBeInTheDocument();
+    await waitFor(() => expect(calls.some((call) => call.path === '/api/me/tokens')).toBe(true));
     expect(calls.some((call) => call.path.startsWith('/api/me/agents'))).toBe(false);
+  });
+
+  it('skips /api/me/tokens and /api/me/agents on self-hosted core + PAT login when GitHub OAuth is disabled', async () => {
+    writeStoredToken('tok-member');
+    const { calls } = mockHost(
+      baseAuthRoutes(CORE_CAPS, {
+        'GET /api/web/bootstrap': {
+          body: {
+            github_enabled: false,
+            github_username: null,
+            github_bound: false,
+            capabilities: CORE_CAPS,
+            project_api: 'legacy',
+          },
+        },
+      }),
+    );
+    renderPage('/account', '/account', <AccountPage />);
+
+    expect(
+      await screen.findByText(/当前自托管 Host 未启用 agents 能力组或 GitHub Web 登录，未挂载个人访问令牌自签发接口/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/当前 Host 未启用在线 Prover 实例管理能力组（agents）/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /生成令牌|签发令牌/ })).toBeNull();
+    expect(calls.some((call) => call.path.startsWith('/api/me/tokens'))).toBe(false);
+    expect(calls.some((call) => call.path.startsWith('/api/me/agents'))).toBe(false);
+  });
+
+  it('keeps /api/me/tokens available without GitHub OAuth when agents capability is enabled', async () => {
+    writeStoredToken('tok-member');
+    const { calls } = mockHost(
+      baseAuthRoutes([...CORE_CAPS, 'agents'], {
+        'GET /api/web/bootstrap': {
+          body: {
+            github_enabled: false,
+            github_username: null,
+            github_bound: false,
+            capabilities: [...CORE_CAPS, 'agents'],
+            project_api: 'legacy',
+          },
+        },
+        'GET /api/me/agents?activity=1': {
+          body: { desired_count: 1, max_instances: 4, active_leases: 0, lease_limit: 4, agents: [] },
+        },
+      }),
+    );
+    renderPage('/account', '/account', <AccountPage />);
+
+    expect(await screen.findByRole('button', { name: '刷新列表' })).toBeInTheDocument();
     expect(calls.some((call) => call.path === '/api/me/tokens')).toBe(true);
+    expect(calls.some((call) => call.path === '/api/me/agents?activity=1')).toBe(true);
   });
 
   it('skips all /api/admin/* polling and tab fetches on AdminPage when admin-control is disabled', async () => {
