@@ -1051,6 +1051,59 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------------------------- prover presence ------------------------------ */
+
+.prover-state-bar {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.prover-state-bar figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.prover-members {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 12px;
+}
+
+.prover-members-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+.prover-members-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.prover-members-title h3 {
+  margin: 0;
+  font-size: var(--fs-sm, 13px);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.prover-model-cell,
+.member-status-cell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 @media (max-width: 560px) {
   .priority-alert {
     grid-template-columns: minmax(0, 1fr);
@@ -1062,7 +1115,9 @@
     justify-self: start;
   }
 
-  .recent-runs-head {
+  .recent-runs-head,
+  .prover-members-head {
     flex-direction: column;
+    align-items: flex-start;
   }
 }
