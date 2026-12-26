@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
+import { POLL_INTERVAL_MS } from '../src/api/config';
 import { ConfirmProvider, ToastProvider } from '../src/components/ui';
 import { SessionProvider } from '../src/core/session';
 import { hardwareSummary } from '../src/features/monitor/types';
@@ -238,7 +239,7 @@ describe('monitor page', () => {
     mockHost(anonymousHost({ status: 503, body: { error: 'Host 正在重载配置' } }));
     renderMonitor();
     expect(await screen.findByText('暂时无法读取集群快照：Host 正在重载配置')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重试读取快照' })).toBeEnabled();
   });
 
   it('flags Host maintenance', async () => {
@@ -324,7 +325,7 @@ describe('monitor page', () => {
     });
   });
 
-  it('keeps a visited tab mounted so its child query is not restarted on return', async () => {
+  it('keeps a visited tab mounted and revalidates its leaderboard on return', async () => {
     const host = mockHost(
       authenticatedHost(
         { body: sampleSnapshot() },
@@ -339,19 +340,226 @@ describe('monitor page', () => {
     await screen.findByText('2,251');
 
     fireEvent.click(screen.getByRole('tab', { name: '排行榜与动态' }));
-    await screen.findByRole('heading', { name: '贡献者排行榜' });
+    const heading = await screen.findByRole('heading', { name: '贡献者排行榜' });
     await waitFor(() =>
       expect(host.calls.filter((call) => call.path === '/api/leaderboard')).toHaveLength(1),
     );
 
     fireEvent.click(screen.getByRole('tab', { name: '集群总览' }));
     fireEvent.click(screen.getByRole('tab', { name: '排行榜与动态' }));
-    expect(screen.getByRole('heading', { name: '贡献者排行榜' })).toBeInTheDocument();
-    expect(host.calls.filter((call) => call.path === '/api/leaderboard')).toHaveLength(1);
+    expect(screen.getByRole('heading', { name: '贡献者排行榜' })).toBe(heading);
+    await waitFor(() =>
+      expect(host.calls.filter((call) => call.path === '/api/leaderboard')).toHaveLength(2),
+    );
+  });
+});
 
+describe('monitor data freshness', () => {
+  const queuePath = '/api/dispatch/queue?model_id=unknown';
+
+  beforeEach(() => {
+    // Only advance polling, leaving the transport's independent timeout alone.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
+    vi.advanceTimersByTime(1_000);
+  });
+
+  afterEach(() => vi.useRealTimers());
+
+  async function poll() {
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
     });
+  }
+
+  it('refreshes independent sources, keeps the failed read time, and retries only that source', async () => {
+    let generation = 0;
+    let offline: 'queue' | 'pool' | null = null;
+    const { calls } = mockHost(authenticatedHost({ body: sampleSnapshot() }, {
+      '/api/models/tiers': { body: { tiers: {} } },
+      [queuePath]: () => offline === 'queue'
+        ? { status: 503, body: { error: 'offline' } }
+        : { body: { queue: [{ task_id: `task-${generation}`, node_id: 'root' }] } },
+      '/api/verifiers': () => offline === 'pool'
+        ? { status: 503, body: { error: 'offline' } }
+        : { body: { workers: [{ worker_id: `worker-${generation}` }] } },
+    }));
+    const count = (path: string) => calls.filter((call) => call.path === path).length;
+    renderMonitorIsolated('/monitor?tab=models');
+    await screen.findByText('task-0');
+    await screen.findByText('worker-0');
+    const initial = screen.getByText(/调度队列读取于/).textContent;
+    const catalogReads = count('/api/models/tiers');
+    expect(screen.getByText(/模型分级目录读取于/)).toHaveTextContent('GMT');
+    expect(screen.queryByText('实时')).toBeNull();
+
+    for (generation = 1; generation <= 3; generation++) await poll();
+    expect(count('/api/health')).toBe(4);
+    expect(count('/api/cluster/live?omit=tasks_summary%2Cleaderboards')).toBe(4);
+    expect(count('/api/models/tiers')).toBe(catalogReads);
+    expect(count(queuePath)).toBe(4);
+    expect(count('/api/verifiers')).toBe(4);
+    expect(screen.getByText('task-3')).toBeVisible();
+    expect(screen.queryByText('task-0')).toBeNull();
+    const queueTime = screen.getByText(/调度队列读取于/).textContent;
+    expect(queueTime).not.toBe(initial);
+    const workerTime = screen.getByText(/验证节点池读取于/).textContent;
+
+    offline = 'queue';
+    await poll();
+    expect(count('/api/models/tiers')).toBe(catalogReads + 1);
+    expect(screen.getByText('task-3')).toBeVisible();
+    expect(screen.getByText('worker-4')).toBeVisible();
+    expect(screen.getByText(/调度队列读取于/).textContent).toBe(queueTime);
+    expect(screen.getByText(/验证节点池读取于/).textContent).not.toBe(workerTime);
+    offline = null;
+    fireEvent.click(screen.getByRole('button', { name: '重试读取调度队列' }));
+    expect(await screen.findByText('task-4')).toBeVisible();
+    expect(screen.queryByText(/刷新失败/)).toBeNull();
+    expect(count('/api/verifiers')).toBe(5);
+    generation++;
+    fireEvent.click(screen.getByRole('button', { name: '筛选队列' }));
+    expect(await screen.findByText('task-5')).toBeVisible();
+    expect(count(queuePath)).toBe(7);
+    offline = 'pool';
+    await poll();
+    expect(screen.getByText('worker-4')).toBeVisible();
+    offline = null;
+    fireEvent.click(screen.getByRole('button', { name: '重试读取验证节点池' }));
+    expect(await screen.findByText('worker-5')).toBeVisible();
+    expect(count(queuePath)).toBe(8);
+  });
+
+  it('skips overlapping queue reads, aborts on tab exit and keeps the draft separate from the applied filter', async () => {
+    const path = '/api/dispatch/queue?model_id=test';
+    const { fetchMock, calls } = mockHost(authenticatedHost({ body: sampleSnapshot() }, {
+      '/api/models/tiers': { body: { tiers: {} } },
+      '/api/verifiers': { body: { workers: [] } },
+      [queuePath]: { body: { queue: [] } },
+      [path]: { body: { queue: [{ task_id: 'filtered', node_id: 'root' }] } },
+    }));
+    const pending: AbortSignal[] = [];
+    const lookups: AbortSignal[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(path) && init?.signal) {
+        pending.push(init.signal);
+        await gate;
+      }
+      if (String(input).includes('/api/models/tiers?model_id=lookup') && init?.signal) {
+        lookups.push(init.signal);
+        await gate;
+      }
+      return fetchMock(input, init);
+    });
+    renderMonitorIsolated('/monitor?tab=models');
+    await screen.findByText(/调度队列读取于/);
+    const model = screen.getByLabelText(/模拟模型 ID/);
+    fireEvent.change(model, { target: { value: ' test ' } });
+    const submit = screen.getByRole('button', { name: '筛选队列' });
+    fireEvent.click(submit);
+    await poll();
+    expect(submit).toBeDisabled();
+    expect(pending).toHaveLength(1);
+    expect(pending[0].aborted).toBe(false);
+
+    fireEvent.change(model, { target: { value: 'new draft' } });
+    fireEvent.change(screen.getByLabelText('按 model_id 试查分级'), { target: { value: 'lookup' } });
+    fireEvent.click(screen.getByRole('button', { name: '查询分级' }));
+    fireEvent.click(screen.getByRole('tab', { name: '集群总览' }));
+    expect(pending[0].aborted).toBe(true);
+    expect(lookups[0].aborted).toBe(true);
+    const childCalls = () => calls.filter(({ path }) => path === '/api/verifiers' || path === '/api/models/tiers');
+    const before = childCalls().length;
+    fireEvent(document, new Event('visibilitychange'));
+    await poll();
+    expect(childCalls()).toHaveLength(before);
+    expect(pending).toHaveLength(1);
+    await act(async () => release());
+    expect(screen.queryByText('filtered')).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: '模型与调度' }));
+    expect(await screen.findByText('filtered')).toBeVisible();
+    expect(pending).toHaveLength(2);
+    expect(model).toHaveValue('new draft');
+    expect(screen.getByRole('button', { name: '查询分级' })).toBeEnabled();
+  });
+
+  it('does not restore a withdrawn member sample on a later transient error', async () => {
+    let status = 200;
+    mockHost(authenticatedHost({ body: sampleSnapshot() }, {
+      '/api/leaderboard': () => ({ status, body: { members: [{ member: 'retired-member' }] } }),
+    }));
+    renderMonitorIsolated('/monitor?tab=leaderboard');
+    await screen.findByText('retired-member');
+    status = 403;
+    await poll();
+    expect(screen.queryByText('retired-member')).toBeNull();
+    expect(screen.getByText('当前 Host 要求登录后查看贡献者排行榜。')).toBeVisible();
+    status = 503;
+    await poll();
+    expect(screen.queryByText('retired-member')).toBeNull();
+    expect(screen.queryByText(/贡献分读取于/)).toBeNull();
+    expect(screen.getByText(/暂时无法读取排行榜/)).toBeVisible();
+  });
+
+  it('recovers a missing snapshot separately from scores and stops refreshing a hidden board', async () => {
+    const live = { status: 503, body: {} };
+    let score = 152;
+    let failed = false;
+    const { calls } = mockHost(authenticatedHost(live, {
+      '/api/leaderboard': () => failed
+        ? { status: 503 }
+        : { body: { members: [{ member: 'member-one', total_score: score }] } },
+    }));
+    const boardReads = () => calls.filter(({ path }) => path === '/api/leaderboard').length;
+    renderMonitorIsolated('/monitor?tab=leaderboard');
+    expect(await screen.findByText('member-one')).toBeVisible();
+    expect(screen.queryByText('暂无模型效率统计')).toBeNull();
+    expect(screen.queryByText('暂无近期验证记录')).toBeNull();
+    live.status = 200;
+    live.body = sampleSnapshot();
+    fireEvent.click(await screen.findByRole('button', { name: '重试读取快照' }));
+    expect(await screen.findByText('近期验证记录')).toBeVisible();
+    expect(boardReads()).toBe(1);
+
+    failed = true;
+    const previous = screen.getByText(/贡献分读取于/).textContent;
+    await poll();
+    expect(screen.getByText('152')).toBeVisible();
+    expect(screen.getByText(/贡献分读取于/).textContent).toBe(previous);
+    failed = false;
+    score = 354;
+    fireEvent.click(screen.getByRole('button', { name: '重试读取贡献分' }));
+    expect(await screen.findByText('354')).toBeVisible();
+    expect(screen.queryByText(/刷新失败/)).toBeNull();
+    expect(boardReads()).toBe(3);
+
+    fireEvent.click(screen.getByRole('tab', { name: '集群总览' }));
+    await poll();
+    expect(boardReads()).toBe(3);
+  });
+
+  it('polls the task directory only while an active task view lacks a summary', async () => {
+    const live = { body: { ...sampleSnapshot(), tasks_summary: undefined } };
+    let reads = 0;
+    mockHost(anonymousHost(live, {
+      '/api/tasks': () => ({ body: [{ task_id: `fallback-${++reads}`, status: 'ACTIVE' }] }),
+    }));
+    renderMonitorIsolated('/monitor?tab=tasks');
+    await screen.findByText('fallback-1');
+    expect(screen.getByText(/任务目录读取于/)).toBeVisible();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    await poll();
+    expect(reads).toBe(1);
+    hidden.mockReturnValue(false);
+    await poll();
+    expect(screen.getByText('fallback-2')).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: '集群总览' }));
+    await poll();
+    expect(reads).toBe(2);
+    fireEvent.click(screen.getByRole('tab', { name: /任务进度/ }));
+    expect(await screen.findByText('fallback-3')).toBeVisible();
   });
 });
 

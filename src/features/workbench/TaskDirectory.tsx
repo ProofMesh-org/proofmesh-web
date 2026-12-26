@@ -7,11 +7,20 @@ import { Badge, Pager, usePagination } from '@/components/ui';
 import { formatInteger } from '@/core/format';
 import { taskProgress, taskStatusMeta } from './utils';
 
-type StatusFilter = 'ALL' | 'ACTIVE' | 'MERGED' | 'MERGE_FAILED' | 'ARCHIVED';
+type StatusFilter =
+  | 'ALL'
+  | 'ACTIVE'
+  | 'NEEDS_REPLAN'
+  | 'PENDING_PROPOSALS'
+  | 'MERGED'
+  | 'MERGE_FAILED'
+  | 'ARCHIVED';
 
 const STATUS_PILLS: Array<{ id: StatusFilter; label: string }> = [
   { id: 'ALL', label: '全部' },
   { id: 'ACTIVE', label: '进行中' },
+  { id: 'NEEDS_REPLAN', label: '待重规划' },
+  { id: 'PENDING_PROPOSALS', label: '待审提案' },
   { id: 'MERGED', label: '已合并' },
   { id: 'MERGE_FAILED', label: '合并失败' },
   { id: 'ARCHIVED', label: '已归档' },
@@ -43,6 +52,8 @@ export function TaskDirectory({
     const counts: Record<StatusFilter, number> = {
       ALL: tasks.length,
       ACTIVE: 0,
+      NEEDS_REPLAN: 0,
+      PENDING_PROPOSALS: 0,
       MERGED: 0,
       MERGE_FAILED: 0,
       ARCHIVED: 0,
@@ -52,6 +63,8 @@ export function TaskDirectory({
       else if (task.status === 'MERGED') counts.MERGED += 1;
       else if (task.status === 'MERGE_FAILED') counts.MERGE_FAILED += 1;
       else if (task.status === 'ARCHIVED') counts.ARCHIVED += 1;
+      if ((task.needs_replan_nodes ?? 0) > 0) counts.NEEDS_REPLAN += 1;
+      if ((task.pending_replan_proposals ?? 0) > 0) counts.PENDING_PROPOSALS += 1;
     }
     return counts;
   }, [tasks]);
@@ -59,7 +72,13 @@ export function TaskDirectory({
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return tasks.filter((task) => {
-      if (status !== 'ALL' && task.status !== status) return false;
+      if (status === 'NEEDS_REPLAN') {
+        if ((task.needs_replan_nodes ?? 0) <= 0) return false;
+      } else if (status === 'PENDING_PROPOSALS') {
+        if ((task.pending_replan_proposals ?? 0) <= 0) return false;
+      } else if (status !== 'ALL' && task.status !== status) {
+        return false;
+      }
       if (!needle) return true;
       const hay = [
         task.task_id,
@@ -171,6 +190,7 @@ export function TaskDirectory({
               const openCount = task.open_nodes ?? 0;
               const leasedCount = task.leased_nodes ?? 0;
               const replanCount = task.needs_replan_nodes ?? 0;
+              const pendingProposals = task.pending_replan_proposals ?? 0;
               const dispatchOff = task.dispatch_enabled === false || task.dispatch_enabled === 0;
 
               return (
@@ -207,6 +227,7 @@ export function TaskDirectory({
                       <span>待认领 {formatInteger(openCount)}</span>
                       <span>证明中 {formatInteger(leasedCount)}</span>
                       {replanCount > 0 ? <span className="wb-metric-warn">待重规划 {formatInteger(replanCount)}</span> : null}
+                      {pendingProposals > 0 ? <span className="wb-metric-warn">待审提案 {formatInteger(pendingProposals)}</span> : null}
                       {pausedCount > 0 ? <span className="wb-metric-warn">暂停 {formatInteger(pausedCount)}</span> : null}
                       {typeof task.priority === 'number' ? <span>P{task.priority}</span> : null}
                       {task.owner_planner ? <span>负责 {task.owner_planner}</span> : null}

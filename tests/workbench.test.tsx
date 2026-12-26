@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POLL_INTERVAL_MS } from '../src/api/config';
 import type { NodeRow, TaskDetail, TaskListItem } from '../src/api/types';
 import { ConfirmProvider, ToastProvider } from '../src/components/ui';
 import { SessionProvider, useSession, writeStoredToken } from '../src/core/session';
+import * as treeUtils from '../src/features/workbench/utils';
 import { WorkbenchPage } from '../src/pages/WorkbenchPage';
 import { mockHost, type Route as MockRoute } from './helpers';
 
@@ -126,6 +128,7 @@ function makeDeepNodes(): NodeRow[] {
       version: 1,
       difficulty: 'chore',
       claimed_by: 'bob:prover-1-5e1f0c2a',
+      lease_epoch: 7,
       lease_expires_at: Math.floor(Date.now() / 1000) + 1200,
       model_id: 'kimi-k3.1-pro',
       harness: 'codex',
@@ -538,9 +541,129 @@ describe('WorkbenchPage · task directory & creation', () => {
     expect(await screen.findByText('L-deep-tree-069')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '创建任务' })).not.toBeInTheDocument();
   });
+
+  it('filters tasks by NEEDS_REPLAN and PENDING_PROPOSALS and displays pending proposal counts', async () => {
+    writeStoredToken('tok-admin');
+    const tasksWithBacklog = [
+      { ...SAMPLE_TASKS[0], needs_replan_nodes: 2, pending_replan_proposals: 5 },
+      { ...SAMPLE_TASKS[1], needs_replan_nodes: 0, pending_replan_proposals: 0 },
+      { ...SAMPLE_TASKS[2], needs_replan_nodes: 0, pending_replan_proposals: 3 },
+    ];
+    mockHost(authRoutes('admin', { 'GET /api/tasks': { body: tasksWithBacklog } }));
+
+    renderWorkbench('/workbench');
+    expect(await screen.findByText('L-deep-tree-069')).toBeInTheDocument();
+    expect(screen.getByText('待审提案 5')).toBeInTheDocument();
+    expect(screen.getByText('待审提案 3')).toBeInTheDocument();
+
+    const statusGroup = screen.getByRole('group', { name: '按任务状态筛选' });
+    fireEvent.click(within(statusGroup).getByRole('button', { name: /待重规划/ }));
+    expect(screen.getByText('L-deep-tree-069')).toBeInTheDocument();
+    expect(screen.queryByText('L-task-010')).not.toBeInTheDocument();
+    expect(screen.queryByText('L-task-fail')).not.toBeInTheDocument();
+
+    fireEvent.click(within(statusGroup).getByRole('button', { name: /待审提案/ }));
+    expect(screen.getByText('L-deep-tree-069')).toBeInTheDocument();
+    expect(screen.getByText('L-task-fail')).toBeInTheDocument();
+    expect(screen.queryByText('L-task-010')).not.toBeInTheDocument();
+  });
 });
 
 describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () => {
+  it('does not rebuild any of 241 mounted previews on a health poll and still applies changed permissions', async () => {
+    const task = makeDeepTaskDetail();
+    task.nodes = Array.from({ length: 241 }, (_, i) => ({
+      node_id: `deep-${i}`,
+      parent_node_id: i ? `deep-${Math.floor((i - 1) / 2)}` : null,
+      status: i < 120 ? 'DECOMPOSED' : 'OPEN',
+      version: 1,
+      statement: `lemma example_${i} : True := trivial`,
+      depends_on: [],
+    }));
+    const health = { role: 'planner', roles: ['planner'], member_id: 'lin', planner_can_create_tasks: true };
+    const intervals = vi.spyOn(window, 'setInterval');
+    const progress = vi.spyOn(treeUtils, 'taskProgress');
+    const previews = vi.spyOn(treeUtils, 'statementFirstLine');
+    writeStoredToken('tok-planner');
+    const { calls } = mockHost(authRoutes('planner', {
+      ...overviewRoutes(task),
+      'GET /api/health': { body: health },
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069');
+    const tree = await screen.findByRole('list');
+    expect(tree.children).toHaveLength(241);
+    expect(previews.mock.calls.length).toBeGreaterThanOrEqual(241);
+    expect(screen.getByText('创建任务')).toBeVisible();
+
+    // The inspector loads the selected node separately after the tree mounts.
+    const inspector = await screen.findByLabelText('节点详检 deep-0');
+    await within(inspector).findByText('先按 n mod 6 分类讨论。');
+
+    const poll = intervals.mock.calls.find(([, delay]) => delay === POLL_INTERVAL_MS)?.[0];
+    if (typeof poll !== 'function') throw new Error('Missing health timer');
+    const before = calls.length;
+    progress.mockClear();
+    previews.mockClear();
+    await act(async () => { poll(); });
+    expect(calls.slice(before).map(({ path }) => path)).toEqual(['/api/health']);
+    expect(progress).toHaveBeenCalledTimes(0);
+    expect(previews).toHaveBeenCalledTimes(0);
+
+    health.planner_can_create_tasks = false;
+    await act(async () => { poll(); });
+    expect(screen.queryByText('创建任务')).toBeNull();
+    expect(previews).toHaveBeenCalledTimes(0);
+
+    fireEvent.click(tree.querySelectorAll('.wb-tree-select')[1]);
+    await screen.findByLabelText('节点详检 deep-1');
+    expect(previews.mock.calls.map(([line]) => line)).toEqual([task.nodes[0].statement, task.nodes[1].statement]);
+
+    health.role = 'verifier';
+    health.roles = ['verifier'];
+    await act(async () => { poll(); });
+    expect(screen.getByText('当前身份无权访问证明工作台')).toBeVisible();
+    expect(tree).not.toBeInTheDocument();
+  });
+
+  it('retains nested folds and sibling order while search still reaches a folded node', async () => {
+    writeStoredToken('tok-prover');
+    mockHost(authRoutes('prover'));
+    renderWorkbench('/workbench/L-deep-tree-069?node=deep-8');
+    const tree = await screen.findByRole('list');
+    const ids = () => Array.from(tree.querySelectorAll('.wb-node-id'), (node) => node.textContent);
+    const toggle = (label: string) => fireEvent.click(within(tree).getByRole('button', { name: label }));
+    expect(tree.querySelector('[aria-current]')).toHaveTextContent('deep-8');
+    toggle('折叠 deep-1 的子节点');
+    expect(ids()).toEqual(['deep-0', 'deep-1', 'deep-1-side']);
+    toggle('折叠 deep-0 的子节点');
+    expect(ids()).toEqual(['deep-0']);
+
+    const search = screen.getByLabelText('搜索证明节点');
+    fireEvent.change(search, { target: { value: 'window_case_8_alt' } });
+    expect(ids()).toEqual(['deep-8-alt']);
+    fireEvent.change(search, { target: { value: '' } });
+    toggle('展开 deep-0 的子节点');
+    expect(ids()).toEqual(['deep-0', 'deep-1', 'deep-1-side']);
+    toggle('展开 deep-1 的子节点');
+    expect(tree.querySelector('[aria-current]')).toHaveTextContent('deep-8');
+  });
+
+  it('flattens a 6,357-level chain without recursion and keeps disconnected cycles finite', () => {
+    const nodes = Array.from({ length: 6357 }, (_, i) => ({
+      node_id: String(i), parent_node_id: i ? String(i - 1) : null,
+      status: 'OPEN', statement: 'True', depends_on: [],
+    }));
+    const rows = treeUtils.buildFlatTree([
+      ...nodes,
+      { ...nodes[0], node_id: 'a', parent_node_id: 'b' },
+      { ...nodes[0], node_id: 'b', parent_node_id: 'a' },
+    ]);
+    expect(rows).toHaveLength(nodes.length + 2);
+    expect(rows[nodes.length - 1]).toMatchObject({ depth: 6356, visualDepth: 4, hasChildren: false });
+    expect(rows.slice(-2).map(({ node, depth, childCount }) => [node.node_id, depth, childCount]))
+      .toEqual([['a', 0, 1], ['b', 1, 0]]);
+  });
+
   it('shows a neutral label for a finished task without open leaves', async () => {
     const task = makeDeepTaskDetail();
     task.status = 'MERGED';
@@ -555,7 +678,10 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
 
   it('caps visual indentation at level 4 for L-deep-tree-069 (depth 8), shows +N/L<depth> badges, and renders unknown FAILED status neutrally', async () => {
     writeStoredToken('tok-admin');
-    mockHost(authRoutes('admin'));
+    const task = makeDeepTaskDetail();
+    // Exercise the legacy filter with explicit arrays on every node.
+    task.nodes = task.nodes.map((node) => ({ negative_cache: [], count_counterexamples: [], ...node }));
+    mockHost(authRoutes('admin', overviewRoutes(task)));
 
     renderWorkbench('/workbench/L-deep-tree-069');
     expect(await screen.findByRole('heading', { level: 1, name: 'Conjectures.Goldbach.Strong.DeepCase' })).toBeInTheDocument();
@@ -599,8 +725,99 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
     expect(within(screen.getByRole('list')).getByText('deep-4-side')).toBeInTheDocument();
 
     /* Filter by 含失败记录 shows deep-2-side and deep-3-side */
-    fireEvent.click(screen.getByRole('button', { name: /含失败记录/ }));
+    fireEvent.click(screen.getByRole('button', { name: '含失败记录 2' }));
     expect(within(screen.getByRole('list')).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(screen.getByRole('list')).getByText('deep-2-side')).toBeVisible();
+    expect(within(screen.getByRole('list')).getByText('deep-3-side')).toBeVisible();
+  });
+
+  it('distinguishes a missing history in a real Host response from confirmed empty arrays', async () => {
+    // WorkbenchService, synthetic OPEN node with one current-version negative_cache row.
+    // The old overview (include_proofs=0) and detail both omitted failure information.
+    const node = {
+      claimed_by: null, depends_on: [], difficulty: 'normal', dispatch_paused: false,
+      draft_lease_matches: false, harness: 'cli', has_active_shared_children: false,
+      imports: [], lease_expires_at: null, min_tier: null, model_family: 'family', model_id: 'model',
+      node_id: 'n', parent_node_id: null, preferred_tier: null, statement: 'True', status: 'OPEN', version: 1,
+    };
+    const overview = {
+      backend: 'lean', catalogue_paused: false, co_planners: [], dispatch_enabled: true,
+      frozen_statement: 'True', imports: [], merge_error: null, module_name: 'Sample',
+      owner_planner: 'Plan', paused_count: 0, pending_proposals: [], priority: 10, server_time: 704,
+      shared_prelude: '', status: 'ACTIVE', tags: [], task_id: 't',
+    };
+    const detail = {
+      imports: [], node_id: 'n', pause_category: '', pause_reason: '', planner_guidance: '',
+      status: 'OPEN', task_id: 't', verified_body: null, verified_helpers: null, version: 1,
+    };
+    let row: NodeRow = node;
+    writeStoredToken('tok-prover');
+    mockHost(authRoutes('prover', {
+      'GET /api/tasks/t?include_proofs=0': () => ({ body: { ...overview, nodes: [row] } }),
+      'GET /api/tasks/t/nodes/n': { body: detail },
+    }));
+    renderWorkbench('/workbench/t');
+    const filter = await screen.findByRole('button', { name: /含失败记录/ });
+    expect(filter).toHaveAccessibleName('含失败记录 未提供');
+    expect(filter).toBeDisabled();
+    fireEvent.click(filter);
+    expect(screen.getByRole('listitem')).toHaveTextContent('n');
+    const inspector = within(screen.getByLabelText('节点详检 n'));
+    expect(await inspector.findByText('暂无 Planner 数学指引。')).toBeVisible();
+    expect(inspector.getByText('未提供')).toBeVisible();
+
+    row = { ...node, negative_cache: [], count_counterexamples: [] };
+    fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
+    expect(await screen.findByRole('button', { name: '含失败记录 0' })).toBeEnabled();
+    expect(inspector.getByText('无失败记录')).toBeVisible();
+  });
+
+  it('filters current-version flags and clears an active filter if a refresh omits a flag', async () => {
+    const task = makeDeepTaskDetail();
+    const first: NodeRow = {
+      node_id: 'deep-0', parent_node_id: null, status: 'OPEN', statement: 'True', depends_on: [], version: 1,
+    };
+    const second = { ...first, node_id: 'deep-1', has_failure_history: false };
+    task.nodes = [{ ...first, has_failure_history: true }, second];
+    writeStoredToken('tok-prover');
+    const { calls } = mockHost(authRoutes('prover', overviewRoutes(task)));
+    renderWorkbench('/workbench/L-deep-tree-069');
+    fireEvent.click(await screen.findByRole('button', { name: '含失败记录 1' }));
+    expect(screen.getByRole('listitem')).toHaveTextContent('deep-0');
+    expect(within(screen.getByLabelText('节点详检 deep-0')).getByText('有失败记录')).toBeVisible();
+    expect(calls.some((call) => call.path.endsWith('/nodes/deep-1'))).toBe(false);
+
+    task.nodes = [{ ...first, has_failure_history: true }, { ...second, has_failure_history: null }];
+    fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
+    expect(await screen.findByRole('button', { name: '含失败记录 部分未提供' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '全部 2' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+
+    task.nodes = [{ ...first, has_failure_history: false }, second];
+    fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
+    expect(await screen.findByRole('button', { name: '含失败记录 0' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '全部 2' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('ignores old-version legacy failure rows in the count, badge and inspector', async () => {
+    const task = makeDeepTaskDetail();
+    task.nodes = [{
+      ...task.nodes[0],
+      version: 2,
+      negative_cache: [{ version: 1, failure_class: 'OLD_VERSION', strategy_fingerprint: 'old' }],
+    }];
+    writeStoredToken('tok-prover');
+    mockHost(authRoutes('prover', {
+      ...overviewRoutes(task),
+      'GET /api/tasks/L-deep-tree-069/nodes/deep-0': {
+        body: { ...task.nodes[0], task_id: task.task_id, imports: [] },
+      },
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069');
+    expect(await screen.findByRole('button', { name: '含失败记录 0' })).toBeEnabled();
+    expect(screen.getByRole('listitem')).not.toHaveTextContent('有失败记录');
+    expect(screen.queryByText('OLD_VERSION')).not.toBeInTheDocument();
   });
 
   it('does not let an unread or malformed detail replace guidance with an empty editor', async () => {
@@ -615,6 +832,79 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
     expect(screen.getByRole('button', { name: '编辑数学指引' })).toBeDisabled();
     expect(screen.queryByText('暂无 Planner 数学指引。')).not.toBeInTheDocument();
     expect(calls.some(call => call.path.endsWith('/guidance'))).toBe(false);
+  });
+
+  it.each(['release', 'dispatch'])('keeps the confirmed lease epoch across a refresh for %s and refreshes after conflict', async (action) => {
+    writeStoredToken('tok-admin');
+    const task = makeDeepTaskDetail();
+    const leased = task.nodes!.find(node => node.node_id === 'deep-8-alt')!;
+    const summaryPath = '/api/tasks/L-deep-tree-069?include_proofs=0';
+    const releasePath = '/api/tasks/L-deep-tree-069/nodes/deep-8-alt/release';
+    const { calls } = mockHost(authRoutes('admin', {
+      [`GET ${summaryPath}`]: () => ({ body: task }),
+      [`POST ${releasePath}`]: { status: 409, body: { error: 'stale_lease' } },
+      'POST /mcp': { body: { result: { isError: true, content: [{ type: 'text', text: 'stale_lease' }] } } },
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069');
+    fireEvent.click(await screen.findByText('deep-8-alt', { selector: '.wb-node-id' }));
+    const inspector = screen.getByLabelText('节点详检 deep-8-alt');
+    const dispatch = action === 'dispatch';
+    fireEvent.click(within(inspector).getByRole('button', { name: dispatch ? '暂停派发' : '强制释放租约' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('第 7 轮');
+    if (dispatch) {
+      fireEvent.change(within(dialog).getByLabelText(/暂停原因/), { target: { value: 'review' } });
+      fireEvent.click(within(dialog).getByRole('switch'));
+    }
+
+    // Keep the node version constant. Exercise a re-claim by the same holder as well.
+    leased.lease_epoch = 8;
+    leased.model_id = 'replacement-model';
+    if (!dispatch) leased.claimed_by = 'new-holder';
+    fireEvent(document, new Event('visibilitychange'));
+    expect(await within(inspector).findByText(/replacement-model/)).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('第 7 轮');
+    const reads = () => calls.filter(call => call.path === summaryPath).length;
+    const before = reads();
+    fireEvent.click(within(dialog).getByRole('button', { name: dispatch ? '确认暂停' : '确认强制释放' }));
+    expect(await screen.findByText(/租约已变更或过期.*重新确认/)).toBeInTheDocument();
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    const writes = calls.filter(call => call.method === 'POST' && call.path === (dispatch ? '/mcp' : releasePath));
+    expect(writes).toHaveLength(1);
+    const guard = { expected_lease_epoch: 7 };
+    expect(writes[0].body).toMatchObject(dispatch ? { params: { arguments: { ...guard, force_release: true } } } : guard);
+    if (dispatch) {
+      expect(within(dialog).getByRole('button', { name: '确认暂停' })).toBeDisabled();
+      fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    }
+    fireEvent.click(within(inspector).getByRole('button', { name: '强制释放租约' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('第 8 轮');
+  });
+
+  it('disables both release controls on older Hosts without a lease epoch, keeping ordinary pause available', async () => {
+    writeStoredToken('tok-admin');
+    const task = makeDeepTaskDetail();
+    delete task.nodes!.find(node => node.node_id === 'deep-8-alt')!.lease_epoch;
+    const { calls } = mockHost(authRoutes('admin', {
+      ...overviewRoutes(task),
+      'POST /mcp': { body: { result: { structuredContent: { paused: true, force_released: false } } } },
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069');
+    fireEvent.click(await screen.findByText('deep-8-alt', { selector: '.wb-node-id' }));
+    const inspector = screen.getByLabelText('节点详检 deep-8-alt');
+    expect(within(inspector).getByRole('button', { name: '强制释放租约' })).toBeDisabled();
+    expect(within(inspector).getByText(/缺少有效租约代次/)).toBeVisible();
+    fireEvent.click(within(inspector).getByRole('button', { name: '暂停派发' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('switch')).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: '确认暂停' })).toBeEnabled();
+    fireEvent.change(within(dialog).getByLabelText(/暂停原因/), { target: { value: 'review' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认暂停' }));
+    expect(await screen.findByText('已暂停 deep-8-alt 派发')).toBeInTheDocument();
+    expect(calls.some(call => call.path.endsWith('/release'))).toBe(false);
+    const request = calls.find(call => call.path === '/mcp')?.body;
+    expect(request).toMatchObject({ params: { arguments: { paused: true, force_release: false } } });
+    expect(request).not.toHaveProperty('params.arguments.expected_lease_epoch');
   });
 
   it('executes guidance, routing, MCP update_node(dispatch), release lease, MCP replan_node(execute), and counterexample review for Admin/Planner', async () => {
@@ -654,7 +944,7 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
               jsonrpc: '2.0',
               id: 1,
               result: {
-                content: [{ type: 'text', text: JSON.stringify({ node_ids: ['deep-2-side'], paused: true, force_released: true, released_node_ids: [] }) }],
+                content: [{ type: 'text', text: JSON.stringify({ node_ids: ['deep-8-alt'], paused: true, force_released: true, released_node_ids: ['deep-8-alt'] }) }],
               },
             },
           };
@@ -710,7 +1000,8 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
     );
 
     /* 3. Pause dispatch via canonical MCP update_node(action: 'dispatch') */
-    fireEvent.click(within(inspector).getByRole('button', { name: '暂停派发' }));
+    fireEvent.click(screen.getByText('deep-8-alt', { selector: '.wb-node-id' }));
+    fireEvent.click(within(screen.getByLabelText('节点详检 deep-8-alt')).getByRole('button', { name: '暂停派发' }));
     dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText(/暂停类别/), { target: { value: 'HARD_WALL' } });
     fireEvent.change(within(dialog).getByLabelText(/暂停原因/), { target: { value: '需要重新拆解' } });
@@ -729,7 +1020,8 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
           name: 'update_node',
           arguments: {
             action: 'dispatch',
-            node_ids: ['deep-2-side'],
+            node_ids: ['deep-8-alt'],
+            expected_lease_epoch: 7,
             paused: true,
             category: 'HARD_WALL',
             reason: '需要重新拆解',
@@ -740,7 +1032,9 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
     });
 
     /* 4. Review counterexample */
-    fireEvent.click(within(inspector).getByRole('button', { name: '复核反例' }));
+    fireEvent.click(screen.getByText('deep-2-side', { selector: '.wb-node-id' }));
+    const reviewInspector = screen.getByLabelText('节点详检 deep-2-side');
+    fireEvent.click(within(reviewInspector).getByRole('button', { name: '复核反例' }));
     dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText(/裁决结论/), { target: { value: 'dismiss' } });
     fireEvent.change(within(dialog).getByLabelText(/复核说明/), { target: { value: '38 = 7 + 31 成立' } });
@@ -756,7 +1050,7 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
     );
 
     /* 5. Replan node via canonical MCP replan_node(action: 'execute', reopen mode per DEC-16 A) */
-    fireEvent.click(within(inspector).getByRole('button', { name: '重规划节点' }));
+    fireEvent.click(within(reviewInspector).getByRole('button', { name: '重规划节点' }));
     dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByLabelText(/新命题/)).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: '执行重规划' }));
@@ -784,10 +1078,18 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
     fireEvent.click(within(leasedInspector).getByRole('button', { name: '强制释放租约' }));
     dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: '确认强制释放' }));
+    await waitFor(() => expect(calls).toContainEqual({
+      method: 'POST',
+      path: '/api/tasks/L-deep-tree-069/nodes/deep-8-alt/release',
+      body: { reason: 'workbench_force_release', expected_lease_epoch: 7 },
+    }));
     /* 7. Clear guidance and resume already-paused node deep-4-side */
+    await screen.findByText('已释放 deep-8-alt 的租约');
     fireEvent.click(screen.getByText('deep-0', { selector: '.wb-node-id' }));
-    const rootInspector = screen.getByLabelText('节点详检 deep-0');
-    fireEvent.click(await within(rootInspector).findByRole('button', { name: '编辑/清除指引' }));
+    const rootInspector = () => within(screen.getByLabelText('节点详检 deep-0'));
+    const editGuidance = () => rootInspector().getByRole('button', { name: '编辑/清除指引' });
+    await waitFor(() => expect(editGuidance()).toBeEnabled());
+    fireEvent.click(editGuidance());
     dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: '清除指引' }));
     await waitFor(() =>
@@ -820,6 +1122,69 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
         }),
       ),
     );
+  });
+
+  it('does not announce lease release when update_node(action="dispatch") returns force_released: false', async () => {
+    writeStoredToken('tok-admin');
+    const { calls } = mockHost(
+      authRoutes('admin', {
+        'POST /mcp': {
+          body: {
+            jsonrpc: '2.0',
+            id: 1,
+            result: {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({
+                    node_ids: ['deep-2-side'],
+                    paused: true,
+                    force_released: false,
+                    released_node_ids: [],
+                  }),
+                },
+              ],
+            },
+          },
+        },
+      }),
+    );
+
+    renderWorkbench('/workbench/L-deep-tree-069');
+    await screen.findByRole('heading', { level: 1, name: 'Conjectures.Goldbach.Strong.DeepCase' });
+    fireEvent.click(await screen.findByText('deep-2-side', { selector: '.wb-node-id' }, { timeout: 5000 }));
+    const inspector = screen.getByLabelText('节点详检 deep-2-side');
+
+    fireEvent.click(within(inspector).getByRole('button', { name: '暂停派发' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/暂停原因/), { target: { value: '暂缓拆解' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认暂停' }));
+
+    await waitFor(() => {
+      const mcp = calls.find(
+        (call) =>
+          call.method === 'POST' &&
+          call.path === '/mcp' &&
+          (call.body as { params?: { name?: string } })?.params?.name === 'update_node',
+      );
+      expect(mcp?.body).toMatchObject({
+        method: 'tools/call',
+        params: {
+          name: 'update_node',
+          arguments: {
+            action: 'dispatch',
+            node_ids: ['deep-2-side'],
+            paused: true,
+            category: 'MANUAL',
+            reason: '暂缓拆解',
+            force_release: false,
+          },
+        },
+      });
+    });
+
+    expect(await screen.findByText('已暂停 deep-2-side 派发')).toBeInTheDocument();
+    expect(screen.queryByText(/并已释放租约/)).not.toBeInTheDocument();
   });
 
   it('gates Planner/Admin node controls away from Prover accounts', async () => {
@@ -1119,10 +1484,77 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     fireEvent.click(screen.getByRole('button', { name: '保存任务策略' }));
     await waitFor(() => expect(calls.some(({ path }) => path.endsWith('/policy'))).toBe(true));
     const body = calls.find(({ path }) => path.endsWith('/policy'))?.body;
-    expect(body).toMatchObject({ priority: 80, dispatch_enabled: expect.any(Boolean) });
-    expect(body).not.toHaveProperty('exploration_enabled');
-    expect(body).not.toHaveProperty('exploration_active_limit');
-    expect(body).not.toHaveProperty('exploration_draft_limit');
+    // lin co-plans this task. Including either membership field would cause a 403.
+    expect(body).toEqual({ priority: 80 });
+    expect(screen.getByLabelText('负责 Planner')).toBeDisabled();
+    expect(screen.getByLabelText(/协作 Planner/)).toBeDisabled();
+  });
+
+  it('omits untouched tags containing commas when a co-planner edits priority', async () => {
+    writeStoredToken('tok-planner');
+    const { calls } = mockHost(authRoutes('planner', {
+      ...overviewRoutes({ ...makeDeepTaskDetail(), tags: ['a,b', '甲，乙'] }),
+      'POST /api/tasks/L-deep-tree-069/policy': { body: { priority: 25 } },
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069?tab=proposals');
+    expect(await screen.findByLabelText(/任务标签/)).toHaveValue('a,b, 甲，乙');
+    fireEvent.change(screen.getByLabelText(/优先级/), { target: { value: '25' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存任务策略' }));
+    expect(await screen.findByText('任务策略已更新')).toBeVisible();
+    expect(calls.find(({ path }) => path.endsWith('/policy'))?.body).toEqual({ priority: 25 });
+  });
+
+  it('preserves a newer dispatch pause when the owner saves only priority from a stale form', async () => {
+    writeStoredToken('tok-planner');
+    let task = makeDeepTaskDetail();
+    const { calls } = mockHost(authRoutes('planner', {
+      'GET /api/health': { body: { ok: true, role: 'planner', roles: ['planner'], member_id: 'ada' } },
+      'GET /api/tasks/L-deep-tree-069?include_proofs=0': () => ({ body: task }),
+      'POST /api/tasks/L-deep-tree-069/policy': (init) => {
+        task = { ...task, ...JSON.parse(String(init?.body)) };
+        return { body: task };
+      },
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069?tab=proposals');
+    const dispatch = await screen.findByRole('switch', { name: /允许派发此任务/ });
+    expect(dispatch).toBeChecked();
+    expect(screen.getByLabelText('负责 Planner')).toBeEnabled();
+
+    // A second planner pauses dispatch before this form receives a refresh.
+    task = { ...task, dispatch_enabled: false };
+    fireEvent.change(screen.getByLabelText(/优先级/), { target: { value: '25' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存任务策略' }));
+    expect(await screen.findByText('任务策略已更新')).toBeVisible();
+    expect(calls.find(({ path }) => path.endsWith('/policy'))?.body).toEqual({ priority: 25 });
+    expect(task).toMatchObject({ priority: 25, dispatch_enabled: false });
+    await waitFor(() => expect(dispatch).not.toBeChecked());
+  });
+
+  it('skips unchanged policy but sends explicit dispatch, membership and tag clears', async () => {
+    writeStoredToken('tok-admin');
+    const { calls } = mockHost(authRoutes('admin', {
+      ...overviewRoutes({ ...makeDeepTaskDetail(), owner_planner: 'chen' }),
+      'POST /api/tasks/L-deep-tree-069/policy': { body: {} },
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069?tab=proposals');
+    const save = await screen.findByRole('button', { name: '保存任务策略' });
+    fireEvent.click(save);
+    expect(await screen.findByText('任务策略没有变化')).toBeVisible();
+    expect(calls.some(({ path }) => path.endsWith('/policy'))).toBe(false);
+
+    fireEvent.change(screen.getByLabelText('负责 Planner'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText(/协作 Planner/), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText(/任务标签/), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('switch', { name: /允许派发此任务/ }));
+    fireEvent.click(save);
+    expect(await screen.findByText('任务策略已更新')).toBeVisible();
+    expect(calls.find(({ path }) => path.endsWith('/policy'))?.body).toEqual({
+      dispatch_enabled: false,
+      owner_planner: null,
+      co_planners: [],
+      tags: [],
+      expected_tags: ['goldbach', 'issue-69'],
+    });
   });
 
   it('keeps proposals read-only when bootstrap capabilities omit planner', async () => {
@@ -1233,16 +1665,11 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
 
     await waitFor(() => {
       const post = calls.find((call) => call.method === 'POST' && call.path === '/api/tasks/L-deep-tree-069/policy');
-      expect(post?.body).toMatchObject({
+      expect(post?.body).toEqual({
         priority: 80,
         tags: ['goldbach', 'v2'],
         expected_tags: ['goldbach', 'issue-69'],
       });
-      // Unchanged exploration fields must be omitted so pure-Rust v4 Hosts do not reject with 501.
-      const body = post?.body as Record<string, unknown>;
-      expect(body).not.toHaveProperty('exploration_enabled');
-      expect(body).not.toHaveProperty('exploration_active_limit');
-      expect(body).not.toHaveProperty('exploration_draft_limit');
     });
   });
 
@@ -1337,6 +1764,123 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
       agent_id: 'bob:prover-1-5e1f0c2a',
     });
     expect(requests[1].arguments).toEqual({ job_id: 'job_example' });
+  });
+
+  async function submitPendingDraft(task = makeDeepTaskDetail(), lookupEpoch = 5, legacySummary = false) {
+    writeStoredToken('tok-prover');
+    const job = { job_id: 'job_original', node_id: 'deep-8-alt', node_version: 1, lease_epoch: 5 };
+    const leased = task.nodes!.find((item) => item.node_id === job.node_id)!;
+    Object.assign(leased, { lease_epoch: legacySummary ? undefined : job.lease_epoch });
+    mockHost(authRoutes('prover', {
+      'GET /api/tasks/L-deep-tree-069?include_proofs=0': { body: task },
+      'POST /mcp': (init) => {
+        const { params } = JSON.parse(String(init?.body));
+        const pending = params.name === 'submit_proof';
+        const job_id = params.arguments.job_id ?? job.job_id;
+        const lease_epoch = !pending && job_id === job.job_id ? lookupEpoch : job.lease_epoch;
+        const structuredContent = { ...job, job_id, lease_epoch, pending, result: pending ? null : { ok: true } };
+        return { body: { result: { structuredContent } } };
+      },
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069?tab=draft&node=deep-8-alt');
+    const editor = await screen.findByLabelText(/草稿 Lean 代码/);
+    fireEvent.change(editor, { target: { value: 'by trivial' } });
+    fireEvent.click(screen.getByRole('button', { name: '提交草稿验证' }));
+    expect(await screen.findByText('等待验证结果 · job_original')).toBeVisible();
+    return { job, editor };
+  }
+
+  it('keeps a pending job on its submitted node when the proof tree selects another draft', async () => {
+    const { job } = await submitPendingDraft();
+    fireEvent.click(screen.getByRole('tab', { name: /证明树/ }));
+    fireEvent.click(await screen.findByText('deep-8', { selector: '.wb-node-id' }));
+    fireEvent.click(screen.getByRole('tab', { name: /草稿验证/ }));
+    expect(screen.getByLabelText(/目标节点/)).toHaveValue('deep-8');
+    expect(screen.getByLabelText(/草稿 Lean 代码/)).toHaveValue('');
+    expect(screen.getByLabelText(/草稿 Lean 代码/)).toBeEnabled();
+    expect(screen.queryByText(/等待验证结果/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: job.job_id }));
+    const history = await screen.findByRole('region', { name: '历史作业结果' });
+    expect(history).toHaveTextContent('deep-8-alt');
+    expect(await within(history).findByText('编译通过')).toBeVisible();
+    expect(screen.queryByRole('region', { name: '草稿验证结果' })).toBeNull();
+    expect(screen.queryByText('草稿验证 · 编译通过')).toBeNull();
+    fireEvent.change(screen.getByLabelText(/目标节点/), { target: { value: 'deep-8-alt' } });
+    expect(screen.getByLabelText(/草稿 Lean 代码/)).toHaveValue('by trivial');
+    expect(screen.getByRole('region', { name: '草稿验证结果' })).toHaveTextContent('编译通过');
+  });
+
+  it('routes a late submission response back to its original draft without interrupting the new editor', async () => {
+    writeStoredToken('tok-prover');
+    const task = makeDeepTaskDetail();
+    Object.assign(task.nodes!.find((item) => item.node_id === 'deep-8')!, { status: 'LEASED', claimed_by: 'bob' });
+    const { fetchMock } = mockHost(authRoutes('prover', {
+      'GET /api/tasks/L-deep-tree-069?include_proofs=0': { body: task },
+      'POST /mcp': { body: { result: { structuredContent: { ok: false } } } },
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069?tab=draft&node=deep-8-alt');
+    fireEvent.change(await screen.findByLabelText(/草稿 Lean 代码/), { target: { value: 'by trivial' } });
+    let resolve!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((done) => { resolve = done; }));
+    fireEvent.click(screen.getByRole('button', { name: '提交草稿验证' }));
+    fireEvent.click(screen.getByRole('tab', { name: /证明树/ }));
+    fireEvent.click(await screen.findByText('deep-8', { selector: '.wb-node-id' }));
+    fireEvent.click(screen.getByRole('tab', { name: /草稿验证/ }));
+    const editor = screen.getByLabelText(/草稿 Lean 代码/);
+    expect(editor).toBeEnabled();
+    fireEvent.change(editor, { target: { value: 'by rfl' } });
+    fireEvent.click(screen.getByRole('button', { name: '提交草稿验证' }));
+    expect(await screen.findByText('编译未通过')).toBeVisible();
+    await act(async () => resolve(Response.json({ result: { structuredContent: { ok: true } } })));
+    expect(editor).toHaveValue('by rfl');
+    expect(screen.getByRole('region', { name: '草稿验证结果' })).toHaveTextContent('编译未通过');
+    expect(screen.queryByText('草稿验证 · 编译通过')).toBeNull();
+    fireEvent.change(screen.getByLabelText(/目标节点/), { target: { value: 'deep-8-alt' } });
+    expect(screen.getByRole('region', { name: '草稿验证结果' })).toHaveTextContent('编译通过');
+  });
+
+  it('keeps a manually queried job separate after editing and restoring the same draft text', async () => {
+    const { job } = await submitPendingDraft();
+    fireEvent.click(await screen.findByRole('button', { name: /继续编辑/ }));
+    const imports = screen.getByLabelText(/额外导入/);
+    fireEvent.change(imports, { target: { value: 'Mathlib' } });
+    fireEvent.change(imports, { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText(/查询已有作业 ID/), { target: { value: job.job_id } });
+    fireEvent.click(screen.getByRole('button', { name: '查询作业' }));
+    const history = await screen.findByRole('region', { name: '历史作业结果' });
+    expect(await within(history).findByText('编译通过')).toBeVisible();
+    expect(history).toHaveTextContent('草稿修订 1');
+    expect(screen.queryByRole('region', { name: '草稿验证结果' })).toBeNull();
+    expect(screen.queryByText('草稿验证 · 编译通过')).toBeNull();
+  });
+
+  it.each([{ version: 2 }, { lease_epoch: 6 }, { lease_expires_at: 4_102_444_800 }])('isolates an outstanding job after a task refresh changes %j', async (change) => {
+    const task = makeDeepTaskDetail();
+    const node = task.nodes!.find((item) => item.node_id === 'deep-8-alt')!;
+    const { job, editor } = await submitPendingDraft(task, 5, 'lease_expires_at' in change);
+    Object.assign(node, change);
+    fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
+    await waitFor(() => expect(editor).toBeEnabled());
+    expect(editor).toHaveValue('by trivial');
+    fireEvent.click(screen.getByRole('button', { name: job.job_id }));
+    const history = await screen.findByRole('region', { name: '历史作业结果' });
+    expect(await within(history).findByText('编译通过')).toBeVisible();
+    expect(history).toHaveTextContent('版本 1 · 租约轮次 5');
+    expect(screen.queryByRole('region', { name: '草稿验证结果' })).toBeNull();
+  });
+
+  it('keeps unknown job IDs and inconsistent host metadata out of the current verdict', async () => {
+    await submitPendingDraft(makeDeepTaskDetail(), 6);
+    fireEvent.change(screen.getByLabelText(/查询已有作业 ID/), { target: { value: 'job_unknown' } });
+    fireEvent.click(screen.getByRole('button', { name: '查询作业' }));
+    const history = await screen.findByRole('region', { name: '历史作业结果' });
+    expect(await within(history).findByText('编译通过')).toBeVisible();
+    expect(history).toHaveTextContent('job_unknown');
+    expect(screen.getByText('等待验证结果 · job_original')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '查询验证结果' }));
+    expect(await screen.findByRole('region', { name: '历史作业结果' })).toHaveTextContent('租约轮次 6');
+    expect(screen.queryByRole('region', { name: '草稿验证结果' })).toBeNull();
+    expect(screen.queryByText('草稿验证 · 编译通过')).toBeNull();
   });
 
   it('submits draft Lean code via canonical MCP submit_proof(mode: draft) and renders diagnostics', async () => {

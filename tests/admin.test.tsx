@@ -826,6 +826,109 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
     };
   };
 
+  it.each(['visibilitychange', '刷新设置'])('keeps the v0 draft when %s reads the same value at v2', async (refresh) => {
+    const key = 'planner_can_create_tasks';
+    let setting = { value: true, startup: true, overridden: false, version: 0 };
+    const { calls } = configHost({
+      '/api/site-notices': { body: { notices: [] } },
+      '/api/admin/settings': () => ({ body: { [key]: setting } }),
+      'POST /api/admin/settings': (init) => {
+        const body = JSON.parse(String(init?.body)) as { expected: number; value: boolean };
+        if (body.expected !== setting.version) return { status: 409, body: { error: 'version mismatch' } };
+        setting = { ...setting, value: body.value, overridden: true, version: setting.version + 1 };
+        return { body: setting };
+      },
+    });
+    const writes = () => calls.filter((c) => c.method === 'POST' && c.path === '/api/admin/settings').map((c) => c.body);
+    renderConfigTab(null, { overviewReady: true });
+    const card = within((await screen.findByText(key)).closest('article')!);
+    const toggle = card.getByRole('switch');
+    fireEvent.click(toggle);
+    // Another administrator switched the setting off and back on while the draft was open.
+    setting = { ...setting, overridden: true, version: 2 };
+    if (refresh === 'visibilitychange') fireEvent(document, new Event('visibilitychange'));
+    else fireEvent.click(screen.getByRole('button', { name: refresh }));
+    expect(await card.findByText('v2')).toBeVisible();
+    expect(toggle).not.toBeChecked();
+    expect(card.getByRole('alert')).toHaveTextContent(/编辑时.*v0.*开启.*当前.*v2.*开启.*草稿.*关闭/);
+    expect(writes()).toEqual([]);
+    fireEvent.click(card.getByRole('button', { name: '保存设置' }));
+    expect(await card.findByText(/409 冲突/)).toBeVisible();
+    expect(writes()).toEqual([{ key, expected: 0, value: false }]);
+    fireEvent.click(card.getByRole('button', { name: '重新应用草稿' }));
+    expect(card.queryByRole('alert')).toBeNull();
+    expect(toggle).not.toBeChecked();
+    expect(writes()).toHaveLength(1);
+    fireEvent.click(card.getByRole('button', { name: '保存设置' }));
+    expect(await card.findByText('v3')).toBeVisible();
+    expect(writes()[1]).toEqual({ key, expected: 2, value: false });
+  });
+
+  it('keeps an unversioned draft through a failed reset and later refresh until the user reloads', async () => {
+    const key = 'lease_seconds';
+    let setting = { value: 10, startup: 5, overridden: true };
+    const { calls } = configHost({
+      '/api/site-notices': { body: { notices: [] } },
+      '/api/admin/settings': () => ({ body: { [key]: setting } }),
+      'POST /api/admin/settings': { status: 409, body: { error: 'value mismatch' } },
+    });
+    renderConfigTab(null, { overviewReady: true });
+    const card = within((await screen.findByRole('spinbutton')).closest('article')!);
+    const input = card.getByRole('spinbutton');
+    fireEvent.change(input, { target: { value: '25' } });
+    setting = { ...setting, value: 15 };
+    // The first signal of the remote change is the 409, before any background read.
+    fireEvent.click(card.getByRole('button', { name: '恢复启动值' }));
+    expect(await card.findByText(/409 冲突/)).toBeVisible();
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ key, expected: 10, value: null });
+    expect(await card.findByText('当前：15')).toBeVisible();
+    expect(card.getByRole('alert')).toHaveTextContent(/编辑时.*10.*当前.*15.*草稿.*25/);
+    setting = { ...setting, value: 20 };
+    fireEvent.click(screen.getByRole('button', { name: '刷新设置' }));
+    expect(await card.findByText('当前：20')).toBeVisible();
+    expect(input).toHaveValue(25);
+    fireEvent.click(card.getByRole('button', { name: '刷新重载' }));
+    expect(input).toHaveValue(20);
+    expect(card.queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps the draft if the conflict read fails and only reapplies to the version the user reviewed', async () => {
+    const key = 'planner_can_create_tasks';
+    let version = 0;
+    let failRead = false;
+    const { calls } = configHost({
+      '/api/site-notices': { body: { notices: [] } },
+      '/api/admin/settings': () => failRead
+        ? { status: 500, body: { error: 'unavailable' } }
+        : { body: { [key]: { value: true, startup: true, overridden: true, version } } },
+      'POST /api/admin/settings': { status: 409, body: { error: 'version mismatch' } },
+    });
+    renderConfigTab(null, { overviewReady: true });
+    const card = within((await screen.findByText(key)).closest('article')!);
+    const toggle = card.getByRole('switch');
+    const refresh = screen.getByRole('button', { name: '刷新设置' });
+    fireEvent.click(toggle);
+    failRead = true;
+    fireEvent.click(card.getByRole('button', { name: '保存设置' }));
+    expect(await screen.findByText(/读取运行时设置失败/)).toBeVisible();
+    expect(toggle).not.toBeChecked();
+    expect(card.queryByRole('button', { name: '重新应用草稿' })).toBeNull();
+    failRead = false;
+    version = 2;
+    fireEvent.click(refresh);
+    fireEvent.click(await card.findByRole('button', { name: '重新应用草稿' }));
+    version = 4;
+    fireEvent.click(refresh);
+    expect(await card.findByText('v4')).toBeVisible();
+    expect(card.getByRole('alert')).toHaveTextContent(/编辑时.*v2.*当前.*v4/);
+    fireEvent.click(card.getByRole('button', { name: '保存设置' }));
+    expect(await card.findByText(/409 冲突/)).toBeVisible();
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([
+      { key, expected: 0, value: false },
+      { key, expected: 2, value: false },
+    ]);
+  });
+
   it('ignores a retired advanced_worker_overrides entry from both settings response shapes', async () => {
     const overview = sampleOverview();
     const controls = overview.config.controls as unknown as Array<Record<string, unknown>>;

@@ -25,21 +25,40 @@ import { TOKEN_LIFETIME_MS, POLL_INTERVAL_MS, apiBase, injectedConfig, tokenStor
 import { commands, isAdminPath, isGithubAccountPath, isSessionProbePath, reads, type Reader } from '@/api/endpoints';
 import type { BootstrapResponse, HostHealth } from '@/api/types';
 import { withBase } from './base';
-import { useQuery } from './hooks';
+import { isAbortError, useQuery } from './hooks';
 import { isMaintenanceError } from './retry';
+import { isVerifierOnlyRoles } from './roles';
 
-export interface SessionValue {
+/** Access decisions stay stable when a probe only changes loading or returns
+ *  a fresh copy of the same identity. Keep the full probe in useSession(). */
+export interface SessionAccess {
   bootstrap: BootstrapResponse;
   /** False until the deployment facts are known; auth UI waits for it (#66). */
   bootstrapReady: boolean;
-  token: string;
   /** Signed in through a bound GitHub session or a member token. */
   connected: boolean;
-  /** Alias of `connected`: the caller has a member identity on this Host. */
-  isAuthenticated: boolean;
   /** Bumps on every credential change the user makes. */
   authEpoch: number;
   client: ApiClient;
+  /** An authenticated session must first resolve an identity for the current credential. */
+  rolesReady: boolean;
+  healthFailed: boolean;
+  memberId: string | null;
+  hostCredential: boolean;
+  isAdmin: boolean;
+  /** Planner or admin: may manage tasks, nodes and proposals. */
+  isPlanner: boolean;
+  isProver: boolean;
+  verifierOnly: boolean;
+  canCreateTask: boolean;
+  /** Connected callers, or anyone when the Host allows a tokenless workbench. */
+  canOpenWorkbench: boolean;
+}
+
+export interface SessionValue extends SessionAccess {
+  token: string;
+  /** Alias of `connected`: the caller has a member identity on this Host. */
+  isAuthenticated: boolean;
   /** Caller identity from GET /api/health (only fetched while connected). */
   health: HostHealth | null;
   /** True while the initial or refreshed GET /api/health request is in flight. */
@@ -52,17 +71,7 @@ export interface SessionValue {
   refreshHealth: () => void;
   /** Roles of the caller (empty while anonymous or before /api/health answers). */
   roles: string[];
-  /** True when `roles` reflects the current credential: anonymous sessions are
-   *  ready immediately, authenticated sessions only after /api/health returns a
-   *  valid identity for the current credential. */
-  rolesReady: boolean;
-  memberId: string | null;
-  isAdmin: boolean;
-  /** Planner or admin: may manage tasks, nodes and proposals. */
-  isPlanner: boolean;
   isVerifier: boolean;
-  /** Connected callers, or anyone when the Host allows a tokenless workbench. */
-  canOpenWorkbench: boolean;
   setToken: (value: string) => void;
   signOutGithub: () => Promise<void>;
   githubLogoutFailed: boolean;
@@ -76,6 +85,14 @@ const VERIFIER_ROLES = ['verifier', 'trusted_verifier', 'draft_verifier'];
 const HEALTH_TIMEOUT_MS = 8_000;
 
 const SessionContext = createContext<SessionValue | null>(null);
+
+const SessionAccessContext = createContext<SessionAccess | null>(null);
+
+export function useSessionAccess(): SessionAccess {
+  const value = useContext(SessionAccessContext);
+  if (!value) throw new Error('useSessionAccess must be used inside <SessionProvider>');
+  return value;
+}
 
 export function useSession(): SessionValue {
   const value = useContext(SessionContext);
@@ -442,8 +459,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         }
         return resolved;
       } catch (error) {
-        if (!signal.aborted) healthResolvedKeyRef.current = requestKey;
-        if (!signal.aborted && epoch === healthEpochRef.current) {
+        if (!signal.aborted && !isAbortError(error)) {
+          healthResolvedKeyRef.current = requestKey;
+        }
+        if (!signal.aborted && !isAbortError(error) && epoch === healthEpochRef.current) {
           admin403InFlightRef.current = false;
         }
         throw error;
@@ -553,52 +572,59 @@ export function SessionProvider({ children }: { children: ReactNode }) {
      role-gated reads must wait instead of treating [] as "not verifier-only". */
   const rolesReady = !connected || currentHealth !== null;
 
+  const isAdmin = isHealthAdmin(currentHealth);
+  const isPlanner = isAdmin || roles.includes('planner');
+  const memberId = currentHealth?.member_id ?? null;
+  const hostCredential = currentHealth?.member_id === null;
+  const verifierOnly = connected && isVerifierOnlyRoles(roles);
+  const isProver = roles.includes('prover');
+  const canCreateTask = isAdmin || (isPlanner && currentHealth?.planner_can_create_tasks !== false);
+  const healthFailed = Boolean(currentHealthError);
+  const access = useMemo<SessionAccess>(() => ({
+    bootstrap, bootstrapReady, connected, authEpoch, client, rolesReady,
+    memberId, isAdmin, isPlanner, isProver, verifierOnly, hostCredential, canCreateTask, healthFailed,
+    canOpenWorkbench: connected || Boolean(bootstrap.tokenless_workbench),
+  }), [
+    bootstrap, bootstrapReady, connected, authEpoch, client, rolesReady,
+    memberId, isAdmin, isPlanner, isProver, verifierOnly, hostCredential, canCreateTask, healthFailed,
+  ]);
+
   const value = useMemo<SessionValue>(() => {
-    const isAdmin = isHealthAdmin(currentHealth);
     return {
-      bootstrap,
-      bootstrapReady,
+      ...access,
       token,
-      connected,
       isAuthenticated: connected,
-      authEpoch,
-      client,
       health: currentHealth,
       healthLoading: currentHealthLoading,
       healthError: currentHealthError,
       hostMaintenance,
       refreshHealth,
       roles,
-      rolesReady,
-      memberId: currentHealth?.member_id ?? null,
-      isAdmin,
-      isPlanner: isAdmin || roles.includes('planner'),
       isVerifier: roles.some((role) => VERIFIER_ROLES.includes(role)),
-      canOpenWorkbench: connected || Boolean(bootstrap.tokenless_workbench),
       setToken,
       signOutGithub,
       githubLogoutFailed,
       refreshBootstrap,
     };
   }, [
-    bootstrap,
-    bootstrapReady,
+    access,
     token,
     connected,
-    authEpoch,
-    client,
     currentHealth,
     currentHealthLoading,
     currentHealthError,
     hostMaintenance,
     refreshHealth,
     roles,
-    rolesReady,
     setToken,
     signOutGithub,
     githubLogoutFailed,
     refreshBootstrap,
   ]);
 
-  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+  return (
+    <SessionContext.Provider value={value}>
+      <SessionAccessContext.Provider value={access}>{children}</SessionAccessContext.Provider>
+    </SessionContext.Provider>
+  );
 }

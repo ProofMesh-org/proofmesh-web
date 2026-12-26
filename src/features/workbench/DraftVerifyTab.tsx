@@ -1,6 +1,6 @@
 /* Sub-tab 7: Draft Lean proof verification via canonical MCP `submit_proof(mode="draft")`. */
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, mcpToolResult } from '@/api/endpoints';
 import type { Json, TaskDetail } from '@/api/types';
@@ -34,10 +34,48 @@ interface DraftVerifyResult {
   [key: string]: unknown;
 }
 
-interface DraftResponse extends DraftVerifyResult {
+interface JobIdentity {
   job_id?: string;
+  node_id?: string;
+  node_version?: number;
+  lease_epoch?: number;
+}
+
+interface DraftResponse extends DraftVerifyResult, JobIdentity {
   pending?: boolean;
   result?: DraftVerifyResult | null;
+}
+
+interface DraftJob extends JobIdentity {
+  draftKey?: string;
+  revision?: number;
+  busy?: boolean;
+  pending?: boolean;
+  result?: DraftVerifyResult | string;
+  error?: string;
+}
+
+const emptyDraft = { proofBody: '', helpers: '', importsRaw: '', revision: 0 };
+const recentJobLimit = 8;
+
+// A lookup can fill in metadata missing on older Hosts, but cannot establish
+// which local revision was submitted, or transfer a job to another draft.
+function identifyJob(job: DraftJob, payload: JobIdentity): DraftJob {
+  if (job.job_id && payload.job_id && job.job_id !== payload.job_id) {
+    throw new Error('Host 返回的作业 ID 与查询不一致');
+  }
+  const matches = (['node_id', 'node_version', 'lease_epoch'] as const).every(
+    (key) => job[key] == null || payload[key] == null || payload[key] === job[key],
+  );
+  return {
+    ...job,
+    draftKey: matches ? job.draftKey : undefined,
+    revision: matches ? job.revision : undefined,
+    job_id: payload.job_id ?? job.job_id,
+    node_id: payload.node_id ?? job.node_id,
+    node_version: payload.node_version ?? job.node_version,
+    lease_epoch: payload.lease_epoch ?? job.lease_epoch,
+  };
 }
 
 export interface DraftVerifyTabProps {
@@ -75,21 +113,18 @@ export function DraftVerifyTab({ task, initialNodeId, onNodeChange, onVerified }
     );
   }, [initialNodeId, nodes, ownLeasedNodes]);
 
-  const [draftByNode, setDraftByNode] = useState<Record<string, { proofBody: string; helpers: string; importsRaw: string }>>({});
-  const currentDraft = draftByNode[nodeId] ?? { proofBody: '', helpers: '', importsRaw: '' };
-  const { proofBody, helpers, importsRaw } = currentDraft;
+  const [draftByNode, setDraftByNode] = useState<Record<string, typeof emptyDraft>>({});
+  const { proofBody, helpers, importsRaw, revision } = draftByNode[nodeId] ?? emptyDraft;
   const updateDraft = (field: 'proofBody' | 'helpers' | 'importsRaw', value: string) => {
-    setDraftByNode((drafts) => ({
-      ...drafts,
-      [nodeId]: { ...(drafts[nodeId] ?? { proofBody: '', helpers: '', importsRaw: '' }), [field]: value },
-    }));
+    setDraftByNode((drafts) => {
+      const draft = drafts[nodeId] ?? emptyDraft;
+      return { ...drafts, [nodeId]: { ...draft, [field]: value, revision: draft.revision + 1 } };
+    });
   };
-  const [busy, setBusy] = useState(false);
   const [claiming, setClaiming] = useState(false);
-  const [error, setError] = useState('');
-  const [parsedResult, setParsedResult] = useState<DraftVerifyResult | string | null>(null);
-  const [pendingJob, setPendingJob] = useState<string | null>(null);
-  const [recentJobs, setRecentJobs] = useState<string[]>([]);
+  const [validation, setValidation] = useState<{ key: string; message: string }>();
+  const [jobs, setJobs] = useState<DraftJob[]>([]);
+  const [history, setHistory] = useState<{ key: string; id: string }>();
   const [lookupJobId, setLookupJobId] = useState('');
 
   const selectedNode = useMemo(
@@ -103,6 +138,35 @@ export function DraftVerifyTab({ task, initialNodeId, onNodeChange, onVerified }
     && isMemberOwnedLease(selectedNode.claimed_by, memberId),
   );
   const leaseAgentId = selectedNodeOwnedLease ? selectedNode?.claimed_by ?? null : null;
+  const leaseEpoch = selectedNode && 'lease_epoch' in selectedNode && typeof selectedNode.lease_epoch === 'number'
+    ? selectedNode.lease_epoch : undefined;
+  // Older task summaries omit lease_epoch. Invalidate conservatively on a
+  // changed holder or expiry until the Host provides a stable lease identity.
+  const draftKey = JSON.stringify([
+    task.task_id, nodeId, selectedNode?.version, leaseAgentId, leaseEpoch,
+    leaseEpoch == null ? selectedNode?.lease_expires_at : null, revision,
+  ]);
+  const visibleKey = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    visibleKey.current = draftKey;
+    return () => { visibleKey.current = null; };
+  }, [draftKey]);
+
+  const currentJob = jobs.find((job) => job.draftKey === draftKey);
+  const busy = Boolean(currentJob?.busy);
+  const pendingJob = currentJob?.pending ? currentJob.job_id : undefined;
+  const parsedResult = currentJob?.result ?? null;
+  const error = (validation?.key === draftKey && validation.message) || currentJob?.error;
+  const setError = (message: string) => setValidation({ key: draftKey, message });
+  const recentJobs = jobs
+    .filter((job): job is DraftJob & { job_id: string } => Boolean(job.job_id))
+    .slice(0, recentJobLimit);
+  const historicalJob = history?.key === draftKey
+    ? jobs.find((job) => job.job_id === history.id && job !== currentJob)
+    : undefined;
+  const updateJob = (target: DraftJob, patch: Partial<DraftJob>) => {
+    setJobs((items) => items.map((job) => job === target ? { ...job, ...patch } : job));
+  };
   const canClaimSelected = Boolean(
     selectedNode
     && selectedNode.status === 'OPEN'
@@ -156,26 +220,44 @@ export function DraftVerifyTab({ task, initialNodeId, onNodeChange, onVerified }
       ...(leaseAgentId ? { agent_id: leaseAgentId } : {}),
     };
 
-    await requestVerification('submit_proof', args);
+    await requestVerification(args);
   };
 
   const lookupJob = (id: string) => {
-    if (!busy && id.trim()) void requestVerification('get_verification_job', { job_id: id.trim() });
+    const job_id = id.trim();
+    const job = jobs.find((item) => item.job_id === job_id);
+    if (job_id && !job?.busy) void requestVerification({ job_id }, job ?? { job_id });
   };
 
-  const requestVerification = async (tool: 'submit_proof' | 'get_verification_job', args: Json) => {
-    setBusy(true);
+  const requestVerification = async (args: Json, previous?: DraftJob) => {
+    const request: DraftJob = {
+      ...(previous ?? { draftKey, node_id: nodeId, node_version: selectedNode?.version, lease_epoch: leaseEpoch, revision }),
+      busy: true, error: undefined, result: undefined,
+    };
+    // Each completion updates its own request, even if a second node has
+    // started verifying in the meantime. A resubmission supersedes older jobs.
+    setJobs((items) => [
+      request,
+      ...items.filter((job) => job !== previous)
+        .filter((job, i) => i < recentJobLimit - 1 || job.busy || (job.draftKey && (job.pending || job.draftKey === draftKey)))
+        .map((job) => !previous && job.draftKey === draftKey ? { ...job, draftKey: undefined } : job),
+    ]);
+    setHistory(previous?.job_id ? { key: draftKey, id: previous.job_id } : undefined);
     setError('');
-    setParsedResult(null);
+    const isCurrent = (job: DraftJob) => job.draftKey === draftKey && visibleKey.current === draftKey;
     try {
+      const tool = previous ? 'get_verification_job' : 'submit_proof';
       const response = await commands.callMcpTool(client, tool, args);
       const payload = mcpToolResult<DraftResponse>(response);
+      const job = identifyJob(request, typeof payload === 'object' && payload ? payload : {});
+      if (request.draftKey && !job.draftKey) {
+        if (!job.job_id) throw new Error('Host 返回的节点版本或租约与当前草稿不一致');
+        if (isCurrent(request) && !previous) setHistory({ key: draftKey, id: job.job_id });
+      }
       // Native Host returns a job envelope. Older hosts may return a direct result.
       if (payload && typeof payload === 'object' && (payload.pending || payload.status === 'pending')) {
         if (!payload.job_id) throw new Error('验证作业缺少作业 ID');
-        const id = payload.job_id;
-        setPendingJob(id);
-        setRecentJobs((jobs) => [id, ...jobs.filter((other) => other !== id)].slice(0, 8));
+        updateJob(request, { ...job, busy: false, pending: true });
         return;
       }
       let result = payload;
@@ -187,36 +269,32 @@ export function DraftVerifyTab({ task, initialNodeId, onNodeChange, onVerified }
         }
       }
       if (!result) throw new Error('Host 未返回草稿验证结果');
-      setPendingJob(null);
       const verdict = draftVerdict(result);
-      setParsedResult(typeof result === 'string' && verdict.detail ? { error: result } : result);
-      toast.show(`草稿验证 · ${verdict.label}`, { tone: verdict.tone });
-      onVerified?.();
+      updateJob(request, {
+        ...job, busy: false, pending: false,
+        result: typeof result === 'string' && verdict.detail ? { error: result } : result,
+      });
+      if (isCurrent(job)) {
+        toast.show(`草稿验证 · ${verdict.label}`, { tone: verdict.tone });
+        onVerified?.();
+      }
     } catch (caught) {
       const msg = errorMessage(caught);
       // A gateway may fail before the Host can return an MCP envelope. Preserve
       // specific Host errors (e.g. maintenance or authorization) as such.
       const gatewayUnavailable = caught instanceof ApiError && [502, 503, 504].includes(caught.status)
         && /^(?:HTTP 50[234]|Bad Gateway|Service Unavailable|Gateway Timeout)$/i.test(msg);
-      if (externalVerifierRequestFault(msg)) {
-        const failure = { error: msg, execution_class: 'ENV_FAULT' };
+      const requestFault = externalVerifierRequestFault(msg);
+      if (requestFault || gatewayUnavailable || externalServiceUnavailable(msg) || retriesExhausted(msg)) {
+        const transport = gatewayUnavailable || /\bmcp_service_not_wired\b/i.test(msg);
+        const failure = { error: msg, execution_class: requestFault ? 'ENV_FAULT' : transport ? 'TRANSPORT' : null };
         const verdict = draftVerdict(failure);
-        setParsedResult(failure);
-        toast.show(verdict.label, { tone: verdict.tone });
-      } else if (gatewayUnavailable || externalServiceUnavailable(msg) || retriesExhausted(msg)) {
-        const failure = {
-          error: msg,
-          execution_class: (gatewayUnavailable || /\bmcp_service_not_wired\b/i.test(msg)) ? 'TRANSPORT' : null,
-        };
-        const verdict = draftVerdict(failure);
-        setParsedResult(failure);
-        toast.show(verdict.label, { tone: verdict.tone });
+        updateJob(request, { busy: false, result: failure });
+        if (isCurrent(request)) toast.show(verdict.label, { tone: verdict.tone });
       } else {
-        setError(msg);
-        toast.show(msg, { tone: 'error' });
+        updateJob(request, { busy: false, error: msg });
+        if (isCurrent(request)) toast.show(msg, { tone: 'error' });
       }
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -239,10 +317,7 @@ export function DraftVerifyTab({ task, initialNodeId, onNodeChange, onVerified }
           <form
             className="stack"
             onSubmit={(event) => void submit(event)}
-            onChange={() => {
-              setParsedResult(null);
-              setError('');
-            }}
+            onChange={() => setValidation(undefined)}
           >
             <div className="form-grid">
               <div className="field">
@@ -370,7 +445,7 @@ export function DraftVerifyTab({ task, initialNodeId, onNodeChange, onVerified }
                     type="button"
                     className="button button-small button-primary"
                     disabled={busy}
-                    onClick={() => void requestVerification('get_verification_job', { job_id: pendingJob })}
+                    onClick={() => lookupJob(pendingJob)}
                   >
                     {busy ? '查询中…' : '查询验证结果'}
                   </button>
@@ -379,7 +454,7 @@ export function DraftVerifyTab({ task, initialNodeId, onNodeChange, onVerified }
                     className="button button-small button-quiet"
                     disabled={busy}
                     onClick={() => {
-                      setPendingJob(null);
+                      if (currentJob) updateJob(currentJob, { pending: false, error: undefined, result: undefined });
                       setError('');
                     }}
                   >
@@ -399,7 +474,7 @@ export function DraftVerifyTab({ task, initialNodeId, onNodeChange, onVerified }
                 <button
                   type="button"
                   className="button button-small button-quiet"
-                  onClick={() => setParsedResult(null)}
+                  onClick={() => currentJob && updateJob(currentJob, { result: undefined })}
                 >
                   清空结果
                 </button>
@@ -427,23 +502,51 @@ export function DraftVerifyTab({ task, initialNodeId, onNodeChange, onVerified }
           {recentJobs.length > 0 && (
             <div className="cluster">
               <span className="hint">最近作业</span>
-              {recentJobs.map((id) => (
-                <button key={id} type="button" className="button button-small button-quiet wb-mono"
-                  disabled={busy} onClick={() => lookupJob(id)}>{id}</button>
+              {recentJobs.map((job) => (
+                <button
+                  key={job.job_id}
+                  type="button"
+                  className="button button-small button-quiet wb-mono"
+                  title={job.node_id && `节点 ${job.node_id}`}
+                  disabled={job.busy}
+                  onClick={() => {
+                    if (job !== currentJob && job.result && job.pending === false) {
+                      setHistory({ key: draftKey, id: job.job_id });
+                    } else lookupJob(job.job_id);
+                  }}
+                >
+                  {job.job_id}
+                </button>
               ))}
             </div>
           )}
+          {historicalJob && (
+            <section className="wb-subcard stack" aria-label="历史作业结果">
+              <strong>历史作业 {historicalJob.job_id} · 不代表当前草稿</strong>
+              <span className="hint">
+                节点 {historicalJob.node_id ?? '未提供'}
+                {historicalJob.node_version != null && ` · 版本 ${historicalJob.node_version}`}
+                {historicalJob.lease_epoch != null && ` · 租约轮次 ${historicalJob.lease_epoch}`}
+                {historicalJob.revision != null && ` · 草稿修订 ${historicalJob.revision}`}
+              </span>
+              {historicalJob.busy ? <span role="status">查询中…</span>
+                : historicalJob.pending && <span role="status">作业尚未完成</span>}
+              {historicalJob.error && <p role="alert">{historicalJob.error}</p>}
+              {historicalJob.result && <DraftResultPanel result={historicalJob.result} historical />}
+            </section>
+          )}
         </form>
       )}
-      {parsedResult !== null ? <DraftResultPanel result={parsedResult} /> : null}
+      {canVerify && parsedResult !== null ? <DraftResultPanel result={parsedResult} /> : null}
     </div>
   );
 }
 
-function DraftResultPanel({ result }: { result: DraftVerifyResult | string }) {
+function DraftResultPanel({ result, historical }: { result: DraftVerifyResult | string; historical?: boolean }) {
+  const label = historical ? '历史作业诊断' : '草稿验证结果';
   if (typeof result === 'string') {
     return (
-      <section className="card stack" aria-label="草稿验证结果">
+      <section className="card stack" aria-label={label}>
         <div className="section-head">
           <h2>验证返回</h2>
         </div>
@@ -459,10 +562,10 @@ function DraftResultPanel({ result }: { result: DraftVerifyResult | string }) {
     .join('\n\n');
 
   return (
-    <section className="card stack" aria-label="草稿验证结果">
+    <section className="card stack" aria-label={label}>
       <div className="section-head">
         <div className="cluster">
-          <h2>验证结果</h2>
+          <h2>{historical ? '历史作业结果' : '验证结果'}</h2>
           <Badge tone={verdict.tone === 'success' ? 'skin' : verdict.tone === 'error' ? 'pit' : 'muted'}>{verdict.label}</Badge>
           {result.backend ? <Badge tone="muted">后端 {result.backend}</Badge> : null}
           {typeof result.duration_ms === 'number' ? (

@@ -755,6 +755,28 @@ function NoticesSection({
   );
 }
 
+/** Compute the next CAS `expected` token (and resolved value for resets) immediately
+ *  after a successful `POST /api/admin/settings`, without waiting for the async
+ *  `onSaved()` refetch to deliver updated props. */
+function resolveWriteOutcome(
+  updated: unknown,
+  hasVersion: boolean,
+  startup: unknown,
+  submittedValue: unknown,
+): { hasExpected: boolean; expected: unknown; resolvedValue: unknown; version?: number } {
+  const record =
+    updated && typeof updated === 'object' ? (updated as Record<string, unknown>) : null;
+  const resolvedValue =
+    record && 'value' in record ? record.value : submittedValue === null ? startup : submittedValue;
+  if (record && typeof record.version === 'number') {
+    return { hasExpected: true, expected: record.version, resolvedValue, version: record.version };
+  }
+  if (!hasVersion) {
+    return { hasExpected: true, expected: resolvedValue, resolvedValue };
+  }
+  return { hasExpected: false, expected: undefined, resolvedValue };
+}
+
 /* -------------------------- Versioned Setting Card ------------------------- */
 
 interface VersionedSettingCardProps {
@@ -771,6 +793,10 @@ function VersionedSettingCard(props: VersionedSettingCardProps) {
   return <VersionedSettingCardBody {...props} entry={props.entry} />;
 }
 
+function describeSetting({ value, version }: RuntimeSettingValue) {
+  return typeof version === 'number' ? `v${version}（${formatSettingValue(value)}）` : formatSettingValue(value);
+}
+
 function VersionedSettingCardBody({
   settingKey,
   entry,
@@ -780,48 +806,65 @@ function VersionedSettingCardBody({
   const { client } = useSession();
   const toast = useToast();
 
-  const isBool = typeof entry.value === 'boolean' || typeof entry.startup === 'boolean';
-  const isNumber = !isBool && (typeof entry.value === 'number' || typeof entry.startup === 'number');
-  const isJson = !isBool && !isNumber && typeof entry.value === 'object' && entry.value !== null;
+  // Keep the original value and version together, even if a refetch observes
+  // the same value at a newer version. Only an explicit reapply changes the base.
+  const [edit, setEdit] = useState<{ base: RuntimeSettingValue; draft: string | boolean } | null>(null);
+  // A read started before the write may return a fresh copy of the old version.
+  const baseline = entry.version ?? entry;
+  const [saved, setSaved] = useState<{ previous: typeof baseline; next: RuntimeSettingValue } | null>(null);
+  const current = saved?.previous === baseline ? saved.next : entry;
+  const base = edit?.base ?? current;
+  const changed =
+    edit !== null &&
+    (base.version !== current.version || JSON.stringify(base.value) !== JSON.stringify(current.value));
+  const isBool = typeof base.value === 'boolean' || typeof base.startup === 'boolean';
+  const isNumber = !isBool && (typeof base.value === 'number' || typeof base.startup === 'number');
+  const isJson = !isBool && !isNumber && typeof base.value === 'object' && base.value !== null;
 
   const formatDraft = (val: unknown): string | boolean =>
     isBool ? Boolean(val) : isJson ? JSON.stringify(val, null, 2) : String(val ?? '');
 
-  const baselineKey = `${entry.version ?? ''}:${JSON.stringify(entry.value)}`;
-  const [syncedKey, setSyncedKey] = useState(baselineKey);
-  const [draft, setDraft] = useState<string | boolean>(() => formatDraft(entry.value));
-  const [dirty, setDirty] = useState(false);
+  const draft = edit?.draft ?? formatDraft(current.value);
+  const setDraft = (draft: string | boolean) => setEdit({ base, draft });
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  if (baselineKey !== syncedKey) {
-    setSyncedKey(baselineKey);
-    if (!dirty && !busy) {
-      setDraft(formatDraft(entry.value));
-      setConflict(null);
-    }
-  }
-
   const meta = SETTING_LABELS[settingKey];
-  const expected = typeof entry.version === 'number' ? entry.version : entry.value;
+  const expected = typeof base.version === 'number' ? base.version : base.value;
 
   const writeValue = async (value: unknown) => {
     if (busy) return;
+    // Even a reset without a draft needs a frozen base through a 409 refresh.
+    if (!edit) setEdit({ base, draft });
     setBusy(true);
     setLocalError(null);
     setConflict(null);
     try {
-      await commands.updateSetting(client, { key: settingKey, expected, value });
-      setDirty(false);
+      const updated = await commands.updateSetting(client, { key: settingKey, expected, value });
+      const outcome = resolveWriteOutcome(updated, typeof base.version === 'number', base.startup, value);
+      // A follow-up edit may begin before the post-save GET completes.
+      setSaved({
+        previous: baseline,
+        next: {
+          ...base,
+          value: outcome.resolvedValue,
+          version: outcome.version ?? base.version,
+        },
+      });
+      setEdit(null);
       toast.show(`${meta?.label ?? settingKey} 已更新`, { tone: 'success' });
       onSaved();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        const msg = '设置已被其他管理员更新（409 冲突），请先刷新重载最新值后再保存。';
+        const msg = '设置已被其他管理员更新（409 冲突）。';
         setConflict(msg);
         toast.show(msg, { tone: 'error' });
+        // Refresh the comparison without discarding the draft. The server
+        // may already have moved on from the last version shown in the card.
+        onReload();
       } else {
+        if (!edit) setEdit(null);
         const msg = errorMessage(err);
         setLocalError(msg);
         toast.show(`保存设置失败：${msg}`, { tone: 'error' });
@@ -856,11 +899,17 @@ function VersionedSettingCardBody({
   };
 
   const handleReload = () => {
-    setDirty(false);
-    setDraft(formatDraft(entry.value));
+    setEdit(null);
+    setSaved(null);
     setConflict(null);
     setLocalError(null);
     onReload();
+  };
+
+  const handleReapply = () => {
+    setEdit({ base: current, draft });
+    setConflict(null);
+    setLocalError(null);
   };
 
   const inputId = `admin-setting-${settingKey}`;
@@ -882,12 +931,24 @@ function VersionedSettingCardBody({
         <span>启动值：{formatSettingValue(entry.startup)}</span>
       </div>
 
-      {conflict ? (
+      {conflict || changed ? (
         <div className="admin-conflict" role="alert">
-          <span>{conflict}</span>
-          <button type="button" className="button button-small button-primary" onClick={handleReload}>
+          {conflict ? <span>{conflict}</span> : null}
+          {changed ? (
+            <span className="admin-cell-wrap">
+              编辑时 {describeSetting(base)}，当前 {describeSetting(current)}，草稿为{formatSettingValue(draft)}。
+              重新应用后仍需保存。
+            </span>
+          ) : null}
+          {edit ? <span>刷新重载会放弃草稿。</span> : null}
+          <button type="button" className="button button-small button-quiet" disabled={busy} onClick={handleReload}>
             刷新重载
           </button>
+          {changed ? (
+            <button type="button" className="button button-small button-primary" disabled={busy} onClick={handleReapply}>
+              重新应用草稿
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -901,10 +962,7 @@ function VersionedSettingCardBody({
               className="switch"
               disabled={busy}
               checked={Boolean(draft)}
-              onChange={(event) => {
-                setDirty(true);
-                setDraft(event.target.checked);
-              }}
+              onChange={(event) => setDraft(event.target.checked)}
             />
             <span>{Boolean(draft) ? '开启' : '关闭'}</span>
           </label>
@@ -915,10 +973,7 @@ function VersionedSettingCardBody({
             rows={4}
             disabled={busy}
             value={String(draft)}
-            onChange={(event) => {
-              setDirty(true);
-              setDraft(event.target.value);
-            }}
+            onChange={(event) => setDraft(event.target.value)}
           />
         ) : (
           <input
@@ -927,10 +982,7 @@ function VersionedSettingCardBody({
             className="input"
             disabled={busy}
             value={String(draft)}
-            onChange={(event) => {
-              setDirty(true);
-              setDraft(event.target.value);
-            }}
+            onChange={(event) => setDraft(event.target.value)}
           />
         )}
 
@@ -948,10 +1000,7 @@ function VersionedSettingCardBody({
             type="button"
             className="button button-small button-quiet"
             disabled={busy || !entry.overridden}
-            onClick={() => {
-              setDirty(false);
-              void writeValue(null);
-            }}
+            onClick={() => void writeValue(null)}
           >
             恢复启动值
           </button>
@@ -978,8 +1027,8 @@ function ControlSettingCard({
   const formatDraft = (val: unknown): string | boolean =>
     control.boolean ? Boolean(val) : control.json ? JSON.stringify(val, null, 2) : String(val ?? '');
 
-  const expectedToken = control.version ?? control.value;
-  const baselineKey = JSON.stringify([control.value, control.version ?? null]);
+  const expectedToken = typeof control.version === 'number' ? control.version : control.value;
+  const baselineKey = JSON.stringify([control.value, control.version ?? null, Boolean(control.overridden)]);
   const [syncedKey, setSyncedKey] = useState(baselineKey);
   const [expected, setExpected] = useState<unknown>(expectedToken);
   const [draft, setDraft] = useState<string | boolean>(() => formatDraft(control.value));
@@ -988,13 +1037,11 @@ function ControlSettingCard({
   const [conflict, setConflict] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  if (baselineKey !== syncedKey) {
+  if (!dirty && !busy && !conflict && baselineKey !== syncedKey) {
     setSyncedKey(baselineKey);
-    if (!dirty && !busy) {
-      setExpected(expectedToken);
-      setDraft(formatDraft(control.value));
-      setConflict(null);
-    }
+    setExpected(expectedToken);
+    setDraft(formatDraft(control.value));
+    setConflict(null);
   }
 
   const writeValue = async (value: unknown) => {
@@ -1003,8 +1050,16 @@ function ControlSettingCard({
     setLocalError(null);
     setConflict(null);
     try {
-      await commands.updateSetting(client, { key: control.key, expected, value });
+      const updated = await commands.updateSetting(client, { key: control.key, expected, value });
+      const outcome = resolveWriteOutcome(
+        updated,
+        typeof control.version === 'number',
+        control.startup,
+        value,
+      );
+      if (outcome.hasExpected) setExpected(outcome.expected);
       setDirty(false);
+      if (value === null) setDraft(formatDraft(outcome.resolvedValue));
       toast.show(`${control.label} 已更新`, { tone: 'success' });
       onSaved();
     } catch (err) {
@@ -1043,7 +1098,8 @@ function ControlSettingCard({
 
   const handleReload = () => {
     setDirty(false);
-    setExpected(control.version ?? control.value);
+    setSyncedKey(baselineKey);
+    setExpected(expectedToken);
     setDraft(formatDraft(control.value));
     setConflict(null);
     setLocalError(null);
@@ -1153,10 +1209,7 @@ function ControlSettingCard({
             type="button"
             className="button button-small button-quiet"
             disabled={busy || !control.overridden}
-            onClick={() => {
-              setDirty(false);
-              void writeValue(null);
-            }}
+            onClick={() => void writeValue(null)}
           >
             恢复启动值
           </button>

@@ -8,13 +8,13 @@ import { useEffect, useId, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
 import { POLL_INTERVAL_MS } from '@/api/config';
-import type { LiveSnapshot } from '@/api/live';
 import { SubTabs, subTabPanelProps } from '@/components/ui';
 import { formatClock } from '@/core/format';
 import { useLiveSnapshot } from '@/core/live';
 import { LeaderboardTab } from '@/features/monitor/LeaderboardTab';
 import { ModelsTab } from '@/features/monitor/ModelsTab';
 import { OverviewTab, alertLabel, taskStatusCounts } from '@/features/monitor/OverviewTab';
+import { readTime } from '@/features/monitor/QueryTime';
 import { TasksTab } from '@/features/monitor/TasksTab';
 import { MONITOR_TABS, parseMonitorTab, type MonitorTab } from '@/features/monitor/types';
 import '@/styles/monitor-join.css';
@@ -53,7 +53,7 @@ export function MonitorPage() {
       : activeTab === 'leaderboard'
         ? rankingsQuery
         : tasksQuery;
-  const { data, error, refresh } = activeQuery;
+  const { data } = activeQuery;
 
   useEffect(() => {
     document.title = '集群监控 · ProofMesh';
@@ -67,7 +67,8 @@ export function MonitorPage() {
   };
 
   const countSnapshot = tasksQuery.data ?? summaryQuery.data ?? rankingsQuery.data;
-  const taskCount = countSnapshot?.outcomes?.tasks_total ?? countSnapshot?.tasks_summary?.length;
+  const taskCount = data?.outcomes?.tasks_total ?? data?.tasks_summary?.length ??
+    countSnapshot?.outcomes?.tasks_total ?? countSnapshot?.tasks_summary?.length;
   const tabs = useMemo(() => {
     return MONITOR_TABS.map((tab) =>
       tab.id === 'tasks' && typeof taskCount === 'number' ? { ...tab, count: taskCount } : tab,
@@ -78,7 +79,7 @@ export function MonitorPage() {
     <div className="monitor">
       <div className="page-head">
         <h1>集群监控</h1>
-        <SyncStatus snapshot={data} failed={Boolean(error)} onRetry={refresh} />
+        <SyncStatus query={activeQuery} />
       </div>
 
       {data?.maintenance ? (
@@ -115,9 +116,6 @@ export function MonitorPage() {
               ) : tasksQuery.error ? (
                 <div className="card empty-state" role="alert">
                   <p>暂时无法读取集群快照：{errorMessage(tasksQuery.error)}</p>
-                  <button type="button" className="button button-small" onClick={tasksQuery.refresh}>
-                    重试
-                  </button>
                 </div>
               ) : (
                 <div className="monitor-grid" aria-busy="true">
@@ -128,13 +126,14 @@ export function MonitorPage() {
               )
             ) : tab.id === 'tasks' ? (
               <TasksTab
+                active={isActive}
                 snapshot={tasksQuery.data}
                 snapshotLoading={!tasksQuery.data && !tasksQuery.error}
               />
             ) : tab.id === 'models' ? (
-              <ModelsTab snapshot={summaryQuery.data} />
+              <ModelsTab active={isActive} snapshot={summaryQuery.data} />
             ) : (
-              <LeaderboardTab snapshot={rankingsQuery.data} />
+              <LeaderboardTab active={isActive} snapshot={rankingsQuery.data} />
             )}
           </div>
         );
@@ -143,33 +142,24 @@ export function MonitorPage() {
   );
 }
 
-function SyncStatus({
-  snapshot,
-  failed,
-  onRetry,
-}: {
-  snapshot: LiveSnapshot | null;
-  failed: boolean;
-  onRetry: () => void;
-}) {
-  if (!snapshot) {
-    return (
-      <p className="sync-status" data-state={failed ? 'error' : 'loading'} role="status">
-        <span className="pulse" aria-hidden="true" />
-        {failed ? '连接失败' : '正在连接 Host…'}
-      </p>
-    );
-  }
+function SyncStatus({ query }: { query: ReturnType<typeof useLiveSnapshot> }) {
+  const { data: snapshot, error, loading, refresh, updatedAt } = query;
+  const serverTime = snapshot?.runtime?.server_time;
+  const state = snapshot ? (error ? 'stale' : 'live') : (error ? 'error' : 'loading');
   return (
-    <p className="sync-status" data-state={failed ? 'stale' : 'live'} role="status">
+    <p className="sync-status" data-state={state} role="status">
       <span className="pulse" aria-hidden="true" />
-      {failed ? '刷新失败，显示上次数据' : '实时'}
-      <span className="dot-sep" aria-hidden="true">·</span>
-      <span>更新于 {formatClock(snapshot.runtime?.server_time, true)}</span>
-      <span className="dot-sep" aria-hidden="true">·</span>每 {POLL_INTERVAL_MS / 1000} 秒刷新
-      {failed ? (
-        <button type="button" className="text-button" onClick={onRetry}>
-          重试
+      {snapshot ? (
+        <>
+          {error ? '集群快照刷新失败，显示上次数据' : '集群快照'}
+          <span className="dot-sep" aria-hidden="true">·</span>
+          <span>{serverTime == null ? '读取于 ' + readTime(updatedAt) : '更新于 ' + formatClock(serverTime, true)}</span>
+          <span className="dot-sep" aria-hidden="true">·</span>每 {POLL_INTERVAL_MS / 1000} 秒刷新
+        </>
+      ) : error ? '集群快照读取失败' : '正在连接 Host…'}
+      {error ? (
+        <button type="button" className="text-button" disabled={loading} onClick={refresh}>
+          重试读取快照
         </button>
       ) : null}
     </p>

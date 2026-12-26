@@ -39,6 +39,7 @@ pages/ & App.tsx (路由装配、懒加载与预取)
   - `NodeModals` 调用 `update_node(action: 'dispatch')`、`replan_node(action: 'execute')`（仅 `reopen` / `decompose`）、`POST .../guidance`（携带 `expected: { version, planner_guidance }` 乐观锁防覆盖）与 `POST .../review-count-counterexample`；
   - `NotesTab` 通过 `task_notes(action: 'post')` 发帖，基于服务端 `untrusted_data_delimiter` 剥离不可信标记并按 `authority` 字段判定权威徽章，提供未发布笔记离页拦截；
   - `NodeInspector` 使用 `TaskDetail.server_time` 计算 `clockOffsetMs` 对齐租约倒计时，并按需调用 `GET /api/tasks/{id}/nodes/{nid}` 加载已验证证明片段与实时指引；
+  - 强制释放和暂停并释放使用确认时读到的 `lease_epoch`。提交 `expected_lease_epoch` 后若收到 `stale_lease`，工作台刷新并要求重新确认。旧 Host 缺少代次时仍可普通暂停，强制释放需先更新 Host。
   - `AdminPage` 提供节点归属查询与更正页签（`GET /api/admin/nodes/{id}`、`POST /api/admin/nodes/{id}/contributor`，404 区分 `node_not_found` 与接口不可用）以及超过 1000 成员时的 GitHub 团队服务端搜索分页（`POST /api/admin/github { action: 'search' }`）。
 - **v4 研究项目**：`/projects` 与 `/projects/:projectId*` 完全基于 `/api/v4/projects*`（公开只读、私有 404 隔离、成员态支持创建项目/工单/交付/非作者复核/知识库），所有读取通过 `reads.member*` 经 `retryTransientRead` 封装，草稿按已确认成员作用域隔离。
 

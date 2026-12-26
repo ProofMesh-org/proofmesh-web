@@ -234,7 +234,9 @@ function ProjectListDirectory() {
           open={createOpen}
           onClose={() => setCreateOpen(false)}
           onCreated={(created) => {
-            if (query.error || after || next) {
+            // A catalogue read started before creation can still return the old list.
+            // Refresh it instead of patching a partial page that the response would replace.
+            if (query.loading || !query.data || query.error || after || next) {
               if (after) setHistory([]);
               else query.refresh();
             } else {

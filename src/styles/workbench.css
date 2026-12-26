@@ -97,7 +97,11 @@
     background-color var(--speed) var(--ease);
 }
 
-.wb-pill:hover {
+.wb-pill:disabled {
+  cursor: not-allowed;
+}
+
+.wb-pill:enabled:hover {
   color: var(--text);
   border-color: var(--line-strong);
 }
@@ -355,6 +359,10 @@
   position: relative;
   padding-left: calc(var(--tree-indent, 0) * 16px);
   min-width: 0;
+  /* Skip offscreen layout and paint without removing searchable text or
+     native controls from the tab order. Remember measured variable heights. */
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 64px;
 }
 
 .wb-tree-row:not([data-visual-depth='0'])::before {

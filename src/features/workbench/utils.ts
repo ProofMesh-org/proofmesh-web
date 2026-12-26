@@ -8,32 +8,43 @@ import type {
   TaskNotesResponse,
 } from '@/api/types';
 import type { BadgeTone } from '@/components/ui';
-import type { SessionValue } from '@/core/session';
+import type { SessionAccess } from '@/core/session';
 
 /** Upstream #69: visual indentation caps at level 4 so deep trees stay readable. */
 export const MAX_VISUAL_DEPTH = 4;
 
+/** Never substitute node.version or a holder name for a lease generation. */
+export function releaseEpoch(node: NodeRow | null): number | null {
+  const epoch = node?.lease_epoch;
+  return node?.status === 'LEASED' && node.claimed_by && typeof epoch === 'number'
+    && Number.isInteger(epoch) && epoch > 0 && epoch <= 2147483647 ? epoch : null;
+}
+
+export const MISSING_LEASE_EPOCH = '缺少有效租约代次，无法强制释放。请刷新工作台，或联系管理员升级 Host。';
+
 export interface FlatTreeNode {
   node: NodeRow;
+  hasFailures: boolean | null;
   depth: number;
   visualDepth: number;
   overflowDepth: number;
   childCount: number;
   hasChildren: boolean;
-  ancestorIds: string[];
 }
 
-/** Matches Host `can_manage_task`: admins, host credential (member_id null), or task owner/co-planners. */
+/** Matches Host `check_can_manage_task`. A co-planner may manage policy but not membership. */
 export function canManageTask(
   task: Pick<TaskDetail, 'owner_planner' | 'co_planners'> | null | undefined,
-  session: Pick<SessionValue, 'isAdmin' | 'isPlanner' | 'memberId' | 'health'>,
+  session: Pick<SessionAccess, 'isAdmin' | 'isPlanner' | 'memberId' | 'hostCredential'>,
+  { changeMembers = false }: { changeMembers?: boolean } = {},
 ): boolean {
   if (!task || !session.isPlanner) return false;
   if (session.isAdmin) return true;
-  if (session.health && session.health.member_id === null) return true;
+  if (session.hostCredential) return true;
   if (!task.owner_planner) return true;
   if (!session.memberId) return false;
-  return task.owner_planner === session.memberId || (task.co_planners ?? []).includes(session.memberId);
+  if (task.owner_planner === session.memberId) return true;
+  return !changeMembers && (task.co_planners ?? []).includes(session.memberId);
 }
 
 /** Flattens a proof tree into DFS pre-order rows with capped visual depth (#69). */
@@ -58,27 +69,38 @@ export function buildFlatTree(nodes: NodeRow[]): FlatTreeNode[] {
   const flat: FlatTreeNode[] = [];
   const visited = new Set<string>();
 
-  const walk = (node: NodeRow, depth: number, ancestors: string[]) => {
-    if (visited.has(node.node_id)) return;
-    visited.add(node.node_id);
-    const children = (childrenMap.get(node.node_id) ?? []).filter((child) => !visited.has(child.node_id));
-    flat.push({
-      node,
-      depth,
-      visualDepth: Math.min(depth, MAX_VISUAL_DEPTH),
-      overflowDepth: Math.max(0, depth - MAX_VISUAL_DEPTH),
-      childCount: children.length,
-      hasChildren: children.length > 0,
-      ancestorIds: ancestors,
-    });
-    const nextAncestors = [...ancestors, node.node_id];
-    for (const child of children) walk(child, depth + 1, nextAncestors);
+  // Depth is sufficient to skip a collapsed subtree in preorder. Avoid both
+  // recursive call-stack limits and copying the whole path into every row.
+  const walk = (root: NodeRow) => {
+    const stack = [{ node: root, depth: 0 }];
+    while (stack.length) {
+      const { node, depth } = stack.pop()!;
+      if (visited.has(node.node_id)) continue;
+      visited.add(node.node_id);
+      const children = childrenMap.get(node.node_id) ?? [];
+      let childCount = 0;
+      for (let i = children.length - 1; i >= 0; i -= 1) {
+        const child = children[i];
+        if (visited.has(child.node_id)) continue;
+        stack.push({ node: child, depth: depth + 1 });
+        childCount += 1;
+      }
+      flat.push({
+        node,
+        hasFailures: hasFailureHistory(node),
+        depth,
+        visualDepth: Math.min(depth, MAX_VISUAL_DEPTH),
+        overflowDepth: Math.max(0, depth - MAX_VISUAL_DEPTH),
+        childCount,
+        hasChildren: childCount > 0,
+      });
+    }
   };
 
-  for (const root of childrenMap.get(null) ?? []) walk(root, 0, []);
+  for (const root of childrenMap.get(null) ?? []) walk(root);
   /* Safety net for any disconnected cycle in malformed payloads. */
   for (const node of nodes) {
-    if (!visited.has(node.node_id)) walk(node, 0, []);
+    if (!visited.has(node.node_id)) walk(node);
   }
 
   return flat;
@@ -356,8 +378,19 @@ export function downloadLeanFile(filename: string, source: string): void {
   URL.revokeObjectURL(url);
 }
 
-export function hasFailureHistory(node: NodeRow): boolean {
-  return (node.negative_cache?.length ?? 0) > 0 || (node.count_counterexamples?.length ?? 0) > 0;
+/** Legacy arrays may omit the version on records already scoped to the node. */
+export function currentFailureRecords<T extends { version?: number }>(node: NodeRow, records?: T[]) {
+  return Array.isArray(records)
+    ? records.filter((entry) => entry && (entry.version === undefined || entry.version === node.version))
+    : undefined;
+}
+
+export function hasFailureHistory(node: NodeRow): boolean | null {
+  if (typeof node.has_failure_history === 'boolean') return node.has_failure_history;
+  const cache = currentFailureRecords(node, node.negative_cache);
+  const counterexamples = currentFailureRecords(node, node.count_counterexamples);
+  if (!cache && !counterexamples) return null;
+  return Boolean(cache?.length || counterexamples?.length);
 }
 
 export function statementFirstLine(statement: string): string {

@@ -36,8 +36,7 @@
   `node_scope`，按 `TaskDetail.nodes[].parent_node_id` 计算所列节点及其同任务后代子树闭包，
   仅列出子树范围内的开放节点并禁用整题自动领取提示。若 `allowed_work_types` 未包含
   `proof`，明确提示不要领取证明节点。**可领数一律显示「未知」**——网页不推算、不伪造。
-- **探索工单（Researcher）**：当绑定 `allowed_work_types` 包含 `exploration` 时，独立读取
-  `GET /api/tasks/{task_id}/explorations?limit=50`，展示工单状态、节点/版本、分配标记
+- **探索工单（Researcher · 仅旧 legacy 模式，v4 已退役）**：v4 Host 已退役 `GET /api/tasks/{task_id}/explorations`（返回 `404 route_retired`），新研究工作流统一使用 `/api/v4/projects/{id}/work` 与 `/deliveries`。仅历史 legacy 目录仍展示工单状态、节点/版本、分配标记
   （公开 / 分配给你 / 已定向分配）、是否处于 `node_scope` 子树范围（在任务节点加载完成前不断言越界；任务树加载失败时对非显式根节点标记「节点范围待核对」）、持有者、epoch 与去标签后的方向说明
   （长文本支持折叠展开）。整题绑定提示 `list_exploration`、`claim_next_exploration` 与
   `claim_exploration`；子树绑定（`node_scope` 非空）禁用整题自动领取，仅提示定向

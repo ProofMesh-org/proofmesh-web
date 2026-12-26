@@ -16,8 +16,7 @@ import { MemberAuthGate } from '@/components/MemberAuthGate';
 import { Badge, CopyButton, LeanCode, SubTabs, TabFallback, subTabPanelProps, type SubTab } from '@/components/ui';
 import { formatClock, formatInteger } from '@/core/format';
 import { useQuery } from '@/core/hooks';
-import { isVerifierOnlyRoles } from '@/core/roles';
-import { useSession } from '@/core/session';
+import { useSessionAccess } from '@/core/session';
 import { CreateTaskModal } from '@/features/workbench/CreateTaskModal';
 import { TaskDirectory } from '@/features/workbench/TaskDirectory';
 import {
@@ -90,15 +89,13 @@ export function WorkbenchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedNodeId = searchParams.get('node');
   const navigate = useNavigate();
-  const session = useSession();
+  const session = useSessionAccess();
 
   const showVerification = hasVerifierPool(session.bootstrap);
   const selectedTab = parseWorkbenchTab(searchParams.get('tab'));
-  const verifierOnly = session.connected && isVerifierOnlyRoles(session.roles);
+  const { verifierOnly, canCreateTask } = session;
   const canLoadWorkbench =
     session.bootstrapReady && session.canOpenWorkbench && session.rolesReady && !verifierOnly;
-  const canCreateTask =
-    session.isAdmin || (session.isPlanner && session.health?.planner_can_create_tasks !== false);
   const canVerifyDraft = showVerification && session.connected && session.rolesReady && !verifierOnly;
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -151,7 +148,7 @@ export function WorkbenchPage() {
     fetcher: async (signal) => unwrapNotesEnvelope(await reads.taskNotes(session.client, taskId!, signal)),
   });
   // Some Hosts omit the pending queue from the task overview.
-  const canListProposals = session.connected && (session.isPlanner || session.roles.includes('prover'));
+  const canListProposals = session.connected && (session.isPlanner || session.isProver);
   const hasNativeProposalsRest = session.bootstrap.capabilities?.includes('planner') ?? false;
   const hasMcpFallback = session.bootstrap.capabilities === undefined || session.bootstrap.capabilities.includes('mcp');
   const proposalsQuery = useQuery({
@@ -268,7 +265,7 @@ export function WorkbenchPage() {
         <div className="page-head">
           <h1>证明工作台</h1>
         </div>
-        {session.healthError ? (
+        {session.healthFailed ? (
           <HealthRecoveryCard />
         ) : (
           <div className="card skeleton-card" aria-busy="true" />

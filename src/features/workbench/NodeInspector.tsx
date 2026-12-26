@@ -1,14 +1,14 @@
 /* Node detail inspector panel shown beside (or below on mobile) the proof tree. */
 
 import { useEffect, useState } from 'react';
-import { errorMessage } from '@/api/client';
+import { ApiError, errorMessage } from '@/api/client';
 import { useQuery } from '@/core/hooks';
 import { commands, reads } from '@/api/endpoints';
-import type { CountCounterexample, Solvability } from '@/api/types';
+import type { CountCounterexample, NodeRow, Solvability } from '@/api/types';
 import { MarkdownBody } from '@/components/MarkdownPreview';
 import { Badge, CopyButton, LeanCode, useConfirm, useToast } from '@/components/ui';
 import { formatClock, formatSolvabilityTag } from '@/core/format';
-import { useSession } from '@/core/session';
+import { useSessionAccess } from '@/core/session';
 import {
   CounterexampleModal,
   DispatchModal,
@@ -19,11 +19,14 @@ import {
 import {
   checkLabel,
   counterexampleDispositionMeta,
+  currentFailureRecords,
   difficultyLabel,
   downloadLeanFile,
   formatLeaseRemaining,
+  MISSING_LEASE_EPOCH,
   nodeStatusMeta,
   pauseCategoryLabel,
+  releaseEpoch,
   type FlatTreeNode,
 } from './utils';
 
@@ -62,7 +65,7 @@ export function NodeInspector({
   onOpenDraft,
   onMutated,
 }: NodeInspectorProps) {
-  const { client, authEpoch } = useSession();
+  const { client, authEpoch } = useSessionAccess();
   const selected = item?.node;
   const detail = useQuery({
     key: selected ? JSON.stringify([authEpoch, taskId, taskUpdatedAt, selected.node_id, selected.version, selected.status]) : null,
@@ -84,7 +87,7 @@ export function NodeInspector({
 
   const [editing, setEditing] = useState<typeof detail.data>(null);
   const [routingOpen, setRoutingOpen] = useState(false);
-  const [dispatchOpen, setDispatchOpen] = useState(false);
+  const [dispatchTarget, setDispatchTarget] = useState<{ taskId: string; node: NodeRow } | null>(null);
   const [replanOpen, setReplanOpen] = useState(false);
   const [reviewingCe, setReviewingCe] = useState<CountCounterexample | null>(null);
   const [releasing, setReleasing] = useState(false);
@@ -119,10 +122,12 @@ export function NodeInspector({
     );
   }
 
-  const { depth, overflowDepth } = item;
+  const { depth, overflowDepth, hasFailures } = item;
   const current = detail.error ? null : detail.data;
   const node = current ? { ...item.node, pause_reason: current.pause_reason, pause_category: current.pause_category } : item.node;
   const status = nodeStatusMeta(node.status);
+  const cache = currentFailureRecords(node, node.negative_cache);
+  const counterexamples = currentFailureRecords(node, node.count_counterexamples);
   const verified = node.status === 'VERIFIED' && current?.status === 'VERIFIED' ? current : null;
   const fragment = verified?.verified_body ? [
     verified.imports.map((name) => `import ${name}`).join('\n'),
@@ -132,13 +137,16 @@ export function NodeInspector({
   const tags = solvability?.tags?.length ? solvability.tags : solvabilityTags ?? [];
   const canReplanStatus = ['OPEN', 'LEASED', 'NEEDS_REPLAN', 'DECOMPOSED'].includes(node.status);
 
+  const epoch = releaseEpoch(node);
   const handleRelease = async () => {
-    if (releasing) return;
+    if (releasing || epoch === null) return;
+    // Keep what the user saw, even if the overview refreshes during confirmation.
+    const { node_id: nodeId, claimed_by: holder } = node;
     const accepted = await confirm({
-      title: `强制释放 ${node.node_id} 的租约？`,
+      title: `强制释放 ${nodeId} 的租约？`,
       body: (
         <p className="hint">
-          当前持有者 <strong className="wb-mono">{node.claimed_by ?? '未知'}</strong> 未提交的进度将被中断，节点将重新变为开放（OPEN）。
+          当前持有者 <strong className="wb-mono">{holder}</strong>（第 {epoch} 轮）未提交的进度将被中断，节点将重新变为开放（OPEN）。
         </p>
       ),
       confirmLabel: '确认强制释放',
@@ -148,13 +156,19 @@ export function NodeInspector({
     if (!accepted) return;
     setReleasing(true);
     try {
-      await commands.nodeCommand(client, taskId, node.node_id, 'release', {
+      await commands.nodeCommand(client, taskId, nodeId, 'release', {
         reason: 'workbench_force_release',
+        expected_lease_epoch: epoch,
       });
-      toast.show(`已释放 ${node.node_id} 的租约`, { tone: 'success' });
+      toast.show(`已释放 ${nodeId} 的租约`, { tone: 'success' });
       onMutated();
     } catch (caught) {
-      toast.show(errorMessage(caught), { tone: 'error' });
+      if (caught instanceof ApiError && caught.status === 409) {
+        toast.show('租约已变更或过期，未执行释放。请核对最新租约后重新确认。', { tone: 'error' });
+        onMutated();
+      } else {
+        toast.show(errorMessage(caught), { tone: 'error' });
+      }
     } finally {
       setReleasing(false);
     }
@@ -261,6 +275,9 @@ export function NodeInspector({
               .join(' · ') || '—'}
           </dd>
 
+          <dt>本版本失败记录</dt>
+          <dd>{hasFailures === null ? '未提供' : hasFailures ? '有失败记录' : '无失败记录'}</dd>
+
           {node.depends_on?.length ? (
             <>
               <dt>前置依赖</dt>
@@ -324,19 +341,20 @@ export function NodeInspector({
               <button type="button" className="button button-small" onClick={() => setRoutingOpen(true)}>
                 调整路由档位
               </button>
-              <button type="button" className="button button-small" onClick={() => setDispatchOpen(true)}>
+              <button type="button" className="button button-small" onClick={() => setDispatchTarget({ taskId, node: { ...node } })}>
                 {node.dispatch_paused ? '恢复派发' : '暂停派发'}
               </button>
               {node.status === 'LEASED' ? (
                 <button
                   type="button"
                   className="button button-small button-danger"
-                  disabled={releasing}
+                  disabled={releasing || epoch === null}
                   onClick={() => void handleRelease()}
                 >
                   {releasing ? '释放中…' : '强制释放租约'}
                 </button>
               ) : null}
+              {node.status === 'LEASED' && epoch === null ? <span className="hint">{MISSING_LEASE_EPOCH}</span> : null}
               {canReplanStatus ? (
                 <button type="button" className="button button-small button-quiet" onClick={() => setReplanOpen(true)}>
                   重规划节点
@@ -388,7 +406,7 @@ export function NodeInspector({
         ) : null}
 
         {/* Failure history & count counterexamples (explicitly non-authoritative) */}
-        {(node.negative_cache?.length || node.count_counterexamples?.length) ? (
+        {hasFailures && (cache?.length || counterexamples?.length) ? (
           <section className="wb-section" aria-label="失败历史与计数反例">
             <div className="wb-section-bar">
               <h4>失败历史与反例记录</h4>
@@ -396,9 +414,9 @@ export function NodeInspector({
             </div>
             <p className="hint">以下记录来自过往尝试缓存与计数反例报告，仅作非权威参考，仍以 Lean 核验为准。</p>
 
-            {node.negative_cache?.length ? (
+            {cache?.length ? (
               <div className="stack" data-gap="sm">
-                {node.negative_cache.map((entry, idx) => {
+                {cache.map((entry, idx) => {
                   const attempts = typeof entry.attempts === 'number' ? ` · ${entry.attempts} 次` : '';
                   return (
                     <div key={`${entry.failure_class}-${entry.strategy_fingerprint}-${idx}`} className="wb-subcard">
@@ -415,9 +433,9 @@ export function NodeInspector({
               </div>
             ) : null}
 
-            {node.count_counterexamples?.length ? (
+            {counterexamples?.length ? (
               <div className="stack" data-gap="sm">
-                {node.count_counterexamples.map((ce) => {
+                {counterexamples.map((ce) => {
                   const disp = counterexampleDispositionMeta(ce.disposition);
                   return (
                     <div key={ce.failure_id} className="wb-subcard">
@@ -472,10 +490,10 @@ export function NodeInspector({
         onSaved={onMutated}
       />
       <DispatchModal
-        open={dispatchOpen}
+        open={dispatchTarget?.taskId === taskId && dispatchTarget.node.node_id === node.node_id}
         taskId={taskId}
-        node={node}
-        onClose={() => setDispatchOpen(false)}
+        node={dispatchTarget?.node ?? null}
+        onClose={() => setDispatchTarget(null)}
         onSaved={onMutated}
       />
       <ReplanModal

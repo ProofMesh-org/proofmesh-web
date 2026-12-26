@@ -311,6 +311,7 @@ function baseNode(fields) {
     glue_check: null,
     leaf_check: 'UNVERIFIED',
     claimed_by: null,
+    lease_epoch: fields.status === 'LEASED' ? 1 : 0,
     contributor: null,
     lease_expires_at: null,
     model_id: null,
@@ -703,7 +704,12 @@ function taskMetadata(task) {
 
 function nodeView(node) {
   const leased = node.status === 'LEASED';
-  return { ...clone(node), claimed_by: leased ? node.claimed_by : null, lease_expires_at: leased ? node.lease_expires_at : null };
+  return {
+    ...clone(node),
+    claimed_by: leased ? node.claimed_by : null,
+    lease_epoch: leased ? node.lease_epoch : null,
+    lease_expires_at: leased ? node.lease_expires_at : null,
+  };
 }
 
 function mergedSource(task) {
@@ -2719,6 +2725,20 @@ function addChildren(task, target, specs, keepChildren = []) {
   return created;
 }
 
+function checkReleaseEpoch(node, body, required) {
+  if (!('expected_lease_epoch' in body)) {
+    if (required) fail(409, 'expected_lease_epoch required, refresh the workbench and confirm again');
+    return;
+  }
+  const expected = body.expected_lease_epoch;
+  if (!Number.isInteger(expected) || expected <= 0 || expected > 2147483647) {
+    fail(400, 'expected_lease_epoch must be a positive integer');
+  }
+  if (node.status !== 'LEASED' || node.lease_epoch !== expected || !(node.lease_expires_at > now())) {
+    fail(409, 'stale_lease');
+  }
+}
+
 function postNodeAction(ctx) {
   const [taskId, nodeId, action] = ctx.params;
   const task = requireTask(taskId);
@@ -2752,8 +2772,9 @@ function postNodeAction(ctx) {
     return send(ctx, 200, { node_id: node.node_id, difficulty: node.difficulty, min_tier: node.min_tier, preferred_tier: node.preferred_tier });
   }
   if (action === 'release') {
-    rejectUnknown(body, ['reason']);
+    rejectUnknown(body, ['reason', 'expected_lease_epoch']);
     const reason = optString(body, 'reason', { max: 4096 }) ?? '';
+    checkReleaseEpoch(node, body, ctx.request.headers.origin || reason === 'workbench_force_release');
     if (node.status !== 'LEASED') fail(400, 'node is not leased');
     node.status = 'OPEN';
     node.claimed_by = null;
@@ -2851,6 +2872,10 @@ function postPolicy(ctx) {
   const coPlanners = optStringList(body, 'co_planners');
   const dispatchEnabled = optBool(body, 'dispatch_enabled');
   if ('owner_planner' in body && body.owner_planner !== null && typeof body.owner_planner !== 'string') fail(400, 'owner_planner must be a string or null');
+  const changeMembers = 'owner_planner' in body || coPlanners !== null;
+  if (changeMembers && !isAdmin(me) && task.owner_planner && task.owner_planner !== me.member_id) {
+    fail(403, 'only the task owner_planner or admin may change task membership');
+  }
   const paused = optBool(body, 'catalogue_paused');
   applyTagUpdate(task, me, { tags, expectedTags: body.expected_tags === undefined ? undefined : expectedTags, paused });
   if (priority !== null) task.priority = priority;
@@ -3337,9 +3362,9 @@ const MCP_TOOLS = [
   { name: 'submit_proof', description: 'Verify a draft or submit a formal proof for a leased node.', planner: false },
   { name: 'claim_node', description: 'Claim an OPEN leaf node to obtain an active lease.', planner: false },
   { name: 'task_notes', description: 'List or post collaborative notes on a task.', planner: false },
-  { name: 'get_task_overview', description: 'Read a task overview with its node tree.', planner: false },
-  { name: 'list_open_nodes', description: 'List dispatchable OPEN nodes of a task.', planner: false },
-  { name: 'get_model_tiers', description: 'Read the model tier catalog.', planner: false },
+  { name: 'inspect_task', description: 'Read a task overview or merged proof by view.', planner: true },
+  { name: 'list_work', description: 'List dispatchable nodes with view="open_nodes".', planner: false },
+  { name: 'search_knowledge', description: 'Search verified lemmas with scope="lemmas".', planner: false },
   { name: 'update_node', description: 'Update node dispatch state (pause/resume, optional force-release).', planner: true },
   { name: 'replan_node', description: 'List replan proposals or execute reopen/decompose replanning.', planner: true },
 ];
@@ -3465,8 +3490,9 @@ function callTool(ctx, me, tool, args) {
       const claimedBy = typeof args.agent_id === 'string' && args.agent_id.trim() ? args.agent_id.trim() : (me.member_id || me.role);
       node.status = 'LEASED';
       node.claimed_by = claimedBy;
+      node.lease_epoch += 1;
       node.lease_expires_at = now() + 1800;
-      return toolResult({ ok: true, task_id: task.task_id, node_id: node.node_id, status: 'LEASED', claimed_by: node.claimed_by, lease_expires_at: node.lease_expires_at });
+      return toolResult({ ok: true, task_id: task.task_id, node_id: node.node_id, status: 'LEASED', claimed_by: node.claimed_by, lease_epoch: node.lease_epoch, lease_expires_at: node.lease_expires_at });
     }
     case 'task_notes': {
       const task = toolTask(args);
@@ -3501,14 +3527,34 @@ function callTool(ctx, me, tool, args) {
       runtime.recent_notes.unshift(note);
       return toolResult({ ok: true, note_id: note.note_id, note });
     }
-    case 'get_task_overview':
-      return toolResult(taskOverview(toolTask(args), me));
-    case 'list_open_nodes': {
+    case 'inspect_task': {
+      const task = toolTask(args);
+      if (args.view === 'overview') return toolResult(taskOverview(task, me));
+      if (args.view !== 'merged') fail(400, 'inspect_task view must be overview or merged');
+      return toolResult({
+        task_id: task.task_id,
+        status: task.status,
+        merged_source: task.status === 'MERGED' ? mergedSource(task) : null,
+        merge_error: null,
+      });
+    }
+    case 'list_work': {
+      if (args.view !== 'open_nodes') fail(400, 'list_work view must be open_nodes');
       const task = toolTask(args);
       return toolResult({ task_id: task.task_id, nodes: nodesFor(task).filter((node) => node.status === 'OPEN' && !node.dispatch_paused).map(nodeView) });
     }
-    case 'get_model_tiers':
-      return toolResult({ tiers: MODEL_TIERS.tiers, labels: MODEL_TIERS.labels });
+    case 'search_knowledge': {
+      if (args.scope !== 'lemmas') fail(400, 'search_knowledge scope must be lemmas');
+      const query = reqString(args, 'query', { max: 256 }).trim();
+      const needle = query.toLowerCase();
+      const limit = optInt(args, 'limit', { min: 1, max: 20 }) ?? 10;
+      const tasks = args.task_id == null ? STATE.tasks : [toolTask(args)];
+      const matches = tasks.flatMap((task) => nodesFor(task)
+        .filter((node) => node.status === 'VERIFIED' && node.statement.toLowerCase().includes(needle))
+        .map((node) => ({ task_id: task.task_id, node_id: node.node_id, statement: node.statement })));
+      const results = matches.slice(0, limit);
+      return toolResult({ query, total_matches: matches.length, returned: results.length, results });
+    }
     case 'update_node': {
       if (args.action !== 'dispatch') fail(400, 'update_node action must be dispatch');
       const nodeIds = Array.isArray(args.node_ids) ? args.node_ids : typeof args.node_id === 'string' ? [args.node_id] : null;
@@ -3521,6 +3567,11 @@ function callTool(ctx, me, tool, args) {
       if (args.paused && !DISPATCH_PAUSE_CATEGORIES.includes(category)) fail(400, `category must be one of ${DISPATCH_PAUSE_CATEGORIES.join(', ')}`);
       if (args.paused && !reason.trim()) fail(400, 'pausing dispatch requires a reason');
       const nodes = nodeIds.map((id) => requireNode(task, id));
+      const force = args.paused && args.force_release === true;
+      if ('expected_lease_epoch' in args && (!force || nodes.length !== 1)) {
+        fail(400, 'expected_lease_epoch requires a single-node pause with force_release');
+      }
+      if (force) checkReleaseEpoch(nodes[0], args, ctx.request.headers.origin);
       const released = [];
       for (const node of nodes) {
         node.dispatch_paused = args.paused;

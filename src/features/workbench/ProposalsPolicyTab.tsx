@@ -9,7 +9,7 @@ import { Badge, LeanCode, Modal, useToast } from '@/components/ui';
 import { isGoldbachGapId } from '@/config/domains';
 import type { QueryResult } from '@/core/hooks';
 import { canApproveProposals, useSession } from '@/core/session';
-import { checkLabel, parseListInput } from './utils';
+import { canManageTask, checkLabel, parseListInput } from './utils';
 
 export interface ProposalsPolicyTabProps {
   task: TaskDetail;
@@ -37,7 +37,9 @@ function extractReviewDiagnostic(caught: unknown): string {
 }
 
 export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNode, onMutated }: ProposalsPolicyTabProps) {
-  const { client, health, isAdmin, bootstrap } = useSession();
+  const session = useSession();
+  const { client, health, isAdmin, bootstrap } = session;
+  const canEditMembership = canManageTask(task, session, { changeMembers: true });
   const legacyWorkbench = bootstrap.capabilities === undefined;
   const supportsProposalReview = legacyWorkbench || (bootstrap.capabilities?.includes('planner') ?? false);
   const canEditExploration = health?.planner_configures_exploration === true;
@@ -173,15 +175,23 @@ export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNo
     }
     const nextTags = parseListInput(tagsRaw);
     const prevTags = task.tags ?? [];
+    // A single Host tag can contain a comma, so untouched input may not round-trip through the parser.
     const tagsChanged =
+      tagsRaw !== prevTags.join(', ') &&
       JSON.stringify([...nextTags].sort()) !== JSON.stringify([...prevTags].sort());
 
-    const body: TaskPolicyBody = {
-      priority: prioNum,
-      dispatch_enabled: dispatchEnabled,
-      owner_planner: ownerPlanner.trim() || null,
-      co_planners: parseListInput(coPlannersRaw),
-    };
+    // Unchanged fields could overwrite newer values. Either planner key also triggers a membership check.
+    const body: TaskPolicyBody = {};
+    if (prioNum !== (task.priority ?? 10)) body.priority = prioNum;
+    if (dispatchEnabled !== Boolean(task.dispatch_enabled)) body.dispatch_enabled = dispatchEnabled;
+    if (canEditMembership) {
+      const owner = ownerPlanner.trim() || null;
+      if (owner !== (task.owner_planner ?? null)) body.owner_planner = owner;
+      const coPlanners = parseListInput(coPlannersRaw);
+      if (JSON.stringify(coPlanners) !== JSON.stringify(task.co_planners ?? [])) {
+        body.co_planners = coPlanners;
+      }
+    }
     if (canEditExploration) {
       const activeNum = Number(maxActive);
       if (!Number.isInteger(activeNum) || activeNum < 0 || activeNum > 20) {
@@ -215,6 +225,10 @@ export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNo
       body.catalogue_paused = cataloguePaused;
     }
 
+    if (Object.keys(body).length === 0) {
+      toast.show('任务策略没有变化');
+      return;
+    }
     setPolicyBusy(true);
     try {
       await commands.updatePolicy(client, task.task_id, body);
@@ -419,6 +433,7 @@ export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNo
                 id="wb-policy-owner"
                 className="input"
                 placeholder="留空表示不指定负责人"
+                disabled={!canEditMembership}
                 value={ownerPlanner}
                 onChange={(event) => setOwnerPlanner(event.target.value)}
               />
@@ -431,9 +446,11 @@ export function ProposalsPolicyTab({ task, proposals, query, canManage, onJumpNo
               <input
                 id="wb-policy-coplanners"
                 className="input"
+                disabled={!canEditMembership}
                 value={coPlannersRaw}
                 onChange={(event) => setCoPlannersRaw(event.target.value)}
               />
+              {!canEditMembership && <span className="field-hint">协作 Planner 可调整策略，不能更改任务成员。</span>}
             </div>
 
             <div className="field">

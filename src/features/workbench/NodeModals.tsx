@@ -15,7 +15,7 @@ import type {
 import { Modal, useToast } from '@/components/ui';
 import { MarkdownEditor } from '@/components/MarkdownPreview';
 import { useSession } from '@/core/session';
-import { DISPATCH_PAUSE_CATEGORIES, parseListInput } from './utils';
+import { DISPATCH_PAUSE_CATEGORIES, MISSING_LEASE_EPOCH, parseListInput, releaseEpoch } from './utils';
 
 function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).length;
@@ -321,10 +321,12 @@ export function DispatchModal({
   const [category, setCategory] = useState<DispatchPauseCategory>('MANUAL');
   const [reason, setReason] = useState('');
   const [forceRelease, setForceRelease] = useState(false);
+  const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const nodeId = node?.node_id;
+  const epoch = releaseEpoch(node);
   useEffect(() => {
     if (!open || !node) return;
     const targetPaused = !node.dispatch_paused;
@@ -332,6 +334,7 @@ export function DispatchModal({
     setCategory(node.pause_category || 'MANUAL');
     setReason(targetPaused ? node.pause_reason || '' : '');
     setForceRelease(false);
+    setStale(false);
     setBusy(false);
     setError('');
     // Initialize form only when opening or switching target node.
@@ -340,7 +343,7 @@ export function DispatchModal({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!node || busy) return;
+    if (!node || busy || stale || (paused && forceRelease && epoch === null)) return;
     if (paused && !reason.trim()) {
       setError('暂停派发时必须填写暂停原因');
       return;
@@ -357,6 +360,7 @@ export function DispatchModal({
               category,
               reason: reason.trim(),
               force_release: forceRelease,
+              ...(forceRelease ? { expected_lease_epoch: epoch } : {}),
             }
           : {}),
       };
@@ -373,7 +377,16 @@ export function DispatchModal({
       onSaved();
       onClose();
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (paused && forceRelease && (
+        (caught instanceof ApiError && caught.status === 409) ||
+        (caught instanceof Error && caught.message === 'stale_lease')
+      )) {
+        setError('租约已变更或过期，未执行暂停和释放。请关闭弹窗，核对最新租约后重新确认。');
+        setStale(true);
+        onSaved();
+      } else {
+        setError(errorMessage(caught));
+      }
     } finally {
       setBusy(false);
     }
@@ -395,7 +408,7 @@ export function DispatchModal({
             type="submit"
             form="wb-dispatch-form"
             className={`button button-small ${paused ? 'button-danger' : 'button-primary'}`}
-            disabled={busy}
+            disabled={busy || stale}
           >
             {busy ? '提交中…' : paused ? '确认暂停' : '确认恢复'}
           </button>
@@ -460,10 +473,12 @@ export function DispatchModal({
                 role="switch"
                 className="switch"
                 checked={forceRelease}
+                disabled={epoch === null || stale}
                 onChange={(event) => setForceRelease(event.target.checked)}
               />
-              <span>同时强制释放当前租约（force_release）</span>
+              <span>同时强制释放当前租约{epoch !== null ? `（${node?.claimed_by}，第 ${epoch} 轮）` : ''}</span>
             </label>
+            {node?.status === 'LEASED' && epoch === null ? <p className="hint">{MISSING_LEASE_EPOCH}</p> : null}
           </>
         ) : (
           <p className="hint">

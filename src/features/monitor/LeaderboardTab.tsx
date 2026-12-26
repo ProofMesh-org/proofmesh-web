@@ -15,22 +15,24 @@ import type { CreditMember, Leaderboard } from '@/api/types';
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { StatusId } from '@/components/StatusId';
 import { formatClock, formatCompact, formatInteger, formatMillis, formatPercent } from '@/core/format';
-import { useQuery } from '@/core/hooks';
 import { githubBindingState, useSession } from '@/core/session';
+import { QueryTime } from './QueryTime';
 import { tierTone } from './types';
+import { useMonitorQuery } from './useMonitorQuery';
 
 interface RankedMember extends CreditMember {
   rank: number;
   online?: boolean;
 }
 
-export function LeaderboardTab({ snapshot }: { snapshot: LiveSnapshot | null }) {
+export function LeaderboardTab({ snapshot, active }: { snapshot: LiveSnapshot | null; active: boolean }) {
   const { client, authEpoch, bootstrap, bootstrapReady, canOpenWorkbench } = useSession();
   const canReadBoard = bootstrapReady && canOpenWorkbench;
   const githubUnbound = githubBindingState(bootstrap) === 'unbound';
 
-  const leaderboardQuery = useQuery<Leaderboard>({
+  const leaderboardQuery = useMonitorQuery<Leaderboard>({
     key: canReadBoard ? `monitor-leaderboard:${authEpoch}` : null,
+    enabled: active,
     fetcher: (signal) => reads.leaderboard(client, signal),
   });
 
@@ -41,14 +43,14 @@ export function LeaderboardTab({ snapshot }: { snapshot: LiveSnapshot | null }) 
 
   const tokens = useMemo(() => {
     const snap = snapshot?.tokens;
-    const totals = leaderboardQuery.data?.totals;
+    const totals = unauthorized ? undefined : leaderboardQuery.data?.totals;
     return {
       total: snap?.self_reported_total ?? totals?.self_reported_total,
       input: snap?.self_reported_input ?? totals?.self_reported_input,
       output: snap?.self_reported_output ?? totals?.self_reported_output,
       exploration: snap?.self_reported_exploration ?? totals?.self_reported_exploration,
     };
-  }, [snapshot, leaderboardQuery.data]);
+  }, [snapshot, leaderboardQuery.data, unauthorized]);
 
   const presenceByMember = useMemo(() => {
     const presence = new Map<string, boolean>();
@@ -346,8 +348,9 @@ export function LeaderboardTab({ snapshot }: { snapshot: LiveSnapshot | null }) 
         <div className="section-head">
           <div>
             <h2 id="member-leaderboard-heading">贡献者排行榜</h2>
-            <p className="section-intro">基于已验证叶子、采纳拆解与协助交接计算的规范成员贡献。</p>
-            {!unauthorized && !leaderboardQuery.error ? (
+            {!unauthorized && <QueryTime source="贡献分" query={leaderboardQuery} />}
+            <p className="section-intro">基于已验证叶子、采纳拆解与协助交接计算的规范成员贡献。在线状态来自集群快照。</p>
+            {!unauthorized && (!leaderboardQuery.error || leaderboardQuery.data) ? (
               <ul className="legend leaderboard-legend" aria-label="在线状态图例">
                 <li data-status="online">绿色 = 在线</li>
                 <li data-status="offline">红色 = 离线</li>
@@ -359,7 +362,7 @@ export function LeaderboardTab({ snapshot }: { snapshot: LiveSnapshot | null }) 
               </ul>
             ) : null}
           </div>
-          {leaderboardQuery.data ? (
+          {!unauthorized && leaderboardQuery.data ? (
             <span className="card-meta">
               已合并 {formatInteger(leaderboardQuery.data.tasks_merged)} / {formatInteger(leaderboardQuery.data.tasks_total)} 任务
             </span>
@@ -390,10 +393,10 @@ export function LeaderboardTab({ snapshot }: { snapshot: LiveSnapshot | null }) 
               ) : null}
             </div>
           </div>
-        ) : leaderboardQuery.error ? (
+        ) : leaderboardQuery.error && !leaderboardQuery.data ? (
           <div className="empty-state" role="alert">
             <p>暂时无法读取排行榜：{errorMessage(leaderboardQuery.error)}</p>
-            <button type="button" className="button button-small" onClick={leaderboardQuery.refresh}>
+            <button type="button" className="button button-small" disabled={leaderboardQuery.loading} onClick={leaderboardQuery.refresh}>
               重试
             </button>
           </div>
@@ -439,97 +442,101 @@ export function LeaderboardTab({ snapshot }: { snapshot: LiveSnapshot | null }) 
         )}
       </section>
 
-      {/* 3. Model & Harness efficiency */}
-      <section className="card" aria-labelledby="model-efficiency-heading">
-        <div className="section-head">
-          <h2 id="model-efficiency-heading">模型效率榜</h2>
-          <span className="card-meta">{formatInteger(modelRows.length)} 个模型</span>
-        </div>
-        <DataTable
-          rows={modelRows}
-          columns={modelColumns}
-          rowKey={(row) => row.model_id ?? `model-${row.verified_leaves ?? 0}`}
-          label="模型效率榜"
-          pageSize={10}
-          empty="暂无模型效率统计"
-        />
-      </section>
+      {snapshot && (
+        <>
+          {/* 3. Model & Harness efficiency */}
+          <section className="card" aria-labelledby="model-efficiency-heading">
+            <div className="section-head">
+              <h2 id="model-efficiency-heading">模型效率榜</h2>
+              <span className="card-meta">{formatInteger(modelRows.length)} 个模型</span>
+            </div>
+            <DataTable
+              rows={modelRows}
+              columns={modelColumns}
+              rowKey={(row) => row.model_id ?? `model-${row.verified_leaves ?? 0}`}
+              label="模型效率榜"
+              pageSize={10}
+              empty="暂无模型效率统计"
+            />
+          </section>
 
-      <section className="card" aria-labelledby="harness-efficiency-heading">
-        <div className="section-head">
-          <h2 id="harness-efficiency-heading">客户端 / Harness 效率榜</h2>
-          <span className="card-meta">{formatInteger(harnessRows.length)} 种客户端</span>
-        </div>
-        <DataTable
-          rows={harnessRows}
-          columns={harnessColumns}
-          rowKey={(row) => row.harness ?? `harness-${row.verified_leaves ?? 0}`}
-          label="客户端效率榜"
-          pageSize={10}
-          empty="暂无客户端效率统计"
-        />
-      </section>
+          <section className="card" aria-labelledby="harness-efficiency-heading">
+            <div className="section-head">
+              <h2 id="harness-efficiency-heading">客户端 / Harness 效率榜</h2>
+              <span className="card-meta">{formatInteger(harnessRows.length)} 种客户端</span>
+            </div>
+            <DataTable
+              rows={harnessRows}
+              columns={harnessColumns}
+              rowKey={(row) => row.harness ?? `harness-${row.verified_leaves ?? 0}`}
+              label="客户端效率榜"
+              pageSize={10}
+              empty="暂无客户端效率统计"
+            />
+          </section>
 
-      {/* 4. Recent activity (strictly aggregate/non-identifying) */}
-      <div className="split">
-        <section className="card" aria-labelledby="recent-completions-heading">
-          <div className="section-head">
-            <h2 id="recent-completions-heading">近期成果动态</h2>
-            <span className="card-meta">{formatInteger(completions.length)} 条</span>
+          {/* 4. Recent activity (strictly aggregate/non-identifying) */}
+          <div className="split">
+            <section className="card" aria-labelledby="recent-completions-heading">
+              <div className="section-head">
+                <h2 id="recent-completions-heading">近期成果动态</h2>
+                <span className="card-meta">{formatInteger(completions.length)} 条</span>
+              </div>
+              {completions.length ? (
+                <ul className="activity-list">
+                  {completions.map((item, index) => (
+                    <li key={`${item.task_id ?? 'c'}-${item.ended_at ?? index}-${index}`} className="activity-item">
+                      <div className="activity-main">
+                        <Badge tone={item.outcome === 'VERIFIED' ? 'flesh' : 'skin'}>
+                          {item.outcome === 'VERIFIED' ? '已验证' : item.outcome === 'DECOMPOSED' ? '已拆分' : item.outcome || '已完成'}
+                        </Badge>
+                        {item.task_id ? <span className="mono-text">{item.task_id}</span> : null}
+                        {item.model_id ? <span className="muted">{item.model_id}</span> : null}
+                      </div>
+                      <div className="activity-meta">
+                        {item.harness ? <span>{item.harness}</span> : null}
+                        {typeof item.reported_total_tokens === 'number' ? (
+                          <span>{formatCompact(item.reported_total_tokens)} tok</span>
+                        ) : null}
+                        {typeof item.ended_at === 'number' ? <span>{formatClock(item.ended_at)}</span> : null}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted">暂无近期成果记录</p>
+              )}
+            </section>
+
+            <section className="card" aria-labelledby="recent-verifications-heading">
+              <div className="section-head">
+                <h2 id="recent-verifications-heading">近期验证记录</h2>
+                <span className="card-meta">{formatInteger(verifications.length)} 条</span>
+              </div>
+              {verifications.length ? (
+                <ul className="activity-list">
+                  {verifications.map((run, index) => (
+                    <li key={`${run.run_id ?? 'v'}-${index}`} className="activity-item">
+                      <div className="activity-main">
+                        <Badge tone={run.ok ? 'flesh' : 'pit'}>{run.ok ? '通过' : '失败'}</Badge>
+                        {run.tier ? <Badge tone="muted">{run.tier}</Badge> : null}
+                        {run.task_id ? <span className="mono-text">{run.task_id}</span> : null}
+                      </div>
+                      <div className="activity-meta">
+                        {run.backend ? <span>{run.backend}</span> : null}
+                        <span>{formatMillis(run.duration_ms)}</span>
+                        {typeof run.peak_rss_mb === 'number' ? <span>{formatInteger(run.peak_rss_mb)} MB</span> : null}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted">暂无近期验证记录</p>
+              )}
+            </section>
           </div>
-          {completions.length ? (
-            <ul className="activity-list">
-              {completions.map((item, index) => (
-                <li key={`${item.task_id ?? 'c'}-${item.ended_at ?? index}-${index}`} className="activity-item">
-                  <div className="activity-main">
-                    <Badge tone={item.outcome === 'VERIFIED' ? 'flesh' : 'skin'}>
-                      {item.outcome === 'VERIFIED' ? '已验证' : item.outcome === 'DECOMPOSED' ? '已拆分' : item.outcome || '已完成'}
-                    </Badge>
-                    {item.task_id ? <span className="mono-text">{item.task_id}</span> : null}
-                    {item.model_id ? <span className="muted">{item.model_id}</span> : null}
-                  </div>
-                  <div className="activity-meta">
-                    {item.harness ? <span>{item.harness}</span> : null}
-                    {typeof item.reported_total_tokens === 'number' ? (
-                      <span>{formatCompact(item.reported_total_tokens)} tok</span>
-                    ) : null}
-                    {typeof item.ended_at === 'number' ? <span>{formatClock(item.ended_at)}</span> : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted">暂无近期成果记录</p>
-          )}
-        </section>
-
-        <section className="card" aria-labelledby="recent-verifications-heading">
-          <div className="section-head">
-            <h2 id="recent-verifications-heading">近期验证记录</h2>
-            <span className="card-meta">{formatInteger(verifications.length)} 条</span>
-          </div>
-          {verifications.length ? (
-            <ul className="activity-list">
-              {verifications.map((run, index) => (
-                <li key={`${run.run_id ?? 'v'}-${index}`} className="activity-item">
-                  <div className="activity-main">
-                    <Badge tone={run.ok ? 'flesh' : 'pit'}>{run.ok ? '通过' : '失败'}</Badge>
-                    {run.tier ? <Badge tone="muted">{run.tier}</Badge> : null}
-                    {run.task_id ? <span className="mono-text">{run.task_id}</span> : null}
-                  </div>
-                  <div className="activity-meta">
-                    {run.backend ? <span>{run.backend}</span> : null}
-                    <span>{formatMillis(run.duration_ms)}</span>
-                    {typeof run.peak_rss_mb === 'number' ? <span>{formatInteger(run.peak_rss_mb)} MB</span> : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted">暂无近期验证记录</p>
-          )}
-        </section>
-      </div>
+        </>
+      )}
     </div>
   );
 }

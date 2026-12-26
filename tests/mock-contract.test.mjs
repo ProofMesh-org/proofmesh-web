@@ -1057,6 +1057,36 @@ describe('v2 · workbench writes', () => {
     assert.equal(toolPayload(plannerBroadcast).note.authority, 'authoritative');
   });
 
+  it('rejects stale release and pause confirmations after a reclaim on the same node', async (t) => {
+    const local = client(await startMockServer({}, (stop) => t.after(stop)));
+    const task = 'L-deep-tree-069';
+    const id = 'deep-8-alt';
+    const path = `/api/tasks/${task}/nodes/${id}/release`;
+    const read = async () => (await local.get(`/api/tasks/${task}`)).body.nodes.find((item) => item.node_id === id);
+    const first = await read();
+    assert.equal(first.lease_epoch, 1);
+    const body = { reason: 'workbench_force_release', expected_lease_epoch: first.lease_epoch };
+    assert.equal((await local.post(path, { reason: body.reason })).status, 409);
+    assert.equal((await local.post(path, { ...body, expected_lease_epoch: null })).status, 400);
+    assert.equal((await local.post(path, body)).status, 200);
+    assert.equal((await read()).lease_epoch, null);
+    assert.equal((await local.post(path, body)).status, 409);
+    const reclaim = await local.post('/mcp', rpc('claim_node', { task_id: task, node_id: id }), 'dev-prover');
+    assert.equal(toolPayload(reclaim).lease_epoch, 2);
+    const second = await read();
+    assert.equal(second.version, first.version);
+    assert.equal((await local.post(path, body)).status, 409);
+    const pause = (expected_lease_epoch) => local.post('/mcp', rpc('update_node', {
+      action: 'dispatch', node_ids: [id], paused: true, reason: 'pause', force_release: true, expected_lease_epoch,
+    }));
+    const stale = await pause(1);
+    assert.equal(stale.body.result.isError, true);
+    assert.equal(stale.body.result.content[0].text, 'stale_lease');
+    assert.deepEqual(await read(), second);
+    assert.equal(toolPayload(await pause(2)).force_released, true);
+    assert.equal((await read()).dispatch_paused, true);
+  });
+
   it('persists node guidance, routing, release, MCP replan (reopen/decompose), MCP dispatch and counterexample reviews', async () => {
     const task = 'L-deep-tree-069';
     const node = async (id) => (await api.get(`/api/tasks/${task}`)).body.nodes.find((item) => item.node_id === id);
@@ -1116,11 +1146,14 @@ describe('v2 · workbench writes', () => {
     assert.equal((await node('deep-4-side')).status, 'DECOMPOSED');
 
     // Canonical MCP update_node(action: 'dispatch')
-    const paused = await api.post('/mcp', rpc('update_node', { action: 'dispatch', task_id: task, node_ids: ['deep-6-side'], paused: true, reason: '等待复核', category: 'MANUAL' }), 'dev-planner');
-    assert.deepEqual(toolPayload(paused), { node_ids: ['deep-6-side'], paused: true, force_released: false, released_node_ids: [] });
+    const paused = await api.post('/mcp', rpc('update_node', { action: 'dispatch', task_id: task, node_ids: ['deep-6-side'], paused: true, reason: '等待复核', category: 'MANUAL', force_release: false }), 'dev-planner');
+    const pausedPayload = toolPayload(paused);
+    assert.deepEqual(pausedPayload, { node_ids: ['deep-6-side'], paused: true, force_released: false, released_node_ids: [] });
+    assert.strictEqual(typeof pausedPayload.force_released, 'boolean');
     assert.equal((await node('deep-6-side')).dispatch_paused, true);
     assert.equal((await node('deep-6-side')).pause_reason, '等待复核');
-    await api.post('/mcp', rpc('update_node', { action: 'dispatch', task_id: task, node_ids: ['deep-6-side'], paused: false }), 'dev-planner');
+    const resumed = await api.post('/mcp', rpc('update_node', { action: 'dispatch', task_id: task, node_ids: ['deep-6-side'], paused: false }), 'dev-planner');
+    assert.deepEqual(toolPayload(resumed), { node_ids: ['deep-6-side'], paused: false, force_released: false, released_node_ids: [] });
     assert.equal((await node('deep-6-side')).dispatch_paused, false);
 
     const reviewed = await api.post(`/api/tasks/${task}/nodes/deep-2-side/review-count-counterexample`, { failure_id: 692, decision: 'dismiss', review_note: 'n=38 = 7+31' });
@@ -1128,6 +1161,19 @@ describe('v2 · workbench writes', () => {
     assert.equal((await node('deep-2-side')).count_counterexamples[0].disposition, 'DISMISSED');
     assert.equal((await api.post(`/api/tasks/${task}/nodes/deep-2-side/review-count-counterexample`, { failure_id: 692, decision: 'confirm', review_note: 'again' })).status, 400);
     assert.equal((await api.post(`/api/tasks/${task}/nodes/deep-2-side/review-count-counterexample`, { failure_id: 692, decision: 'maybe', review_note: 'x' })).status, 400);
+  });
+
+  it('allows co-planners to update policy only when membership keys are absent', async () => {
+    const policy = '/api/tasks/L-deep-tree-069/policy';
+    // lin is a co-planner. Even the current membership values trigger the Host's membership check.
+    assert.equal((await api.post(policy, { priority: 25, owner_planner: 'ada' }, 'dev-planner')).status, 403);
+    assert.equal((await api.post(policy, { priority: 25, co_planners: ['lin'] }, 'dev-planner')).status, 403);
+    assert.equal((await api.post(policy, { priority: 40 }, 'dev-planner')).body.priority, 40);
+    assert.equal((await api.post(policy, { dispatch_enabled: false }, 'dev-planner')).status, 200);
+    const updated = await api.post(policy, { priority: 25 }, 'dev-admin');
+    assert.equal(updated.status, 200);
+    assert.equal(updated.body.priority, 25);
+    assert.equal(updated.body.dispatch_enabled, false);
   });
 
   it('approves proposals into new children and validates policy updates', async () => {
@@ -1363,12 +1409,34 @@ describe('v2 · MCP JSON-RPC (canonical v4.2 tools)', () => {
     assert.equal((await api.post('/mcp', rpc('submit_proof'), null)).status, 401);
   });
 
+  it('reads task views, dispatchable work and verified lemmas through canonical tools', async () => {
+    const task_id = 'L-task-001';
+    const overview = toolPayload(await api.post('/mcp', rpc('inspect_task', { view: 'overview', task_id }), 'dev-planner'));
+    const merged = rpc('inspect_task', { view: 'merged', task_id });
+    assert.equal((await api.post('/mcp', merged, 'dev-prover')).body.error.code, -32003);
+    assert.match(toolPayload(await api.post('/mcp', merged, 'dev-planner')).merged_source, /lemma/);
+    const missing = await api.post('/mcp', rpc('inspect_task', { view: 'merged', task_id: 'L-nope' }), 'dev-planner');
+    assert.equal(missing.body.result.isError, true);
+
+    const open = toolPayload(await api.post('/mcp', rpc('list_work', { view: 'open_nodes', task_id }), 'dev-prover'));
+    assert.ok(open.nodes.length > 0);
+    assert.deepEqual(open.nodes, overview.nodes.filter((node) => node.status === 'OPEN' && !node.dispatch_paused));
+
+    const search = rpc('search_knowledge', { scope: 'lemmas', task_id, query: 'lemma' });
+    const { results } = toolPayload(await api.post('/mcp', search, 'dev-prover'));
+    assert.ok(results.length > 0);
+    assert.deepEqual(results.map((row) => row.node_id), overview.nodes.filter((node) => node.status === 'VERIFIED').map((node) => node.node_id));
+  });
+
   it('lists role-scoped canonical tools and executes claim_node + submit_proof + update_node + replan_node', async () => {
     const proverTools = (await api.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'dev-prover')).body.result.tools.map((tool) => tool.name);
     const plannerTools = (await api.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'dev-planner')).body.result.tools.map((tool) => tool.name);
     assert.ok(proverTools.includes('submit_proof') && proverTools.includes('claim_node') && proverTools.includes('task_notes'));
     assert.ok(!proverTools.includes('update_node') && !proverTools.includes('replan_node'));
     assert.ok(plannerTools.includes('update_node') && plannerTools.includes('replan_node'));
+    assert.ok(proverTools.includes('list_work') && proverTools.includes('search_knowledge'));
+    assert.equal(new Set(plannerTools).size, plannerTools.length, 'tools/list must not emit duplicate tool entries');
+    assert.equal(plannerTools.filter((name) => name === 'inspect_task').length, 1);
 
     // Claim an OPEN node then draft-verify on it (DEC-17 A)
     const unleasedDraft = await api.post('/mcp', rpc('submit_proof', {
