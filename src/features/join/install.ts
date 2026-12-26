@@ -34,7 +34,6 @@ function quotePosixUrl(value: string): string {
 
 const DEV_CHANNEL = 'https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist';
 const RELEASE_CHANNEL = 'https://raw.githubusercontent.com/ProofMesh-org/proofmesh-client/v3-dist';
-const PRODUCTION_V3 = `${SITE.fallbackInstallerOrigin}${paths.v3InstallerBase()}`;
 
 export function installerChannel(
   advertised: string | null,
@@ -43,7 +42,9 @@ export function installerChannel(
 ) {
   const host = safeInstallerOrigin(apiBase() || location.origin);
   const advertisedOrigin = safeInstallerOrigin(advertised);
-  const origin = advertisedOrigin ?? host ?? SITE.fallbackInstallerOrigin;
+  const production = safeInstallerOrigin(SITE.productionOrigin);
+  const productionV3 = production ? production + paths.v3InstallerBase() : null;
+  const origin = advertisedOrigin ?? host ?? safeInstallerOrigin(SITE.fallbackInstallerOrigin) ?? '';
   const staging = safeInstallerOrigin(SITE.stagingOrigin);
   if (channel === 'dev') {
     const devOrigin = advertisedOrigin ?? host;
@@ -53,19 +54,27 @@ export function installerChannel(
       external: true,
     };
   }
+  if (channel === 'stable') {
+    const stableOrigin = advertisedOrigin ?? host;
+    return {
+      scripts: stableOrigin ? stableOrigin + paths.v3InstallerBase() : '',
+      dev: false,
+      external: true,
+    };
+  }
   // Old Hosts may still rely on the staging origin injected by the deployment.
   // An explicit stable channel always wins over that compatibility fallback.
-  if (channel == null && staging && (host === staging || origin === staging)) {
+  if (staging && (host === staging || origin === staging)) {
     return { scripts: devicePat ? staging + paths.v3InstallerBase() : DEV_CHANNEL, dev: true, external: true };
   }
   if (import.meta.env.VITE_PROOFMESH_INSTALLER_CHANNEL === 'v3-dist' &&
-      host === SITE.fallbackInstallerOrigin && origin === host) {
-    return { scripts: PRODUCTION_V3, dev: false, external: true };
+      productionV3 && host === production && origin === host) {
+    return { scripts: productionV3, dev: false, external: true };
   }
   return {
     scripts: origin,
     dev: false,
-    external: origin === RELEASE_CHANNEL || origin === PRODUCTION_V3,
+    external: origin === RELEASE_CHANNEL || origin === productionV3,
   };
 }
 

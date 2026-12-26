@@ -25,8 +25,13 @@ export const SITE = {
    * `installer_origin`). Matches the install commands in the
    * ProofMesh-org/proofmesh-client README.
    */
-  fallbackInstallerOrigin:
-    import.meta.env.VITE_FALLBACK_INSTALLER_ORIGIN || 'https://proofmesh.goldbach.tech',
+  get fallbackInstallerOrigin(): string | null {
+    return import.meta.env.VITE_FALLBACK_INSTALLER_ORIGIN || null;
+  },
+  /** Explicit public origin for the coordinated production build. */
+  get productionOrigin(): string | null {
+    return import.meta.env.VITE_PRODUCTION_ORIGIN || null;
+  },
   /** Explicit deployment fallback for older Hosts without installer_channel. */
   get stagingOrigin(): string | null {
     return import.meta.env.VITE_STAGING_ORIGIN || null;
