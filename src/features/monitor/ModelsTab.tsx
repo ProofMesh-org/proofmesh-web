@@ -16,7 +16,7 @@ import type { DispatchQueue, ModelCatalog, PoolWorker, QueueItem, VerifierPool }
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { formatInteger, formatMillis, formatSolvabilityTag } from '@/core/format';
 import { EMPTY_VERIFIER_POOL_HINT, verifierPoolStats } from '@/core/verifierPool';
-import { isWorkerQuarantined, resolveMonitorWorkerStatusBadges } from '@/core/verifierStatus';
+import { isWorkerOnline, isWorkerQuarantined, resolveMonitorWorkerStatusBadges } from '@/core/verifierStatus';
 import { githubBindingState, useSession } from '@/core/session';
 import { QueryTime } from './QueryTime';
 import { hardwareSummary, solvabilityTagTone, tierTone } from './types';
@@ -528,9 +528,7 @@ function orderWorkersByDefault(workers: PoolWorker[]): PoolWorker[] {
   return workers
     .map((worker, index) => ({ worker, index }))
     .sort((a, b) => {
-      const onlineDelta =
-        Number(!isWorkerQuarantined(b.worker) && b.worker.status === 'ONLINE') -
-        Number(!isWorkerQuarantined(a.worker) && a.worker.status === 'ONLINE');
+      const onlineDelta = Number(isWorkerOnline(b.worker)) - Number(isWorkerOnline(a.worker));
       if (onlineDelta !== 0) return onlineDelta;
       const completedDelta = b.worker.jobs_completed - a.worker.jobs_completed;
       if (completedDelta !== 0) return completedDelta;
@@ -715,7 +713,7 @@ function VerifierHealthSection({ snapshot, active }: { snapshot: LiveSnapshot | 
                 <dt>在线节点</dt>
                 <dd>
                   <span className="stat-value">
-                    {formatInteger(workerRows.filter((row) => !isWorkerQuarantined(row) && row.status === 'ONLINE').length)}
+                    {formatInteger(workerRows.filter((row) => isWorkerOnline(row)).length)}
                   </span>
                   <small>共 {formatInteger(workerRows.length)} 个</small>
                 </dd>

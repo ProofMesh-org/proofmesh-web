@@ -60,6 +60,19 @@ export function isWorkerQuarantined(worker: VerifierStatusInput): boolean {
   );
 }
 
+export function isWorkerOnline(worker: VerifierStatusInput): boolean {
+  if (isWorkerQuarantined(worker)) return false;
+  const upper = normalizeUpper(worker.status);
+  return upper === 'ONLINE' || upper === 'PROBING';
+}
+
+export function isWorkerOffline(worker: VerifierStatusInput): boolean {
+  if (isWorkerQuarantined(worker)) return false;
+  const upper = normalizeUpper(worker.status);
+  if (!upper) return false;
+  return upper !== 'ONLINE' && upper !== 'PROBING';
+}
+
 export function isWorkerCooling(worker: VerifierStatusInput, nowMs: number = Date.now()): boolean {
   if (isWorkerQuarantined(worker)) return false;
   if (normalizeUpper(worker.health_status) === 'COOLDOWN' && worker.cooldown_reason !== 'PRINCIPAL') return true;
@@ -75,14 +88,22 @@ export function isWorkerDegraded(worker: VerifierStatusInput): boolean {
 }
 
 export function isWorkerProbing(worker: VerifierStatusInput): boolean {
-  if (isWorkerQuarantined(worker)) return false;
-  return Boolean(worker.probe_pending) || normalizeUpper(worker.health_status) === 'PROBING';
+  if (isWorkerQuarantined(worker) || isWorkerOffline(worker)) return false;
+  const rawStatus = normalizeUpper(worker.status);
+  const rawHealth = normalizeUpper(worker.health_status);
+  return (
+    Boolean(worker.probe_pending) ||
+    rawStatus === 'PROBING' ||
+    rawHealth === 'PROBING' ||
+    rawHealth === 'STARTING'
+  );
 }
 
 export function formatWorkerStatusLabel(status: string | null | undefined, style: 'admin' | 'monitor' = 'admin'): string {
   const upper = normalizeUpper(status);
   if (!upper) return '—';
   if (upper === 'ONLINE') return '在线';
+  if (upper === 'PROBING') return '自检中';
   if (upper === 'OFFLINE') return '离线';
   if (upper === 'STALE') return style === 'monitor' ? '失联' : '陈旧';
   if (upper === 'QUARANTINED') return '已熔断隔离';
@@ -143,7 +164,7 @@ export function resolveTrustedDispatchBadge(
   if (worker.trusted_dispatch === true) {
     return { label: '可接正式 L1', tone: 'flesh' };
   }
-  if (normalizeUpper(worker.status) !== 'ONLINE') {
+  if (isWorkerOffline(worker)) {
     return { label: '离线未接单', tone: 'muted' };
   }
   if (isWorkerProbing(worker)) {
@@ -201,7 +222,7 @@ export function resolveWorkerHealthBadge(
   }
   const rawStatus = normalizeUpper(worker.status);
   const rawHealth = normalizeUpper(worker.health_status);
-  if (rawStatus && rawStatus !== 'ONLINE') {
+  if (isWorkerOffline(worker)) {
     if (rawStatus === 'OFFLINE' || rawHealth === 'OFFLINE') return { label: '离线', tone: 'muted' };
     if (rawStatus === 'STALE' || rawHealth === 'STALE') return { label: '陈旧', tone: 'muted' };
     return { label: formatWorkerStatusLabel(worker.status, 'admin'), tone: 'muted' };
@@ -244,7 +265,7 @@ export function resolveMonitorWorkerStatusBadges(
     return [{ label: '已熔断隔离', tone: 'pit' }];
   }
   const rawStatus = normalizeUpper(worker.status);
-  if (rawStatus !== 'ONLINE') {
+  if (!isWorkerOnline(worker)) {
     return [
       {
         label: formatWorkerStatusLabel(worker.status, 'monitor'),

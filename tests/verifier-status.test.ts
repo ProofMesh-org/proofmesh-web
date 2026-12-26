@@ -34,13 +34,41 @@ describe('verifierStatus pure helpers', () => {
       tone: 'muted',
     });
 
-    // Probing
+    // Probing (including real Verifier wire row: status='PROBING', health_status='STARTING', probe_pending=true)
     expect(
       resolveTrustedDispatchBadge({ status: 'ONLINE', trusted: true, trusted_dispatch: false, probe_pending: true }, NOW_MS),
     ).toEqual({ label: '等待自检', tone: 'muted' });
     expect(
       resolveTrustedDispatchBadge({ status: 'ONLINE', trusted: true, trusted_dispatch: false, health_status: 'PROBING' }, NOW_MS),
     ).toEqual({ label: '等待自检', tone: 'muted' });
+    expect(
+      resolveTrustedDispatchBadge(
+        { status: 'PROBING', trusted: true, trusted_dispatch: false, health_status: 'STARTING', probe_pending: true },
+        NOW_MS,
+      ),
+    ).toEqual({ label: '等待自检', tone: 'muted' });
+    expect(
+      resolveWorkerHealthBadge(
+        { status: 'PROBING', trusted: true, trusted_dispatch: false, health_status: 'STARTING', probe_pending: true },
+        NOW_MS,
+      ),
+    ).toEqual({ label: '自检中', tone: 'muted' });
+    expect(
+      resolveMonitorWorkerStatusBadges(
+        { status: 'PROBING', trusted: true, trusted_dispatch: false, health_status: 'STARTING', probe_pending: true },
+        NOW_MS,
+      ),
+    ).toEqual([
+      { label: '在线', tone: 'muted' },
+      { label: '自检中', tone: 'muted' },
+    ]);
+    // True offline row with stale probe_pending must still report offline
+    expect(
+      resolveTrustedDispatchBadge(
+        { status: 'OFFLINE', trusted: true, trusted_dispatch: false, health_status: 'OFFLINE', probe_pending: true },
+        NOW_MS,
+      ),
+    ).toEqual({ label: '离线未接单', tone: 'muted' });
 
     // Degraded (by health_status or degraded_reason)
     expect(

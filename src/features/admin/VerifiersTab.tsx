@@ -24,6 +24,7 @@ import {
   formatWorkerStatusLabel,
   isWorkerCooling,
   isWorkerDegraded,
+  isWorkerOnline,
   resolveTrustedDispatchBadge,
   resolveWorkerHealthBadge,
 } from '@/core/verifierStatus';
@@ -220,7 +221,7 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
       mono: true,
       sortValue: (row) => row.display_name?.trim() || row.worker_id || '—',
       render: (row) => {
-        const online = row.status === 'ONLINE';
+        const online = isWorkerOnline(row);
         const cooling = isWorkerCooling(row);
         const degraded = isWorkerDegraded(row);
         return (
@@ -313,7 +314,7 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
         const cooling = isWorkerCooling(row);
         const healthBadge = resolveWorkerHealthBadge(row);
         const degradedNote = formatDegradedReason(row.degraded_reason);
-        const capacityNote = row.status === 'ONLINE' ? formatCapacityReason(row.capacity_reason, row.active_jobs) : null;
+        const capacityNote = isWorkerOnline(row) ? formatCapacityReason(row.capacity_reason, row.active_jobs) : null;
         return (
           <div className="admin-cell-wrap">
             {row.quarantined ? (
@@ -354,7 +355,7 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
   ];
 
   const jobs = verifiersQuery.data?.jobs ?? {};
-  const onlineCount = verifiersQuery.data?.online_workers ?? workers.filter((w) => w.status === 'ONLINE').length;
+  const onlineCount = verifiersQuery.data?.online_workers ?? workers.filter((w) => isWorkerOnline(w)).length;
   const totalCount = verifiersQuery.data?.total_workers ?? workers.length;
   const coolingCount = workers.filter((w) => isWorkerCooling(w)).length;
   const degradedCount = workers.filter((w) => isWorkerDegraded(w)).length;

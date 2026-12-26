@@ -701,7 +701,15 @@ export interface WorkerHardwareFields {
   hardware_at?: UnixSeconds | null;
 }
 
-export type WorkerHealthStatus = 'HEALTHY' | 'DEGRADED' | 'COOLDOWN' | 'PROBING' | 'QUARANTINED' | 'OFFLINE' | string;
+export type WorkerHealthStatus =
+  | 'HEALTHY'
+  | 'STARTING'
+  | 'DEGRADED'
+  | 'COOLDOWN'
+  | 'PROBING'
+  | 'QUARANTINED'
+  | 'OFFLINE'
+  | string;
 
 /** One verifier worker. Carries the raw `worker_id`: member/admin views only. */
 export interface PoolWorker extends WorkerHardwareFields {

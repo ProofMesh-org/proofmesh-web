@@ -1284,6 +1284,20 @@ describe('monitor models & dispatch tab', () => {
                   quarantined: true,
                 },
                 {
+                  worker_id: 'mon-probing-wire',
+                  status: 'PROBING',
+                  backend: 'lean',
+                  active_jobs: 0,
+                  max_concurrency: 2,
+                  jobs_completed: 0,
+                  jobs_failed: 0,
+                  ready: false,
+                  trusted: true,
+                  trusted_dispatch: false,
+                  health_status: 'STARTING',
+                  probe_pending: true,
+                },
+                {
                   worker_id: 'mon-offline',
                   status: 'OFFLINE',
                   backend: 'lean',
@@ -1328,6 +1342,13 @@ describe('monitor models & dispatch tab', () => {
     const quarantinedRow = rowOf('mon-quarantined');
     expect(within(quarantinedRow).getByText('已熔断隔离')).toHaveAttribute('data-tone', 'pit');
     expect(within(quarantinedRow).queryByText('可信算力')).toBeNull();
+
+    const probingWireRow = rowOf('mon-probing-wire');
+    expect(within(probingWireRow).getByText('在线')).toHaveAttribute('data-tone', 'muted');
+    expect(within(probingWireRow).getByText('自检中')).toHaveAttribute('data-tone', 'muted');
+    expect(within(probingWireRow).queryByText('离线')).toBeNull();
+    expect(within(probingWireRow).queryByText('PROBING')).toBeNull();
+    expect(within(probingWireRow).queryByText('STARTING')).toBeNull();
 
     const offlineRow = rowOf('mon-offline');
     expect(within(offlineRow).getByText('离线')).toHaveAttribute('data-tone', 'muted');

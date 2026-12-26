@@ -1925,7 +1925,7 @@ describe('Tab 4: Verifiers & health events', () => {
               },
               {
                 worker_id: 'worker-probing',
-                status: 'ONLINE',
+                status: 'PROBING',
                 backend: 'lean',
                 member_id: 'heidi',
                 active_jobs: 0,
@@ -1935,7 +1935,7 @@ describe('Tab 4: Verifiers & health events', () => {
                 ready: false,
                 trusted: true,
                 trusted_dispatch: false,
-                health_status: 'PROBING',
+                health_status: 'STARTING',
                 probe_pending: true,
               },
               {
@@ -2008,11 +2008,14 @@ describe('Tab 4: Verifiers & health events', () => {
     expect(cooldownDot).not.toHaveAttribute('data-online', 'true');
     expect(cooldownDot).toHaveAttribute('data-cooldown', 'true');
 
-    // PROBING
+    // PROBING (real Verifier wire row: status='PROBING', health_status='STARTING', probe_pending=true)
     const rowProbing = rowOf('worker-probing');
     expect(within(rowProbing).getByText('等待自检')).toHaveAttribute('data-tone', 'muted');
-    expect(within(rowProbing).getByText('自检中')).toHaveAttribute('data-tone', 'muted');
+    expect(within(rowProbing).queryByText('离线未接单')).toBeNull();
+    expect(within(rowProbing).getAllByText('自检中').length).toBeGreaterThanOrEqual(2);
     expect(within(rowProbing).queryByText('PROBING')).toBeNull();
+    expect(within(rowProbing).queryByText('STARTING')).toBeNull();
+    expect(rowProbing.querySelector('.admin-dot')).toHaveAttribute('data-online', 'true');
 
     // OFFLINE
     const rowOffline = rowOf('worker-offline');
