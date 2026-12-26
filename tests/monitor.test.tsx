@@ -1198,6 +1198,161 @@ describe('monitor models & dispatch tab', () => {
     expect(rowIds()).toEqual(defaultFirstPage);
     expect(screen.queryByText('worker-offline-high')).not.toBeInTheDocument();
   });
+
+  it('renders degraded, cooldown, compiling capacity_expired, resource-limited, draining, quarantined, and offline verifier states accurately', async () => {
+    mockHost(
+      authenticatedHost(
+        { body: sampleSnapshot() },
+        {
+          '/api/models/tiers': { body: { tiers: {}, labels: {} } },
+          '/api/dispatch/queue?model_id=unknown': {
+            body: { caller_tier: 'U', blocked_by_min_tier: 0, paused_count: 0, queue: [] },
+          },
+          '/api/verifiers': {
+            body: {
+              verifier_mode: 'remote',
+              jobs: { QUEUED: 0, CLAIMED: 1, DONE: 10, FAILED: 0 },
+              workers: [
+                {
+                  worker_id: 'mon-degraded',
+                  status: 'ONLINE',
+                  backend: 'lean',
+                  active_jobs: 0,
+                  max_concurrency: 4,
+                  jobs_completed: 20,
+                  jobs_failed: 2,
+                  trusted: true,
+                  health_status: 'DEGRADED',
+                  degraded_reason: 'CHRONIC_ENV_FAULTS',
+                },
+                {
+                  worker_id: 'mon-cooldown',
+                  status: 'ONLINE',
+                  backend: 'lean',
+                  active_jobs: 0,
+                  max_concurrency: 4,
+                  jobs_completed: 15,
+                  jobs_failed: 1,
+                  trusted: true,
+                  health_status: 'COOLDOWN',
+                },
+                {
+                  worker_id: 'mon-compiling',
+                  status: 'ONLINE',
+                  backend: 'lean',
+                  active_jobs: 1,
+                  max_concurrency: 4,
+                  jobs_completed: 10,
+                  jobs_failed: 0,
+                  trusted: true,
+                  health_status: 'HEALTHY',
+                  capacity_reason: 'capacity_expired',
+                },
+                {
+                  worker_id: 'mon-dynmem',
+                  status: 'ONLINE',
+                  backend: 'lean',
+                  active_jobs: 0,
+                  max_concurrency: 4,
+                  jobs_completed: 8,
+                  jobs_failed: 0,
+                  trusted: true,
+                  health_status: 'HEALTHY',
+                  capacity_reason: 'local resource reservation unavailable: DynamicMemory',
+                },
+                {
+                  worker_id: 'mon-draining',
+                  status: 'ONLINE',
+                  backend: 'lean',
+                  active_jobs: 0,
+                  max_concurrency: 4,
+                  jobs_completed: 5,
+                  jobs_failed: 0,
+                  trusted: false,
+                  health_status: 'HEALTHY',
+                  capacity_reason: 'draining',
+                },
+                {
+                  worker_id: 'mon-quarantined',
+                  status: 'ONLINE',
+                  backend: 'lean',
+                  active_jobs: 0,
+                  max_concurrency: 2,
+                  jobs_completed: 3,
+                  jobs_failed: 1,
+                  trusted: true,
+                  quarantined: true,
+                },
+                {
+                  worker_id: 'mon-probing-wire',
+                  status: 'PROBING',
+                  backend: 'lean',
+                  active_jobs: 0,
+                  max_concurrency: 2,
+                  jobs_completed: 0,
+                  jobs_failed: 0,
+                  ready: false,
+                  trusted: true,
+                  trusted_dispatch: false,
+                  health_status: 'STARTING',
+                  probe_pending: true,
+                },
+                {
+                  worker_id: 'mon-offline',
+                  status: 'OFFLINE',
+                  backend: 'lean',
+                  active_jobs: 0,
+                  max_concurrency: 2,
+                  jobs_completed: 1,
+                  jobs_failed: 0,
+                  trusted: false,
+                },
+              ],
+            },
+          },
+        },
+      ),
+    );
+
+    renderMonitorIsolated('/monitor?tab=models');
+    const region = await screen.findByRole('region', { name: '验证节点状态' });
+    const rowOf = (id: string) => within(region).getByText(id).closest('tr')!;
+
+    expect(await within(region).findByText('mon-degraded')).toBeVisible();
+    const degradedRow = rowOf('mon-degraded');
+    expect(within(degradedRow).getByText('在线')).toHaveAttribute('data-tone', 'muted');
+    expect(within(degradedRow).getByText('环境降级')).toHaveAttribute('data-tone', 'pit');
+
+    const cooldownRow = rowOf('mon-cooldown');
+    expect(within(cooldownRow).getByText('在线')).toHaveAttribute('data-tone', 'muted');
+    expect(within(cooldownRow).getByText('冷静中')).toHaveAttribute('data-tone', 'pit');
+
+    const compilingRow = rowOf('mon-compiling');
+    expect(within(compilingRow).getByText('在线')).toHaveAttribute('data-tone', 'flesh');
+    expect(within(compilingRow).getByText('编译中（容量待续报）')).toHaveAttribute('data-tone', 'skin');
+
+    const dynMemRow = rowOf('mon-dynmem');
+    expect(within(dynMemRow).getByText('在线')).toHaveAttribute('data-tone', 'muted');
+    expect(within(dynMemRow).getByText('资源受限')).toHaveAttribute('data-tone', 'pit');
+
+    const drainingRow = rowOf('mon-draining');
+    expect(within(drainingRow).getByText('在线')).toHaveAttribute('data-tone', 'muted');
+    expect(within(drainingRow).getByText('排空中')).toHaveAttribute('data-tone', 'muted');
+
+    const quarantinedRow = rowOf('mon-quarantined');
+    expect(within(quarantinedRow).getByText('已熔断隔离')).toHaveAttribute('data-tone', 'pit');
+    expect(within(quarantinedRow).queryByText('可信算力')).toBeNull();
+
+    const probingWireRow = rowOf('mon-probing-wire');
+    expect(within(probingWireRow).getByText('在线')).toHaveAttribute('data-tone', 'muted');
+    expect(within(probingWireRow).getByText('自检中')).toHaveAttribute('data-tone', 'muted');
+    expect(within(probingWireRow).queryByText('离线')).toBeNull();
+    expect(within(probingWireRow).queryByText('PROBING')).toBeNull();
+    expect(within(probingWireRow).queryByText('STARTING')).toBeNull();
+
+    const offlineRow = rowOf('mon-offline');
+    expect(within(offlineRow).getByText('离线')).toHaveAttribute('data-tone', 'muted');
+  });
 });
 
 describe('monitor leaderboard tab', () => {

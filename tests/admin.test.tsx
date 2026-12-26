@@ -1780,6 +1780,253 @@ describe('Tab 4: Verifiers & health events', () => {
     expect(within(rowPaused).getByText('暂停正式接单')).toBeVisible();
     expect(within(rowPaused).queryByText('可接正式 L1')).toBeNull();
   });
+
+  it('distinguishes compiling capacity_expired, resource limits, draining, probing, cooldown, degraded, and offline dispatch & health states', async () => {
+    const overview = sampleOverview();
+    const live = {
+      ...overview.live,
+      workers: [
+        {
+          worker_id: 'worker-compiling-expired',
+          status: 'ONLINE',
+          trusted: true,
+          trusted_dispatch: false,
+          active_jobs: 2,
+          max_concurrency: 4,
+          member_id: 'alice',
+        },
+        {
+          worker_id: 'worker-degraded',
+          status: 'ONLINE',
+          trusted: true,
+          trusted_dispatch: false,
+          active_jobs: 0,
+          max_concurrency: 4,
+          health_status: 'DEGRADED',
+          member_id: 'bob',
+        },
+      ],
+    };
+    mockHost(
+      adminBaseRoutes({
+        '/api/admin/overview': { body: { ...overview, live } },
+        '/api/verifiers': {
+          body: {
+            verifier_mode: 'remote',
+            jobs: { QUEUED: 1, CLAIMED: 2, DONE: 20, FAILED: 1 },
+            workers: [
+              {
+                worker_id: 'worker-compiling-expired',
+                status: 'ONLINE',
+                backend: 'lean',
+                member_id: 'alice',
+                active_jobs: 2,
+                max_concurrency: 4,
+                available_slots: 0,
+                jobs_completed: 12,
+                jobs_failed: 0,
+                ready: false,
+                trusted: true,
+                trusted_dispatch: false,
+                health_status: 'HEALTHY',
+                capacity_reason: 'capacity_expired',
+                capacity_expires_at: NOW - 20,
+              },
+              {
+                worker_id: 'worker-idle-expired',
+                status: 'ONLINE',
+                backend: 'lean',
+                member_id: 'carol',
+                active_jobs: 0,
+                max_concurrency: 4,
+                jobs_completed: 3,
+                jobs_failed: 0,
+                ready: false,
+                trusted: true,
+                trusted_dispatch: false,
+                health_status: 'HEALTHY',
+                capacity_reason: 'capacity_expired',
+              },
+              {
+                worker_id: 'worker-dynamic-mem',
+                status: 'ONLINE',
+                backend: 'lean',
+                member_id: 'dave',
+                active_jobs: 0,
+                max_concurrency: 4,
+                jobs_completed: 4,
+                jobs_failed: 0,
+                ready: false,
+                trusted: true,
+                trusted_dispatch: false,
+                health_status: 'HEALTHY',
+                capacity_reason: 'local resource reservation unavailable: DynamicMemory',
+              },
+              {
+                worker_id: 'worker-cpu-budget',
+                status: 'ONLINE',
+                backend: 'lean',
+                member_id: 'erin',
+                active_jobs: 0,
+                max_concurrency: 4,
+                jobs_completed: 2,
+                jobs_failed: 0,
+                ready: false,
+                trusted: true,
+                trusted_dispatch: false,
+                health_status: 'HEALTHY',
+                capacity_reason: 'configured threads exceed CPU budget',
+              },
+              {
+                worker_id: 'worker-draining',
+                status: 'ONLINE',
+                backend: 'lean',
+                member_id: 'frank',
+                active_jobs: 1,
+                max_concurrency: 4,
+                jobs_completed: 8,
+                jobs_failed: 0,
+                ready: false,
+                trusted: true,
+                trusted_dispatch: false,
+                health_status: 'HEALTHY',
+                capacity_reason: 'draining',
+              },
+              {
+                worker_id: 'worker-degraded',
+                status: 'ONLINE',
+                backend: 'lean',
+                member_id: 'bob',
+                active_jobs: 0,
+                max_concurrency: 4,
+                jobs_completed: 5,
+                jobs_failed: 9,
+                ready: false,
+                trusted: true,
+                trusted_dispatch: false,
+                health_status: 'DEGRADED',
+                degraded_reason: 'CHRONIC_ENV_FAULTS',
+              },
+              {
+                worker_id: 'worker-cooldown',
+                status: 'ONLINE',
+                backend: 'lean',
+                member_id: 'grace',
+                active_jobs: 0,
+                max_concurrency: 2,
+                jobs_completed: 6,
+                jobs_failed: 1,
+                ready: false,
+                trusted: true,
+                trusted_dispatch: false,
+                health_status: 'COOLDOWN',
+                cooldown_until: NOW + 600,
+                cooldown_reason: 'ENV_FAULT',
+              },
+              {
+                worker_id: 'worker-probing',
+                status: 'PROBING',
+                backend: 'lean',
+                member_id: 'heidi',
+                active_jobs: 0,
+                max_concurrency: 2,
+                jobs_completed: 0,
+                jobs_failed: 0,
+                ready: false,
+                trusted: true,
+                trusted_dispatch: false,
+                health_status: 'STARTING',
+                probe_pending: true,
+              },
+              {
+                worker_id: 'worker-offline',
+                status: 'OFFLINE',
+                backend: 'lean',
+                member_id: 'ivan',
+                active_jobs: 0,
+                max_concurrency: 2,
+                jobs_completed: 1,
+                jobs_failed: 0,
+                ready: false,
+                trusted: true,
+                trusted_dispatch: false,
+                health_status: 'OFFLINE',
+              },
+            ],
+          },
+        },
+      }),
+    );
+
+    renderAdmin('/admin?tab=verifiers');
+    const workersTable = await screen.findByRole('region', { name: '已登记验证节点' });
+    const rowOf = (id: string) => within(workersTable).getByText(id).closest('tr')!;
+
+    // Compiling capacity_expired: non-alert badge, green online dot, readable subtext
+    const rowCompiling = (await within(workersTable).findByText('worker-compiling-expired')).closest('tr')!;
+    expect(within(rowCompiling).getByText('编译中（容量待续报）')).toHaveAttribute('data-tone', 'skin');
+    expect(within(rowCompiling).queryByText('暂停正式接单')).toBeNull();
+    expect(within(rowCompiling).getByText('正常')).toHaveAttribute('data-tone', 'flesh');
+    expect(within(rowCompiling).getByText('正在编译，容量租期已过期等待续报')).toBeVisible();
+    expect(rowCompiling.querySelector('.admin-dot')).toHaveAttribute('data-online', 'true');
+
+    // Idle capacity_expired
+    const rowIdleExpired = rowOf('worker-idle-expired');
+    expect(within(rowIdleExpired).getByText('容量租期过期')).toHaveAttribute('data-tone', 'muted');
+    expect(within(rowIdleExpired).getByText('容量租期已过期，等待节点续报')).toBeVisible();
+
+    // DynamicMemory & CPU budget resource limits
+    const rowDynMem = rowOf('worker-dynamic-mem');
+    expect(within(rowDynMem).getByText('资源受限暂停')).toHaveAttribute('data-tone', 'pit');
+    expect(within(rowDynMem).getByText('本地可用内存不足（DynamicMemory）')).toBeVisible();
+
+    const rowCpuBudget = rowOf('worker-cpu-budget');
+    expect(within(rowCpuBudget).getByText('资源受限暂停')).toHaveAttribute('data-tone', 'pit');
+    expect(within(rowCpuBudget).getByText('配置线程数超出 CPU 预算')).toBeVisible();
+
+    // Draining
+    const rowDraining = rowOf('worker-draining');
+    expect(within(rowDraining).getByText('排空停止接单')).toHaveAttribute('data-tone', 'muted');
+    expect(within(rowDraining).getByText('节点排空中')).toBeVisible();
+
+    // DEGRADED: pit badge, localized Chinese, NOT green dot, NOT raw 'DEGRADED'
+    const rowDegraded = rowOf('worker-degraded');
+    expect(within(rowDegraded).getByText('环境降级暂停')).toHaveAttribute('data-tone', 'pit');
+    expect(within(rowDegraded).getByText('环境降级')).toHaveAttribute('data-tone', 'pit');
+    expect(within(rowDegraded).getByText('持续环境故障')).toBeVisible();
+    expect(within(rowDegraded).queryByText('DEGRADED')).toBeNull();
+    const degradedDot = rowDegraded.querySelector('.admin-dot')!;
+    expect(degradedDot).not.toHaveAttribute('data-online', 'true');
+    expect(degradedDot).toHaveAttribute('data-degraded', 'true');
+
+    // COOLDOWN: pit badge, cooldown dot, not green dot
+    const rowCooldown = rowOf('worker-cooldown');
+    expect(within(rowCooldown).getByText('冷静期暂停')).toHaveAttribute('data-tone', 'pit');
+    expect(within(rowCooldown).getByText('冷静中')).toHaveAttribute('data-tone', 'pit');
+    expect(within(rowCooldown).getByText(/ENV_FAULT/)).toBeVisible();
+    const cooldownDot = rowCooldown.querySelector('.admin-dot')!;
+    expect(cooldownDot).not.toHaveAttribute('data-online', 'true');
+    expect(cooldownDot).toHaveAttribute('data-cooldown', 'true');
+
+    // PROBING (real Verifier wire row: status='PROBING', health_status='STARTING', probe_pending=true)
+    const rowProbing = rowOf('worker-probing');
+    expect(within(rowProbing).getByText('等待自检')).toHaveAttribute('data-tone', 'muted');
+    expect(within(rowProbing).queryByText('离线未接单')).toBeNull();
+    expect(within(rowProbing).getAllByText('自检中').length).toBeGreaterThanOrEqual(2);
+    expect(within(rowProbing).queryByText('PROBING')).toBeNull();
+    expect(within(rowProbing).queryByText('STARTING')).toBeNull();
+    expect(rowProbing.querySelector('.admin-dot')).toHaveAttribute('data-online', 'true');
+
+    // OFFLINE
+    const rowOffline = rowOf('worker-offline');
+    expect(within(rowOffline).getByText('离线未接单')).toHaveAttribute('data-tone', 'muted');
+    expect(within(rowOffline).getAllByText('离线').length).toBeGreaterThanOrEqual(2);
+    expect(within(rowOffline).queryByText('OFFLINE')).toBeNull();
+    expect(rowOffline.querySelector('.admin-dot')).not.toHaveAttribute('data-online', 'true');
+
+    // Summary counters report both cooldown and degraded workers
+    expect(screen.getByText(/冷静期 1 个 · 降级 1 个/)).toBeVisible();
+  });
 });
 
 describe('Tab 5: GitHub team management', () => {

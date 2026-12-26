@@ -16,6 +16,7 @@ import type { DispatchQueue, ModelCatalog, PoolWorker, QueueItem, VerifierPool }
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { formatInteger, formatMillis, formatSolvabilityTag } from '@/core/format';
 import { EMPTY_VERIFIER_POOL_HINT, verifierPoolStats } from '@/core/verifierPool';
+import { isWorkerOnline, isWorkerQuarantined, resolveMonitorWorkerStatusBadges } from '@/core/verifierStatus';
 import { githubBindingState, useSession } from '@/core/session';
 import { QueryTime } from './QueryTime';
 import { hardwareSummary, solvabilityTagTone, tierTone } from './types';
@@ -527,8 +528,7 @@ function orderWorkersByDefault(workers: PoolWorker[]): PoolWorker[] {
   return workers
     .map((worker, index) => ({ worker, index }))
     .sort((a, b) => {
-      const onlineDelta =
-        Number(b.worker.status === 'ONLINE') - Number(a.worker.status === 'ONLINE');
+      const onlineDelta = Number(isWorkerOnline(b.worker)) - Number(isWorkerOnline(a.worker));
       if (onlineDelta !== 0) return onlineDelta;
       const completedDelta = b.worker.jobs_completed - a.worker.jobs_completed;
       if (completedDelta !== 0) return completedDelta;
@@ -568,11 +568,18 @@ function VerifierHealthSection({ snapshot, active }: { snapshot: LiveSnapshot | 
         key: 'status',
         header: '状态',
         sortValue: (row) => row.status,
-        render: (row) => (
-          <Badge tone={row.status === 'ONLINE' ? 'flesh' : row.status === 'STALE' ? 'pit' : 'muted'}>
-            {row.status === 'ONLINE' ? '在线' : row.status === 'STALE' ? '失联' : row.status}
-          </Badge>
-        ),
+        render: (row) => {
+          const badges = resolveMonitorWorkerStatusBadges(row);
+          return (
+            <div className="badge-group">
+              {badges.map((badge) => (
+                <Badge key={badge.label} tone={badge.tone} title={badge.title}>
+                  {badge.label}
+                </Badge>
+              ))}
+            </div>
+          );
+        },
       },
       {
         key: 'backend',
@@ -586,9 +593,10 @@ function VerifierHealthSection({ snapshot, active }: { snapshot: LiveSnapshot | 
         render: (row) => {
           const onlyOwn = row.capabilities?.only_own === true;
           const sharedDrafts = row.capabilities?.participant_shared_drafts === true;
+          const trusted = !isWorkerQuarantined(row) && Boolean(row.trusted);
           return (
             <div className="badge-group">
-              <Badge tone={row.trusted ? 'skin' : 'muted'}>{row.trusted ? '可信算力' : '普通'}</Badge>
+              <Badge tone={trusted ? 'skin' : 'muted'}>{trusted ? '可信算力' : '普通'}</Badge>
               <Badge tone="muted">{onlyOwn ? '仅本人草稿' : sharedDrafts ? '共享草稿' : '共享池'}</Badge>
             </div>
           );
@@ -705,7 +713,7 @@ function VerifierHealthSection({ snapshot, active }: { snapshot: LiveSnapshot | 
                 <dt>在线节点</dt>
                 <dd>
                   <span className="stat-value">
-                    {formatInteger(workerRows.filter((row) => row.status === 'ONLINE').length)}
+                    {formatInteger(workerRows.filter((row) => isWorkerOnline(row)).length)}
                   </span>
                   <small>共 {formatInteger(workerRows.length)} 个</small>
                 </dd>
@@ -714,7 +722,7 @@ function VerifierHealthSection({ snapshot, active }: { snapshot: LiveSnapshot | 
                 <dt>可信算力</dt>
                 <dd>
                   <span className="stat-value">
-                    {formatInteger(workerRows.filter((row) => Boolean(row.trusted)).length)}
+                    {formatInteger(workerRows.filter((row) => !isWorkerQuarantined(row) && Boolean(row.trusted)).length)}
                   </span>
                 </dd>
               </div>
