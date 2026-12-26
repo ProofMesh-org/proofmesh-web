@@ -14,6 +14,7 @@ import type {
 } from '@/api/types';
 import { Modal, useToast } from '@/components/ui';
 import { MarkdownEditor } from '@/components/MarkdownPreview';
+import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
 import { useSession } from '@/core/session';
 import { DISPATCH_PAUSE_CATEGORIES, MISSING_LEASE_EPOCH, parseListInput, releaseEpoch } from './utils';
 
@@ -52,6 +53,8 @@ export function GuidanceModal({
     // Initialize form only when opening or switching target node.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, nodeId]);
+
+  useUnsavedDraftGuard(open && Boolean(node) && guidance !== (node?.planner_guidance ?? ''));
 
   const save = async (nextValue: string) => {
     if (!node || busy) return;
@@ -539,6 +542,19 @@ export function ReplanModal({
     // Initialize form only when opening or switching target node.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, nodeId]);
+
+  useUnsavedDraftGuard(
+    open &&
+      Boolean(node) &&
+      mode === 'decompose' &&
+      Boolean(
+        glueProof.trim() ||
+          glueHelpers.trim() ||
+          keepChildrenRaw.trim() ||
+          sharedChildIdsRaw.trim() ||
+          childSpecsJson.trim() !== '[\n  { "node_id": "", "statement": "" }\n]',
+      ),
+  );
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();

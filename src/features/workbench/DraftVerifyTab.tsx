@@ -5,6 +5,7 @@ import { ApiError, errorMessage } from '@/api/client';
 import { commands, mcpToolResult } from '@/api/endpoints';
 import type { Json, TaskDetail } from '@/api/types';
 import { Badge, LeanCode, useToast } from '@/components/ui';
+import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
 import { formatMillis } from '@/core/format';
 import { isVerifierOnlyRoles } from '@/core/roles';
 import { useSession } from '@/core/session';
@@ -115,6 +116,14 @@ export function DraftVerifyTab({ task, initialNodeId, onNodeChange, onVerified }
 
   const [draftByNode, setDraftByNode] = useState<Record<string, typeof emptyDraft>>({});
   const { proofBody, helpers, importsRaw, revision } = draftByNode[nodeId] ?? emptyDraft;
+  const hasUnsavedDraft = useMemo(
+    () =>
+      Object.values(draftByNode).some((draft) =>
+        Boolean(draft.proofBody.trim() || draft.helpers.trim() || draft.importsRaw.trim()),
+      ),
+    [draftByNode],
+  );
+  useUnsavedDraftGuard(hasUnsavedDraft);
   const updateDraft = (field: 'proofBody' | 'helpers' | 'importsRaw', value: string) => {
     setDraftByNode((drafts) => {
       const draft = drafts[nodeId] ?? emptyDraft;

@@ -7,6 +7,7 @@ import { commands } from '@/api/endpoints';
 import type { ProposalRow, TaskDetail, TaskPolicyBody, TaskPolicyResult } from '@/api/types';
 import { Badge, LeanCode, Modal, useToast } from '@/components/ui';
 import { isGoldbachGapId } from '@/config/domains';
+import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
 import type { QueryResult } from '@/core/hooks';
 import { canApproveProposals, useSession } from '@/core/session';
 import { canManageTask, checkLabel, parseListInput } from './utils';
@@ -149,6 +150,10 @@ export function ProposalsPolicyTab({
   const [reviewError, setReviewError] = useState('');
   const [reviewDiagnostic, setReviewDiagnostic] = useState('');
   const reviewNoteRef = useRef<HTMLTextAreaElement>(null);
+
+  useUnsavedDraftGuard(
+    Boolean(reviewTarget && (reviewNote.trim() || smallCase.trim() || counterexample.trim())),
+  );
 
   const openReview = (proposal: ProposalRow, decision: 'approve' | 'reject') => {
     setReviewTarget({ proposal, decision });
