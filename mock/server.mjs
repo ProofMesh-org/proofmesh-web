@@ -847,15 +847,21 @@ function clusterSnapshot(me) {
     maintenance: STATE.maintenance.enabled,
     online: {
       total_nodes: 11,
+      window_seconds: 300,
       role_counts: { planner: 2, prover: 6, verifier: 2, researcher: 1 },
       planners: { members: [{ member: 'ada' }, { member: 'lin' }] },
       provers: {
         count: 6,
+        working_count: 4,
+        connected_count: 2,
         active_leased_nodes: 4,
         members: [
-          { member: 'bob', model_id: 'kimi-k3.1-pro', model_tier: 'B', leased_nodes: 2 },
-          { member: 'chen', model_id: 'claude-opus-5', model_tier: 'A', leased_nodes: 1 },
-          { member: 'dana', model_id: 'gpt-6.2-astra', model_tier: 'S', leased_nodes: 1 },
+          { member: 'bob', model_id: 'kimi-k3.1-pro', model_tier: 'B', harness: 'codex', leased_nodes: 2, active_leased_nodes: 2, state: 'working', last_action: 'claim_node', last_seen_at: STARTED - 18 },
+          { member: 'chen', model_id: 'claude-opus-5', model_tier: 'A', harness: 'claude-code', leased_nodes: 1, active_leased_nodes: 1, state: 'working', last_action: 'submit_proof', last_seen_at: STARTED - 42 },
+          { member: 'dana', model_id: 'gpt-6.2-astra', model_tier: 'S', harness: 'gemini-cli', leased_nodes: 1, active_leased_nodes: 1, state: 'working', last_action: 'renew_lease', last_seen_at: STARTED - 65 },
+          { member: 'frank', model_id: 'gpt-6.2-astra', model_tier: 'S', harness: 'codex', leased_nodes: 0, active_leased_nodes: 0, state: 'working', last_action: 'submit_proof', last_seen_at: STARTED - 95 },
+          { member: 'erin', model_id: 'claude-opus-5', model_tier: 'A', harness: 'claude-code', leased_nodes: 0, active_leased_nodes: 0, state: 'connected', last_action: 'ping', last_seen_at: STARTED - 12 },
+          { member: 'grace', model_id: 'kimi-k3.1-pro', model_tier: 'B', harness: 'gemini-cli', leased_nodes: 0, active_leased_nodes: 0, state: 'connected', last_action: 'ping', last_seen_at: STARTED - 30 },
         ],
       },
       verifiers: { mode: 'local', verifier_mode: 'local', backend: 'mock', busy_slots: 1, total_slots: 6, jobs: { QUEUED: 2, CLAIMED: 1, DONE: 42, FAILED: 3, EXPIRED: 0 }, online_workers: 2, capacity: { mock: { workers: 2, free_slots: 5, queued: 2 }, lean: { workers: 1, free_slots: 2, queued: 0 } }, queue_metrics: { by_class: { standard: { p50_wait_seconds: 12, p95_wait_seconds: 40, expired_rate: 0.01, retry_rate: 0.03 } }, by_worker: { 'worker-01': { p50_wait_seconds: 8, p95_wait_seconds: 25, expired_rate: 0, retry_rate: 0.01 } }, by_member: { bob: { p50_wait_seconds: 15, p95_wait_seconds: 55, expired_rate: 0.02, retry_rate: 0.04 } } }, build_details: [{ module: 'ProofMesh.Shared', status: 'READY', assigned_worker: 'worker-01', attempts: 1, waiting_jobs: 0, diagnostic: 'ok' }] },
@@ -1495,8 +1501,8 @@ function getClusterLive(ctx) {
   if (!ctx.me && (!publicRequested || !MOCK_PUBLIC_DASHBOARD)) fail(401, 'bearer token required');
   const snapshot = clusterSnapshot(ctx.me);
   if (ctx.url.searchParams.get('view') === 'online') {
-    const { total_nodes, window_seconds } = snapshot.online;
-    return send(ctx, 200, { online: { total_nodes, window_seconds } });
+    const { total_nodes, window_seconds, provers } = snapshot.online;
+    return send(ctx, 200, { online: { total_nodes, window_seconds, provers } });
   }
   const omit = (ctx.url.searchParams.get('omit') || '').split(',');
   if (omit.includes('leaderboards')) delete snapshot.leaderboards;

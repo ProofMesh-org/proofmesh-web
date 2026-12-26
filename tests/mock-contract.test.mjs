@@ -197,7 +197,9 @@ describe('bootstrap & public reads', () => {
     const badge = await get('/api/cluster/live?public=1&view=online', null);
     assert.deepEqual(Object.keys(badge.body), ['online']);
     assert.equal(typeof badge.body.online.total_nodes, 'number');
-    assert.ok(!('provers' in badge.body.online));
+    assert.equal(typeof badge.body.online.provers?.working_count, 'number');
+    assert.equal(typeof badge.body.online.provers?.connected_count, 'number');
+    assert.ok(!('verifiers' in badge.body.online));
     const slim = await get('/api/cluster/live?omit=tasks_summary%2Cleaderboards', null);
     assert.ok(!('tasks_summary' in slim.body));
     assert.ok(!('leaderboards' in slim.body));
