@@ -32,9 +32,14 @@ function verifyArchive(dir) {
   return { version: manifest.client_version, sha256, size: bytes.length };
 }
 
-function verifyMirror(hostedDir, publishedDir) {
+function verifyMirror(hostedDir, publishedDir, receiptPath) {
+  releasePin(receiptPath);
+  const receipt = readJson(receiptPath);
   const hosted = verifyArchive(hostedDir);
   const published = verifyArchive(publishedDir);
+  if ('client_version' in receipt && receipt.client_version !== hosted.version) {
+    throw new Error('Hosted Client version does not match the published release receipt.');
+  }
   if (hosted.version !== published.version || hosted.sha256 !== published.sha256 || hosted.size !== published.size) {
     throw new Error('Hosted Client does not match the published stable Client. Complete the joint production release first.');
   }
@@ -44,11 +49,11 @@ try {
   const [command, ...args] = process.argv.slice(2);
   if (command === 'pin' && args.length === 1) {
     console.log(releasePin(args[0]));
-  } else if (command === 'verify' && args.length === 2) {
+  } else if (command === 'verify' && args.length === 3) {
     verifyMirror(...args);
     console.log('Hosted Client archive matches the published stable Client.');
   } else {
-    throw new Error('Usage: published_client.mjs pin RECEIPT | verify HOSTED_DIR PUBLISHED_DIR');
+    throw new Error('Usage: published_client.mjs pin RECEIPT | verify HOSTED_DIR PUBLISHED_DIR RECEIPT');
   }
 } catch (error) {
   console.error(error.message);

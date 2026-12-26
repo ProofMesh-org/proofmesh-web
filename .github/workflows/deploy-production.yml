@@ -22,14 +22,6 @@ jobs:
     env:
       PROOFMESH_PRODUCTION_ORIGIN: ${{ vars.PROOFMESH_PRODUCTION_ORIGIN }}
     steps:
-      # The old standalone receiver shares the Web component lock, not the
-      # joint release's global lock. Until it is upgraded to check the active
-      # Host/assets release atomically, do not allow production uploads here.
-      - name: Block standalone production deployment until receiver upgrade
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-        run: |
-          echo "::error::Standalone production Web deploy is disabled until its receiver uses the joint release lock and validates the active Host/assets release. Use the coordinated ProofMesh production release."
-          exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -111,6 +103,7 @@ jobs:
           test -s dist/index.html
           (cd installer-source && python3 -m scripts.build_hosted ../dist/client/v3 --production-origin "$PROOFMESH_PRODUCTION_ORIGIN" && python3 scripts/check_bundle.py ../dist/client/v3)
           node scripts/hosted_checksums.mjs dist/client/v3
+          cp "$RUNNER_TEMP/production-release.json" dist/.proofmesh-client-release.json
           GZIP=-9 tar -czf "$RUNNER_TEMP/proofmesh-web-prod.tar.gz" -C dist .
       - name: Verify hosted Client matches the published stable archive
         run: |
@@ -121,7 +114,7 @@ jobs:
           for file in client-bundle.json client.pyz client.pyz.sha256; do
             curl -fsS --retry 3 --max-time 30 "$base/$file" -o "$raw/$file"
           done
-          node scripts/published_client.mjs verify dist/client/v3 "$raw"
+          node scripts/published_client.mjs verify dist/client/v3 "$raw" "$RUNNER_TEMP/production-release.json"
           # Reject a different joint release completed during the build.
           curl -fsSL --retry 3 --max-time 30 https://github.com/ProofMesh-org/ProofMesh/releases/latest/download/release.json -o "$RUNNER_TEMP/current-production-release.json"
           cmp "$RUNNER_TEMP/production-release.json" "$RUNNER_TEMP/current-production-release.json"
@@ -150,6 +143,19 @@ jobs:
           printf '%s\n' "$PRODUCTION_SSH_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
           chmod 644 "$HOME/.ssh/known_hosts"
           trap 'rm -f "$HOME/.ssh/deploy_key"' EXIT
+
+          # The old receiver rejects this non-SHA command. Do not upload any
+          # archive until the server-side shared-lock/parity guard is installed.
+          if ! capability="$(ssh -n \
+            -i "$HOME/.ssh/deploy_key" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -o ConnectTimeout=15 \
+            -p "$port" "${user}@${host}" stable-parity-v1)" || [ "$capability" != 'stable-parity-v1' ]; then
+            echo "Production Web receiver must be upgraded before independent deployment" >&2
+            exit 1
+          fi
 
           max_attempts=2
           for attempt in $(seq 1 "$max_attempts"); do

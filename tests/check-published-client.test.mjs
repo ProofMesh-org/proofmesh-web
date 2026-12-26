@@ -46,20 +46,26 @@ test('manual Web deploy refuses different or invalid stable archives before uplo
   try {
     const hosted = join(dir, 'hosted'), raw = join(dir, 'raw');
     mkdirSync(hosted); mkdirSync(raw);
+    const receipt = join(dir, 'release.json');
+    const release = { engine: pin, client: pin, version: '4.5.0', production_origin: origin, client_version: '4.2.1' };
+    writeFileSync(receipt, JSON.stringify(release));
     makeBundle(hosted, 'already released');
     makeBundle(raw, 'already released');
-    assert.equal(run('verify', hosted, raw).status, 0);
+    assert.equal(run('verify', hosted, raw, receipt).status, 0);
+    writeFileSync(receipt, JSON.stringify({ ...release, client_version: '4.3.0' }));
+    assert.notEqual(run('verify', hosted, raw, receipt).status, 0);
+    writeFileSync(receipt, JSON.stringify(release));
     makeBundle(raw, 'not yet released');
-    assert.notEqual(run('verify', hosted, raw).status, 0);
+    assert.notEqual(run('verify', hosted, raw, receipt).status, 0);
     makeBundle(raw, 'already released', { client_version: '4.3.0' });
-    assert.notEqual(run('verify', hosted, raw).status, 0);
+    assert.notEqual(run('verify', hosted, raw, receipt).status, 0);
     makeBundle(raw, 'already released', { channel: 'dev' });
-    assert.notEqual(run('verify', hosted, raw).status, 0);
+    assert.notEqual(run('verify', hosted, raw, receipt).status, 0);
     makeBundle(raw, 'already released');
     writeFileSync(join(raw, 'client.pyz'), 'corrupted');
-    assert.notEqual(run('verify', hosted, raw).status, 0);
+    assert.notEqual(run('verify', hosted, raw, receipt).status, 0);
     makeBundle(raw, 'already released');
     writeFileSync(join(raw, 'client.pyz.sha256'), '0'.repeat(64));
-    assert.notEqual(run('verify', hosted, raw).status, 0);
+    assert.notEqual(run('verify', hosted, raw, receipt).status, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
