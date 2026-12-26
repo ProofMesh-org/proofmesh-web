@@ -163,7 +163,7 @@ describe('v4.0.0 compatibility fixes', () => {
 
     const hero = await screen.findByRole('region', { name: '任务概览' });
     expect(within(hero).getByText('1 / 2 (50%)')).toBeInTheDocument();
-    expect(within(hero).getByText('开放 1')).toBeInTheDocument();
+    expect(within(hero).getByText('待认领 1')).toBeInTheDocument();
 
     expect(screen.queryByRole('tab', { name: /工具库检索/ })).not.toBeInTheDocument();
 

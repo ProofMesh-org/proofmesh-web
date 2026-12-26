@@ -114,10 +114,6 @@ export function WorkbenchPage() {
   const hiddenTab = selectedTab === 'draft' && !showVerification;
   const activeTab = hiddenTab ? 'tree' : selectedTab;
   useEffect(() => {
-    document.title = taskId ? `${taskId} · 证明工作台 · ProofMesh` : '证明工作台 · ProofMesh';
-  }, [taskId]);
-
-  useEffect(() => {
     setVisitedTabs(new Set());
   }, [editorKey]);
 
@@ -155,6 +151,12 @@ export function WorkbenchPage() {
     latestPolicySaveRef.current = saveToken;
     return saveToken;
   }, []);
+
+  useEffect(() => {
+    document.title = taskId
+      ? `${task?.module_name || taskId} · 证明工作台 · ProofMesh`
+      : '证明工作台 · ProofMesh';
+  }, [taskId, task?.module_name]);
 
   // Keep the last loaded counts when switching tabs, but only fetch the visible list.
   const listKey = canLoadWorkbench && task ? `${task.task_id}:${session.authEpoch}` : null;
@@ -309,7 +311,6 @@ export function WorkbenchPage() {
           loading={tasksQuery.loading}
           error={tasksQuery.error}
           canCreate={canCreateTask}
-          onSelect={openTask}
           onRefresh={tasksQuery.refresh}
           onOpenCreate={() => setCreateOpen(true)}
         />
@@ -337,7 +338,7 @@ export function WorkbenchPage() {
                     ) : null}
                     {tasks.map((item) => (
                       <option key={item.task_id} value={item.task_id}>
-                        {item.task_id} · {item.module_name}
+                        {item.module_name} · {item.task_id}
                       </option>
                     ))}
                   </select>
@@ -504,8 +505,8 @@ function TaskHeroCard({ task }: { task: TaskDetail }) {
               <CopyButton text={task.task_id} label="任务 ID" />
               <Badge tone={status.tone}>{status.label}</Badge>
               {task.catalogue_paused ? <Badge tone="pit">目录暂停</Badge> : null}
-              {dispatchOff ? <Badge tone="muted">派发已关闭</Badge> : null}
-              <Badge tone="muted">P{task.priority}</Badge>
+              {dispatchOff ? <Badge tone="muted">已停派</Badge> : null}
+              <Badge tone="muted">优先级 {task.priority}</Badge>
             </div>
             <h1 className="wb-hero-title">{task.module_name}</h1>
           </div>
@@ -521,7 +522,7 @@ function TaskHeroCard({ task }: { task: TaskDetail }) {
               <span className="wb-progress-fill" style={{ width: `${progress.pct}%` }} />
             </div>
             <div className="wb-task-metrics">
-              <span>开放 {formatInteger(counts.open)}</span>
+              <span>待认领 {formatInteger(counts.open)}</span>
               <span>证明中 {formatInteger(counts.leased)}</span>
               <span>待重规划 {formatInteger(counts.needsReplan)}</span>
               {pausedCount > 0 ? <span className="wb-metric-warn">暂停 {formatInteger(pausedCount)}</span> : null}

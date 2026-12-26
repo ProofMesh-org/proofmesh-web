@@ -119,11 +119,11 @@ const TASK_STATUS_META: Record<string, { label: string; tone: BadgeTone }> = {
 
 export function taskStatusMeta(status?: string | null): { label: string; tone: BadgeTone } {
   const key = status || 'UNKNOWN';
-  return TASK_STATUS_META[key] ?? { label: key, tone: 'muted' };
+  return TASK_STATUS_META[key] ?? { label: key === 'UNKNOWN' ? '未知状态' : '其他状态', tone: 'muted' };
 }
 
 const NODE_STATUS_META: Record<string, { label: string; tone: BadgeTone }> = {
-  OPEN: { label: '开放', tone: 'flesh' },
+  OPEN: { label: '待认领', tone: 'flesh' },
   LEASED: { label: '证明中', tone: 'flesh' },
   VERIFIED: { label: '已验证', tone: 'skin' },
   DECOMPOSED: { label: '已拆解', tone: 'skin' },
@@ -134,7 +134,7 @@ const NODE_STATUS_META: Record<string, { label: string; tone: BadgeTone }> = {
 /** Known statuses map to the avocado palette; unknown statuses render neutrally. */
 export function nodeStatusMeta(status?: string | null): { label: string; tone: BadgeTone } {
   const key = status || 'UNKNOWN';
-  return NODE_STATUS_META[key] ?? { label: key, tone: 'muted' };
+  return NODE_STATUS_META[key] ?? { label: key === 'UNKNOWN' ? '未知状态' : '其他状态', tone: 'muted' };
 }
 
 const DIFFICULTY_LABELS: Record<string, string> = {

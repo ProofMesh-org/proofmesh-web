@@ -181,7 +181,7 @@ export function NodeInspector({
         <div className="wb-inspector-head">
           <div className="stack" data-gap="sm">
             <div className="cluster">
-              <h3 className="wb-inspector-title wb-mono">{node.node_id}</h3>
+              <h2 className="wb-inspector-title wb-mono">{node.node_id}</h2>
               <CopyButton text={node.node_id} label="节点 ID" />
             </div>
             <div className="cluster" style={{ gap: 6 }}>
@@ -313,7 +313,7 @@ export function NodeInspector({
         {/* Planner authoritative guidance */}
         <section className="wb-section" aria-label="权威数学指引">
           <div className="wb-section-bar">
-            <h4>权威数学指引</h4>
+            <h3>权威数学指引</h3>
             <Badge tone="flesh">Planner 权威</Badge>
           </div>
           {detail.error ? (
@@ -332,7 +332,7 @@ export function NodeInspector({
         {canManage ? (
           <section className="wb-section" aria-label="Planner 管理操作">
             <div className="wb-section-bar">
-              <h4>Planner 管理操作</h4>
+              <h3>Planner 管理操作</h3>
             </div>
             <div className="cluster">
               <button type="button" className="button button-small" disabled={!current || detail.loading} onClick={() => setEditing(current)}>
@@ -385,7 +385,7 @@ export function NodeInspector({
         {node.hypothesis_changes?.length ? (
           <section className="wb-section" aria-label="假设变更">
             <div className="wb-section-bar">
-              <h4>假设条件变更</h4>
+              <h3>假设条件变更</h3>
             </div>
             <div className="stack" data-gap="sm">
               {node.hypothesis_changes.map((change, index) => (
@@ -409,7 +409,7 @@ export function NodeInspector({
         {hasFailures && (cache?.length || counterexamples?.length) ? (
           <section className="wb-section" aria-label="失败历史与计数反例">
             <div className="wb-section-bar">
-              <h4>失败历史与反例记录</h4>
+              <h3>失败历史与反例记录</h3>
               <Badge tone="muted">非权威参考</Badge>
             </div>
             <p className="hint">以下记录来自过往尝试缓存与计数反例报告，仅作非权威参考，仍以 Lean 核验为准。</p>

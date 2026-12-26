@@ -212,6 +212,8 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProp
                 textareaId="wb-note-content"
                 rows={5}
                 required
+                invalid={Boolean(formError)}
+                describedBy={formError ? 'wb-note-error' : undefined}
                 placeholder="记录证明思路、Mathlib 引理提示、阻塞点或协作广播…"
                 value={content}
                 onChange={setContent}
@@ -219,7 +221,7 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProp
             </div>
 
             {formError ? (
-              <p className="field-error" role="alert">
+              <p id="wb-note-error" className="field-error" role="alert">
                 {formError}
               </p>
             ) : null}

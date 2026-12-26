@@ -1,6 +1,7 @@
-/* Task directory landing view (/workbench): search, status pills, progress & creation. */
+/* Task directory landing view (/workbench): search, filters, progress & creation. */
 
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
 import type { TaskListItem } from '@/api/types';
 import { Badge, Pager, usePagination } from '@/components/ui';
@@ -26,12 +27,25 @@ const STATUS_PILLS: Array<{ id: StatusFilter; label: string }> = [
   { id: 'ARCHIVED', label: '已归档' },
 ];
 
+function readStatus(raw: string | null): StatusFilter {
+  return STATUS_PILLS.some((pill) => pill.id === raw) ? raw as StatusFilter : 'ALL';
+}
+
+function needsAttention(task: TaskListItem): boolean {
+  return (
+    (task.needs_replan_nodes ?? 0) > 0
+    || (task.paused_count ?? 0) > 0
+    || Boolean(task.catalogue_paused)
+    || task.dispatch_enabled === false
+    || task.dispatch_enabled === 0
+  );
+}
+
 export interface TaskDirectoryProps {
   tasks: TaskListItem[];
   loading: boolean;
   error: Error | null;
   canCreate: boolean;
-  onSelect: (taskId: string) => void;
   onRefresh: () => void;
   onOpenCreate: () => void;
 }
@@ -41,12 +55,27 @@ export function TaskDirectory({
   loading,
   error,
   canCreate,
-  onSelect,
   onRefresh,
   onOpenCreate,
 }: TaskDirectoryProps) {
-  const [query, setQuery] = useState('');
-  const [status, setStatus] = useState<StatusFilter>('ALL');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const query = searchParams.get('q') ?? '';
+  const status = readStatus(searchParams.get('status'));
+  const attentionOnly = searchParams.get('attention') === '1';
+
+  const setFilter = (patch: { q?: string; status?: StatusFilter; attention?: boolean }) => {
+    const nextQuery = patch.q ?? query;
+    const nextStatus = patch.status ?? status;
+    const nextAttention = patch.attention ?? attentionOnly;
+    const next = new URLSearchParams(searchParams);
+    if (nextQuery) next.set('q', nextQuery);
+    else next.delete('q');
+    if (nextStatus === 'ALL') next.delete('status');
+    else next.set('status', nextStatus);
+    if (nextAttention) next.set('attention', '1');
+    else next.delete('attention');
+    setSearchParams(next, { replace: true });
+  };
 
   const statusCounts = useMemo(() => {
     const counts: Record<StatusFilter, number> = {
@@ -69,9 +98,12 @@ export function TaskDirectory({
     return counts;
   }, [tasks]);
 
+  const attentionCount = useMemo(() => tasks.filter(needsAttention).length, [tasks]);
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return tasks.filter((task) => {
+      if (attentionOnly && !needsAttention(task)) return false;
       if (status === 'NEEDS_REPLAN') {
         if ((task.needs_replan_nodes ?? 0) <= 0) return false;
       } else if (status === 'PENDING_PROPOSALS') {
@@ -91,10 +123,20 @@ export function TaskDirectory({
         .toLowerCase();
       return hay.includes(needle);
     });
-  }, [tasks, query, status]);
+  }, [tasks, query, status, attentionOnly]);
 
   const pager = usePagination(filtered.length, 20);
   const visible = filtered.slice(pager.start, pager.end);
+  const isFiltered = query.trim().length > 0 || status !== 'ALL' || attentionOnly;
+
+  const clearFilters = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('q');
+    next.delete('status');
+    next.delete('attention');
+    setSearchParams(next, { replace: true });
+    pager.setPage(1);
+  };
 
   return (
     <div className="stack">
@@ -124,32 +166,54 @@ export function TaskDirectory({
             aria-label="搜索任务"
             value={query}
             onChange={(event) => {
-              setQuery(event.target.value);
+              setFilter({ q: event.target.value });
               pager.setPage(1);
             }}
           />
-          <div className="wb-pills" role="group" aria-label="按任务状态筛选">
-            {STATUS_PILLS.map((pill) => {
-              const active = status === pill.id;
-              return (
-                <button
-                  key={pill.id}
-                  type="button"
-                  className="wb-pill"
-                  aria-pressed={active}
-                  onClick={() => {
-                    setStatus(pill.id);
-                    pager.setPage(1);
-                  }}
-                >
-                  <span>{pill.label}</span>
-                  <span className="wb-pill-count">{formatInteger(statusCounts[pill.id])}</span>
-                </button>
-              );
-            })}
+          <div className="wb-filter-groups">
+            <div className="wb-pills" role="group" aria-label="按任务状态筛选">
+              {STATUS_PILLS.map((pill) => {
+                if (pill.id !== 'ALL' && statusCounts[pill.id] === 0 && status !== pill.id) return null;
+                const active = status === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    className="wb-pill"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setFilter({ status: pill.id });
+                      pager.setPage(1);
+                    }}
+                  >
+                    <span>{pill.label}</span>
+                    <span className="wb-pill-count">{formatInteger(statusCounts[pill.id])}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              className="wb-pill wb-pill-attention"
+              aria-pressed={attentionOnly}
+              onClick={() => {
+                setFilter({ attention: !attentionOnly });
+                pager.setPage(1);
+              }}
+            >
+              <span>需关注</span>
+              <span className="wb-pill-count">{formatInteger(attentionCount)}</span>
+            </button>
           </div>
         </div>
       </section>
+
+      {error && tasks.length > 0 ? (
+        <div className="stale-banner" role="status">
+          <span>任务目录刷新失败，显示上次成功读取的数据。</span>
+          <button type="button" className="text-button" onClick={onRefresh}>重试</button>
+        </div>
+      ) : null}
 
       {error && tasks.length === 0 ? (
         <section className="card empty-state" role="alert">
@@ -166,15 +230,12 @@ export function TaskDirectory({
         </div>
       ) : visible.length === 0 ? (
         <section className="card empty">
-          <p>{query || status !== 'ALL' ? '没有匹配当前筛选条件的任务' : '暂无证明任务'}</p>
-          {query || status !== 'ALL' ? (
+          <p>{isFiltered ? '没有匹配当前筛选条件的任务' : '暂无证明任务'}</p>
+          {isFiltered ? (
             <button
               type="button"
               className="button button-small button-quiet"
-              onClick={() => {
-                setQuery('');
-                setStatus('ALL');
-              }}
+              onClick={clearFilters}
             >
               清除筛选
             </button>
@@ -182,7 +243,15 @@ export function TaskDirectory({
         </section>
       ) : (
         <>
-          <div className="wb-task-grid" role="list" aria-label="任务列表">
+          <div className="wb-results-bar">
+            <p className="hint" aria-live="polite">
+              显示 {pager.start + 1}–{Math.min(pager.end, filtered.length)} / 共 {formatInteger(filtered.length)} 项任务
+            </p>
+            {isFiltered ? (
+              <button type="button" className="text-button" onClick={clearFilters}>清除筛选</button>
+            ) : null}
+          </div>
+          <ul className="wb-task-grid" aria-label="任务列表">
             {visible.map((task) => {
               const meta = taskStatusMeta(task.status);
               const progress = taskProgress(task);
@@ -192,24 +261,29 @@ export function TaskDirectory({
               const replanCount = task.needs_replan_nodes ?? 0;
               const pendingProposals = task.pending_replan_proposals ?? 0;
               const dispatchOff = task.dispatch_enabled === false || task.dispatch_enabled === 0;
+              const attention = needsAttention(task);
 
               return (
-                <article key={task.task_id} className="card wb-task-card" role="listitem">
-                  <button
-                    type="button"
-                    className="wb-task-trigger"
-                    onClick={() => onSelect(task.task_id)}
-                  >
+                <li key={task.task_id} className="wb-task-item">
+                  <article className={`card wb-task-card${attention ? ' is-attention' : ''}`}>
                     <div className="wb-task-top">
-                      <span className="wb-mono wb-task-id">{task.task_id}</span>
-                      <div className="cluster" style={{ gap: 6 }}>
-                        {task.catalogue_paused ? <Badge tone="pit">目录暂停</Badge> : null}
-                        {dispatchOff ? <Badge tone="muted">停派</Badge> : null}
+                      <h2 className="wb-task-title">
+                        <Link className="wb-task-link" to={`/workbench/${encodeURIComponent(task.task_id)}`}>
+                          {task.module_name || task.task_id}
+                        </Link>
+                      </h2>
+                      <div className="wb-task-badges">
                         <Badge tone={meta.tone}>{meta.label}</Badge>
+                        {task.catalogue_paused ? <Badge tone="pit">目录暂停</Badge> : null}
+                        {dispatchOff ? <Badge tone="muted">已停派</Badge> : null}
                       </div>
                     </div>
 
-                    <h2 className="wb-task-title">{task.module_name}</h2>
+                    <div className="wb-task-subline">
+                      <span className="wb-mono wb-task-id">{task.task_id}</span>
+                      {typeof task.priority === 'number' ? <span>优先级 {formatInteger(task.priority)}</span> : null}
+                      {task.owner_planner ? <span>负责 {task.owner_planner}</span> : null}
+                    </div>
 
                     <div className="wb-progress-row">
                       <div className="wb-progress-meta">
@@ -218,7 +292,14 @@ export function TaskDirectory({
                           {formatInteger(progress.verified)} / {formatInteger(progress.total)} ({progress.pct}%)
                         </span>
                       </div>
-                      <div className="wb-progress-track" aria-hidden="true">
+                      <div
+                        className="wb-progress-track"
+                        role="progressbar"
+                        aria-valuenow={progress.pct}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-label={`${task.module_name || task.task_id} 的叶子验证进度`}
+                      >
                         <span className="wb-progress-fill" style={{ width: `${progress.pct}%` }} />
                       </div>
                     </div>
@@ -229,24 +310,25 @@ export function TaskDirectory({
                       {replanCount > 0 ? <span className="wb-metric-warn">待重规划 {formatInteger(replanCount)}</span> : null}
                       {pendingProposals > 0 ? <span className="wb-metric-warn">待审提案 {formatInteger(pendingProposals)}</span> : null}
                       {pausedCount > 0 ? <span className="wb-metric-warn">暂停 {formatInteger(pausedCount)}</span> : null}
-                      {typeof task.priority === 'number' ? <span>P{task.priority}</span> : null}
-                      {task.owner_planner ? <span>负责 {task.owner_planner}</span> : null}
                     </div>
 
-                    {task.tags?.length ? (
-                      <div className="cluster wb-task-tags">
-                        {task.tags.map((tag) => (
-                          <span key={tag} className="wb-chip">
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    ) : null}
-                  </button>
-                </article>
+                    <div className="wb-task-foot">
+                      {task.tags?.length ? (
+                        <div className="cluster wb-task-tags">
+                          {task.tags.map((tag) => (
+                            <span key={tag} className="wb-chip">
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      ) : <span />}
+                      <span className="wb-task-open" aria-hidden="true">查看证明树 →</span>
+                    </div>
+                  </article>
+                </li>
               );
             })}
-          </div>
+          </ul>
           {filtered.length > pager.pageSize ? (
             <Pager
               page={pager.page}

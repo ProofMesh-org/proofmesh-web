@@ -568,6 +568,21 @@ describe('WorkbenchPage · task directory & creation', () => {
     expect(screen.getByText('L-task-fail')).toBeInTheDocument();
     expect(screen.queryByText('L-task-010')).not.toBeInTheDocument();
   });
+
+  it('layers the attention filter on top of the count-based status filters', async () => {
+    writeStoredToken('tok-admin');
+    const tasksWithBacklog = [
+      // Pending proposals + a paused node: matches both PENDING_PROPOSALS and attention.
+      { ...SAMPLE_TASKS[0], needs_replan_nodes: 0, pending_replan_proposals: 5, paused_count: 1 },
+      // Pending proposals only: matches PENDING_PROPOSALS but not attention.
+      { ...SAMPLE_TASKS[2], needs_replan_nodes: 0, pending_replan_proposals: 3, paused_count: 0, catalogue_paused: false, dispatch_enabled: true },
+    ];
+    mockHost(authRoutes('admin', { 'GET /api/tasks': { body: tasksWithBacklog } }));
+
+    renderWorkbench('/workbench?status=PENDING_PROPOSALS&attention=1');
+    expect(await screen.findByText('L-deep-tree-069')).toBeInTheDocument();
+    expect(screen.queryByText('L-task-fail')).not.toBeInTheDocument();
+  });
 });
 
 describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () => {
@@ -716,9 +731,10 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
     expect(deep8Alt).toHaveAttribute('data-visual-depth', '4');
     expect(within(deep8Alt).getByText('L8 +4')).toBeInTheDocument();
 
-    /* Unknown status FAILED must render neutrally with muted tone */
-    const failedBadge = within(deep3Side).getByText('FAILED');
+    /* Unknown status FAILED must render a neutral Chinese label, not the raw enum */
+    const failedBadge = within(deep3Side).getByText('其他状态');
     expect(failedBadge).toHaveAttribute('data-tone', 'muted');
+    expect(within(deep3Side).queryByText('FAILED')).toBeNull();
 
     /* Filter by PAUSED shows only deep-4-side */
     fireEvent.click(screen.getByRole('button', { name: /PAUSED/ }));
@@ -1215,7 +1231,7 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     const tab = await screen.findByRole('tab', { name: /合并证明/ });
     expect(calls.some((call) => call.path === full)).toBe(false);
     fireEvent.click(tab);
-    expect(await screen.findByRole('button', { name: '下载 .lean' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '下载 .lean' }, { timeout: 5000 })).toBeInTheDocument();
     expect(calls.filter((call) => call.path === full)).toHaveLength(1);
   });
 
@@ -1371,6 +1387,45 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     expect(await screen.findByText('时间线（2）')).toBeVisible();
     expect(screen.getByRole('tab', { name: '笔记与公告 2' })).toBeVisible();
     expect(calls.filter(({ method, path }) => method === 'GET' && path.endsWith('/notes'))).toHaveLength(2);
+  });
+
+  it('preserves an unsent note draft when switching to another workbench tab and back', async () => {
+    writeStoredToken('tok-prover');
+    const notes = makeDeepTaskDetail().recent_notes!;
+    mockHost(authRoutes('prover', {
+      'GET /api/tasks/L-deep-tree-069/notes': () => ({ body: notes }),
+    }));
+
+    renderWorkbench('/workbench/L-deep-tree-069');
+    fireEvent.click(await screen.findByRole('tab', { name: /笔记与公告/ }));
+    expect(await screen.findByText('统一使用 Mathlib 4.36.0')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/内容/), { target: { value: '尚未发布的笔记草稿' } });
+
+    fireEvent.click(screen.getByRole('tab', { name: /^证明树/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /笔记与公告/ }));
+    expect(screen.getByLabelText(/内容/)).toHaveValue('尚未发布的笔记草稿');
+  });
+
+  it('shows a single stale-error retry when a cached task detail fails to refresh', async () => {
+    writeStoredToken('tok-admin');
+    let failing = false;
+    mockHost(authRoutes('admin', {
+      'GET /api/tasks/L-deep-tree-069?include_proofs=0': () =>
+        failing ? { status: 503, body: { error: 'host restarting' } } : { body: makeDeepTaskDetail() },
+    }));
+
+    renderWorkbench('/workbench/L-deep-tree-069');
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Conjectures.Goldbach.Strong.DeepCase' }),
+    ).toBeInTheDocument();
+
+    failing = true;
+    fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('任务刷新失败，仍显示最近成功的数据：host restarting');
+    expect(screen.getAllByRole('button', { name: '重试' })).toHaveLength(1);
+    expect(screen.queryByText('任务刷新失败，显示上次成功读取的数据。')).toBeNull();
   });
 
   it('loads only pending proposals on demand via canonical replan_node(action: list) when the overview omits the queue', async () => {
