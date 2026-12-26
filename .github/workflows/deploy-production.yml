@@ -188,7 +188,9 @@ jobs:
               console.error("/api/runtime did not report PostgreSQL as database_backend");
               process.exit(1);
             }
-            if (runtime?.installer_origin !== process.env.PROOFMESH_PRODUCTION_ORIGIN || runtime?.installer_channel !== "stable") {
+            const expectedOrigin = process.env.PROOFMESH_PRODUCTION_ORIGIN;
+            const expectedOrigins = [expectedOrigin, new URL(expectedOrigin).origin];
+            if (runtime?.installer_channel !== "stable" || !expectedOrigins.includes(runtime?.installer_origin)) {
               console.error("/api/runtime did not report the configured stable production installer origin");
               process.exit(1);
             }
