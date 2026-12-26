@@ -1538,6 +1538,91 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     expect(policyWrites()[1]).toEqual({ tags: ['a', 'b', 'd'], expected_tags: ['a', 'b'] });
   });
 
+  it('keeps the edit-start co-planners CAS baseline across a task refresh and advances it after save', async () => {
+    writeStoredToken('tok-admin');
+    let task = { ...makeDeepTaskDetail(), co_planners: ['lin'] };
+    const { calls } = mockHost(authRoutes('admin', {
+      'GET /api/tasks/L-deep-tree-069?include_proofs=0': () => ({ body: task }),
+      'GET /api/tasks/L-deep-tree-069?include_proofs=1': () => ({ body: task }),
+      'POST /api/tasks/L-deep-tree-069/policy': (init) => {
+        const body = JSON.parse(String(init?.body)) as { co_planners?: string[] };
+        if (body.co_planners !== undefined) task = { ...task, co_planners: body.co_planners };
+        return { body: task };
+      },
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069?tab=proposals');
+    const coPlanners = await screen.findByLabelText(/协作 Planner/);
+    expect(coPlanners).toHaveValue('lin');
+
+    fireEvent.change(coPlanners, { target: { value: 'lin, bob' } });
+    task = { ...task, co_planners: [] };
+    fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
+    await waitFor(() => expect(coPlanners).toHaveValue('lin, bob'));
+
+    const save = screen.getByRole('button', { name: '保存任务策略' });
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.getByText('任务策略已更新')).toBeVisible());
+    const policyWrites = () => calls.filter(({ path }) => path.endsWith('/policy')).map(({ body }) => body);
+    expect(policyWrites()[0]).toEqual({
+      co_planners: ['lin', 'bob'],
+      expected_co_planners: ['lin'],
+    });
+
+    fireEvent.change(coPlanners, { target: { value: 'lin, bob, chen' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(policyWrites()).toHaveLength(2));
+    expect(policyWrites()[1]).toEqual({
+      co_planners: ['lin', 'bob', 'chen'],
+      expected_co_planners: ['lin', 'bob'],
+    });
+  });
+
+  it('surfaces a stale co-planners CAS conflict while retaining the draft and baseline', async () => {
+    writeStoredToken('tok-admin');
+    let task = { ...makeDeepTaskDetail(), co_planners: ['lin'] };
+    const { calls } = mockHost(authRoutes('admin', {
+      'GET /api/tasks/L-deep-tree-069?include_proofs=0': () => ({ body: task }),
+      'GET /api/tasks/L-deep-tree-069?include_proofs=1': () => ({ body: task }),
+      'POST /api/tasks/L-deep-tree-069/policy': () => ({
+        status: 409,
+        body: { error: 'task co_planners changed during policy update' },
+      }),
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069?tab=proposals');
+    const coPlanners = await screen.findByLabelText(/协作 Planner/);
+    fireEvent.change(coPlanners, { target: { value: 'lin, bob' } });
+    task = { ...task, co_planners: [] };
+    fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
+    await waitFor(() => expect(coPlanners).toHaveValue('lin, bob'));
+
+    const save = screen.getByRole('button', { name: '保存任务策略' });
+    fireEvent.click(save);
+    expect(await screen.findByText('task co_planners changed during policy update')).toBeVisible();
+    expect(coPlanners).toHaveValue('lin, bob');
+
+    fireEvent.click(save);
+    await waitFor(() => expect(calls.filter(({ path }) => path.endsWith('/policy'))).toHaveLength(2));
+    expect(calls.filter(({ path }) => path.endsWith('/policy')).map(({ body }) => body)).toEqual([
+      { co_planners: ['lin', 'bob'], expected_co_planners: ['lin'] },
+      { co_planners: ['lin', 'bob'], expected_co_planners: ['lin'] },
+    ]);
+  });
+
+  it('does not send co-planners CAS fields for a priority-only save', async () => {
+    writeStoredToken('tok-admin');
+    const { calls } = mockHost(authRoutes('admin', {
+      ...overviewRoutes({ ...makeDeepTaskDetail(), co_planners: ['lin'] }),
+      'POST /api/tasks/L-deep-tree-069/policy': { body: { priority: 25 } },
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069?tab=proposals');
+    const coPlanners = await screen.findByLabelText(/协作 Planner/);
+    fireEvent.change(coPlanners, { target: { value: ' lin, lin ' } });
+    fireEvent.change(await screen.findByLabelText(/优先级/), { target: { value: '25' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存任务策略' }));
+    await waitFor(() => expect(screen.getByText('任务策略已更新')).toBeVisible());
+    expect(calls.find(({ path }) => path.endsWith('/policy'))?.body).toEqual({ priority: 25 });
+  });
+
   it('keeps a dispatch edit made while a priority save is in flight', async () => {
     writeStoredToken('tok-planner');
     const task = makeDeepTaskDetail();
@@ -1763,6 +1848,7 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
       dispatch_enabled: false,
       owner_planner: null,
       co_planners: [],
+      expected_co_planners: ['lin'],
       tags: [],
       expected_tags: ['goldbach', 'issue-69'],
     });

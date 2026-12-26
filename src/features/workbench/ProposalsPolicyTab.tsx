@@ -60,6 +60,14 @@ function tagsDraftChanged(tagsRaw: string, baseline: string[]): boolean {
   return tagsRaw !== baseline.join(', ') && !tagsMatch(parseListInput(tagsRaw), baseline);
 }
 
+function coPlannersMatch(left: string[], right: string[]): boolean {
+  return JSON.stringify([...new Set(left)].sort()) === JSON.stringify([...new Set(right)].sort());
+}
+
+function coPlannersDraftChanged(raw: string, baseline: string[]): boolean {
+  return !coPlannersMatch(parseListInput(raw), baseline);
+}
+
 function applySavedPolicy(task: TaskDetail, body: TaskPolicyBody, saved: Partial<TaskPolicyResult>): TaskDetail {
   // Commit only submitted fields, using the acknowledged input when the Host omits a value.
   const next = { ...task };
@@ -205,6 +213,8 @@ export function ProposalsPolicyTab({
   const submittedDraftRef = useRef<PolicyDraftSnapshot | null>(null);
   const tagsBaselineRef = useRef<string[]>([...(task.tags ?? [])]);
   const tagsBaselineTaskIdRef = useRef(task.task_id);
+  const coPlannersBaselineRef = useRef<string[]>([...(task.co_planners ?? [])]);
+  const coPlannersBaselineTaskIdRef = useRef(task.task_id);
 
   const policySignature = JSON.stringify({
     id: task.task_id,
@@ -222,9 +232,14 @@ export function ProposalsPolicyTab({
     const previousTaskDraft = lastTaskPolicyRef.current;
     const submittedDraft = submittedDraftRef.current;
     const taskChanged = tagsBaselineTaskIdRef.current !== task.task_id;
+    const coPlannersTaskChanged = coPlannersBaselineTaskIdRef.current !== task.task_id;
     if (taskChanged) {
       tagsBaselineRef.current = [...(task.tags ?? [])];
       tagsBaselineTaskIdRef.current = task.task_id;
+    }
+    if (coPlannersTaskChanged) {
+      coPlannersBaselineRef.current = [...(task.co_planners ?? [])];
+      coPlannersBaselineTaskIdRef.current = task.task_id;
     }
     const currentDraft: PolicyDraftSnapshot = {
       priority,
@@ -242,11 +257,15 @@ export function ProposalsPolicyTab({
       return reference !== null && currentDraft[field] !== reference[field];
     };
     const preserveTagsDraft = !taskChanged && tagsDraftChanged(tagsRaw, tagsBaselineRef.current);
+    const preserveCoPlannersDraft = !coPlannersTaskChanged && coPlannersDraftChanged(coPlannersRaw, coPlannersBaselineRef.current);
 
     if (!preserveDraft('priority')) setPriority(nextTaskDraft.priority);
     if (!preserveDraft('dispatchEnabled')) setDispatchEnabled(nextTaskDraft.dispatchEnabled);
     if (!preserveDraft('ownerPlanner')) setOwnerPlanner(nextTaskDraft.ownerPlanner);
-    if (!preserveDraft('coPlannersRaw')) setCoPlannersRaw(nextTaskDraft.coPlannersRaw);
+    if (!preserveCoPlannersDraft) {
+      setCoPlannersRaw(nextTaskDraft.coPlannersRaw);
+      coPlannersBaselineRef.current = [...(task.co_planners ?? [])];
+    }
     if (!preserveTagsDraft) {
       setTagsRaw(nextTaskDraft.tagsRaw);
       tagsBaselineRef.current = [...(task.tags ?? [])];
@@ -291,8 +310,10 @@ export function ProposalsPolicyTab({
       const owner = ownerPlanner.trim() || null;
       if (owner !== (task.owner_planner ?? null)) body.owner_planner = owner;
       const coPlanners = parseListInput(coPlannersRaw);
-      if (JSON.stringify(coPlanners) !== JSON.stringify(task.co_planners ?? [])) {
+      const expectedCoPlannersBaseline = coPlannersBaselineRef.current;
+      if (coPlannersDraftChanged(coPlannersRaw, expectedCoPlannersBaseline)) {
         body.co_planners = coPlanners;
+        body.expected_co_planners = [...expectedCoPlannersBaseline];
       }
     }
     if (canEditExploration) {
@@ -349,6 +370,9 @@ export function ProposalsPolicyTab({
       const saved = await commands.updatePolicy(client, task.task_id, body);
       if (body.tags !== undefined) {
         tagsBaselineRef.current = [...(saved?.tags ?? body.tags)];
+      }
+      if (body.co_planners !== undefined) {
+        coPlannersBaselineRef.current = [...(saved?.co_planners ?? body.co_planners)];
       }
       onMutated((current) => applySavedPolicy(current, body, saved ?? {}), saveToken);
       toast.show('任务策略已更新', { tone: 'success' });
