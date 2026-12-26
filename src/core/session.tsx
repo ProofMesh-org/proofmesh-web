@@ -21,7 +21,14 @@ import {
   type ReactNode,
 } from 'react';
 import { ApiClient, ApiError } from '@/api/client';
-import { TOKEN_LIFETIME_MS, POLL_INTERVAL_MS, apiBase, injectedConfig, tokenStorageKey } from '@/api/config';
+import {
+  TOKEN_LIFETIME_MS,
+  POLL_INTERVAL_MS,
+  apiBase,
+  hasPlannerCapability,
+  injectedConfig,
+  tokenStorageKey,
+} from '@/api/config';
 import { commands, isAdminPath, isGithubAccountPath, isSessionProbePath, reads, type Reader } from '@/api/endpoints';
 import type { BootstrapResponse, HostHealth } from '@/api/types';
 import { withBase } from './base';
@@ -578,7 +585,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const hostCredential = currentHealth?.member_id === null;
   const verifierOnly = connected && isVerifierOnlyRoles(roles);
   const isProver = roles.includes('prover');
-  const canCreateTask = isAdmin || (isPlanner && currentHealth?.planner_can_create_tasks !== false);
+  const canCreateTask =
+    hasPlannerCapability(bootstrap) && (isAdmin || (isPlanner && currentHealth?.planner_can_create_tasks !== false));
   const healthFailed = Boolean(currentHealthError);
   const access = useMemo<SessionAccess>(() => ({
     bootstrap, bootstrapReady, connected, authEpoch, client, rolesReady,

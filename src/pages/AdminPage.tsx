@@ -6,7 +6,12 @@
 
 import { Suspense, lazy, useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { hasGoldbachAdmin, hasVerifierPool, POLL_INTERVAL_MS } from '@/api/config';
+import {
+  hasAdminControlCapability,
+  hasGoldbachAdmin,
+  hasVerifierPool,
+  POLL_INTERVAL_MS,
+} from '@/api/config';
 import { errorMessage } from '@/api/client';
 import { commands, paths, reads } from '@/api/endpoints';
 import type { AdminOverview } from '@/api/types';
@@ -80,6 +85,7 @@ export function AdminPage() {
   const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = parseTab(searchParams.get('tab'));
+  const hasAdminControl = hasAdminControlCapability(bootstrap);
   const showGoldbach = hasGoldbachAdmin(bootstrap);
   const goldbachBlocked = requestedTab === 'goldbach' && !showGoldbach;
   const activeTab: AdminTabId = goldbachBlocked ? 'overview' : requestedTab;
@@ -111,8 +117,8 @@ export function AdminPage() {
   };
 
   const overviewQuery = useQuery<AdminOverview>({
-    key: isAdmin ? `admin-overview:${authEpoch}` : null,
-    enabled: isAdmin,
+    key: isAdmin && hasAdminControl ? `admin-overview:${authEpoch}` : null,
+    enabled: isAdmin && hasAdminControl,
     interval: POLL_INTERVAL_MS,
     fetcher: (signal) => reads.adminOverview(client, signal),
   });
@@ -216,13 +222,17 @@ export function AdminPage() {
                 : `更新于 ${formatClock(overview.live.runtime.server_time)}`}
             </span>
           ) : null}
-          <button
-            type="button"
-            className="button button-small button-quiet"
-            onClick={overviewQuery.refresh}
-          >
-            刷新
-          </button>
+          {hasAdminControl ? (
+            <button
+              type="button"
+              className="button button-small button-quiet"
+              onClick={overviewQuery.refresh}
+            >
+              刷新
+            </button>
+          ) : (
+            <Badge tone="muted">管理控制面未启用</Badge>
+          )}
         </div>
       </div>
 
@@ -263,7 +273,25 @@ export function AdminPage() {
       <div {...subTabPanelProps('admin', activeTab)}>
         <ErrorBoundary key={activeTab} label="管理员控制台内容">
           <Suspense fallback={<TabFallback label="正在加载管理员页签…" />}>
-            {activeTab === 'overview' ? (
+            {activeTab === 'verifiers' ? (
+              hasVerifierPool(bootstrap) ? (
+                <VerifiersTab
+                  overview={overview}
+                  onRefreshOverview={hasAdminControl ? overviewQuery.refresh : () => {}}
+                />
+              ) : (
+                <p className="hint">当前站点暂未提供独立验证节点的统计与管理功能。</p>
+              )
+            ) : !hasAdminControl ? (
+              <section className="card empty-state" role="status">
+                <p>
+                  当前 Host 未启用管理控制面能力组（admin-control），无法使用管理总览、成员令牌、公告设置、GitHub 团队与归属更正功能。
+                </p>
+                <p className="hint">
+                  如需开启管理控制面，请在 Host 配置的 PROOFMESH_CAPABILITIES 中加入 admin-control 后重启服务。
+                </p>
+              </section>
+            ) : activeTab === 'overview' ? (
               <OverviewTab
                 overview={overview}
                 loading={overviewQuery.loading}
@@ -280,12 +308,6 @@ export function AdminPage() {
                 overviewError={overviewQuery.error}
                 onRefreshOverview={overviewQuery.refresh}
               />
-            ) : activeTab === 'verifiers' ? (
-              hasVerifierPool(bootstrap) ? (
-                <VerifiersTab overview={overview} onRefreshOverview={overviewQuery.refresh} />
-              ) : (
-                <p className="hint">当前站点暂未提供独立验证节点的统计与管理功能。</p>
-              )
             ) : activeTab === 'github' ? (
               <GithubTab
                 overview={overview}
