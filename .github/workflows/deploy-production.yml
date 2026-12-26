@@ -22,6 +22,14 @@ jobs:
     env:
       PROOFMESH_PRODUCTION_ORIGIN: ${{ vars.PROOFMESH_PRODUCTION_ORIGIN }}
     steps:
+      # The old standalone receiver shares the Web component lock, not the
+      # joint release's global lock. Until it is upgraded to check the active
+      # Host/assets release atomically, do not allow production uploads here.
+      - name: Block standalone production deployment until receiver upgrade
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        run: |
+          echo "::error::Standalone production Web deploy is disabled until its receiver uses the joint release lock and validates the active Host/assets release. Use the coordinated ProofMesh production release."
+          exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
