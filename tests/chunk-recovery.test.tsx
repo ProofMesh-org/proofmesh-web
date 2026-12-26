@@ -1,17 +1,24 @@
 /* Tests for stale lazy-chunk recovery (ProofMesh #1223). */
 
 import { Suspense, lazy } from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ErrorBoundary } from '../src/components/ErrorBoundary';
+import { ConfirmProvider, ToastProvider } from '../src/components/ui';
 import {
   CHUNK_RELOAD_COOLDOWN_MS,
   CHUNK_RELOAD_STORAGE_KEY,
   claimChunkReloadSlot,
   hasRecentChunkReload,
+  hasUnsavedDrafts,
   installChunkLoadRecovery,
   isChunkLoadError,
+  registerUnsavedDraftGuard,
 } from '../src/core/chunkRecovery';
+import { SessionProvider } from '../src/core/session';
+import { WorkbenchPage } from '../src/pages/WorkbenchPage';
+import { mockHost } from './helpers';
 
 function dispatchPreloadError(target: EventTarget = window): CustomEvent {
   const event = new CustomEvent('vite:preloadError', {
@@ -200,6 +207,133 @@ describe('installChunkLoadRecovery', () => {
     expect(claimChunkReloadSlot({ now: () => 5_000_000, pathname: () => '/workbench' })).toBe(true);
     expect(hasRecentChunkReload({ now: () => 5_001_000 })).toBe(true);
   });
+
+  it('suppresses automatic reload and does not consume cooldown while an unsaved draft guard is dirty', () => {
+    let dirty = true;
+    const unregister = registerUnsavedDraftGuard(() => dirty);
+    const reload = vi.fn();
+    const dispose = installChunkLoadRecovery({ now: () => 6_000_000, reload });
+
+    try {
+      expect(hasUnsavedDrafts()).toBe(true);
+      const blocked = dispatchPreloadError();
+      expect(blocked.defaultPrevented).toBe(false);
+      expect(reload).not.toHaveBeenCalled();
+      expect(hasRecentChunkReload({ now: () => 6_001_000 })).toBe(false);
+
+      // Once drafts are cleared, automatic recovery resumes cleanly
+      dirty = false;
+      expect(hasUnsavedDrafts()).toBe(false);
+      const recovered = dispatchPreloadError();
+      expect(recovered.defaultPrevented).toBe(true);
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      dispose();
+      unregister();
+    }
+  });
+});
+
+describe('WorkbenchPage unsaved draft protection on vite:preloadError', () => {
+  it('preserves an edited Lean draft in DraftVerifyTab without auto-reloading when preloadError fires', async () => {
+    const task = {
+      task_id: 'L-draft-1223',
+      module_name: 'Conjectures.DraftGuard',
+      status: 'ACTIVE',
+      frozen_statement: 'theorem demo (a b : Nat) : a + b = b + a',
+      priority: 10,
+      dispatch_enabled: true,
+      nodes: [
+        {
+          node_id: 'leaf-1',
+          parent_node_id: null,
+          status: 'LEASED',
+          statement: 'theorem demo (a b : Nat) : a + b = b + a',
+          version: 1,
+          claimed_by: 'bob',
+          lease_epoch: 1,
+          lease_expires_at: 1_900_000_000,
+          depends_on: [],
+        },
+      ],
+    };
+
+    mockHost({
+      'GET /api/web/bootstrap': {
+        body: {
+          github_enabled: true,
+          github_username: 'bob-gh',
+          github_bound: true,
+          capabilities: ['live', 'workbench', 'verifiers'],
+        },
+      },
+      '/api/health': {
+        body: { ok: true, role: 'prover', roles: ['prover'], member_id: 'bob' },
+      },
+      '/api/tasks': {
+        body: [
+          {
+            task_id: task.task_id,
+            module_name: task.module_name,
+            status: 'ACTIVE',
+            verified_leaves: 0,
+            total_leaves: 1,
+            open_nodes: 0,
+            leased_nodes: 1,
+            priority: 10,
+          },
+        ],
+      },
+      'GET /api/tasks/L-draft-1223?include_proofs=0': { body: task },
+    });
+
+    const reload = vi.fn();
+    const dispose = installChunkLoadRecovery({ now: () => 7_000_000, reload });
+
+    try {
+      const router = createMemoryRouter(
+        [
+          {
+            path: '/workbench/:taskId?',
+            element: (
+              <SessionProvider>
+                <ToastProvider>
+                  <ConfirmProvider>
+                    <WorkbenchPage />
+                  </ConfirmProvider>
+                </ToastProvider>
+              </SessionProvider>
+            ),
+          },
+        ],
+        { initialEntries: ['/workbench/L-draft-1223?tab=draft&node=leaf-1'] },
+      );
+
+      render(<RouterProvider router={router} />);
+
+      const editor = (await screen.findByLabelText(/草稿 Lean 代码/)) as HTMLTextAreaElement;
+      const leanDraft = 'by\n  have h := Nat.add_comm a b\n  exact h';
+      fireEvent.change(editor, { target: { value: leanDraft } });
+      expect(editor.value).toBe(leanDraft);
+      expect(hasUnsavedDrafts()).toBe(true);
+
+      // Simulate stale chunk failure triggered by sibling tab prefetch or navigation
+      const preloadEvent = dispatchPreloadError();
+      expect(preloadEvent.defaultPrevented).toBe(false);
+      expect(reload).not.toHaveBeenCalled();
+      expect(hasRecentChunkReload({ now: () => 7_001_000 })).toBe(false);
+      expect(editor.value).toBe(leanDraft);
+
+      // Clearing the draft re-enables single-shot recovery
+      fireEvent.change(editor, { target: { value: '' } });
+      expect(hasUnsavedDrafts()).toBe(false);
+      const afterClear = dispatchPreloadError();
+      expect(afterClear.defaultPrevented).toBe(true);
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      dispose();
+    }
+  });
 });
 
 describe('ErrorBoundary stale-chunk fallback UI', () => {
@@ -236,6 +370,24 @@ describe('ErrorBoundary stale-chunk fallback UI', () => {
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('自动刷新后仍未能加载最新代码分块');
     expect(screen.getByRole('button', { name: '刷新以获取最新版' })).toBeInTheDocument();
+  });
+
+  it('explains that auto-reload was paused when unsaved drafts are present', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const unregister = registerUnsavedDraftGuard(() => true);
+    try {
+      render(
+        <ErrorBoundary label="页面" heading="页面加载失败">
+          <FailingChunkRoute />
+        </ErrorBoundary>,
+      );
+
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('检测到当前页面存在未保存草稿，已暂停自动刷新以防内容丢失');
+      expect(screen.getByRole('button', { name: '刷新以获取最新版' })).toBeInTheDocument();
+    } finally {
+      unregister();
+    }
   });
 
   it('catches a real React.lazy dynamic import rejection and offers "刷新以获取最新版"', async () => {

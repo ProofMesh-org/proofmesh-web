@@ -12,9 +12,46 @@
  *     ErrorBoundary offer a manual "刷新以获取最新版" button.
  */
 
+import { useEffect, useRef } from 'react';
+
 export const CHUNK_RELOAD_STORAGE_KEY = 'proofmesh:chunk-reload:v1';
 export const CHUNK_RELOAD_COOLDOWN_MS = 60_000;
 const CLOCK_SKEW_TOLERANCE_MS = 5_000;
+
+export type UnsavedDraftGuard = () => boolean;
+const unsavedDraftGuards = new Set<UnsavedDraftGuard>();
+
+/**
+ * Registers a synchronous predicate reporting whether an editor holds unsaved
+ * user input. While any guard returns true, automatic reload on
+ * `vite:preloadError` is suppressed so unsaved drafts are never wiped out.
+ */
+export function registerUnsavedDraftGuard(guard: UnsavedDraftGuard): () => void {
+  unsavedDraftGuards.add(guard);
+  return () => {
+    unsavedDraftGuards.delete(guard);
+  };
+}
+
+/** True when any mounted editor reports unsaved user edits. */
+export function hasUnsavedDrafts(): boolean {
+  for (const guard of unsavedDraftGuards) {
+    try {
+      if (guard()) return true;
+    } catch {
+      /* Treat a throwing guard conservatively as dirty so work is never lost. */
+      return true;
+    }
+  }
+  return false;
+}
+
+/** React hook binding a boolean dirty flag to the unsaved-draft guard registry. */
+export function useUnsavedDraftGuard(dirty: boolean): void {
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useEffect(() => registerUnsavedDraftGuard(() => dirtyRef.current), []);
+}
 
 export interface ChunkReloadRecord {
   at: number;
@@ -148,6 +185,12 @@ export function installChunkLoadRecovery(options: ChunkRecoveryOptions = {}): ()
   const onPreloadError = (event: Event): void => {
     if (reloading) {
       event.preventDefault();
+      return;
+    }
+    if (hasUnsavedDrafts()) {
+      /* Never auto-reload or swallow the event while unsaved edits exist:
+         background tab/route prefetches are ignored by their own .catch(),
+         and real navigation failures surface in ErrorBoundary for manual reload. */
       return;
     }
     const acquired = claimChunkReloadSlot({

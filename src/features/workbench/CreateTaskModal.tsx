@@ -5,6 +5,7 @@ import { errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { CreateTaskBody, TaskDetail } from '@/api/types';
 import { Modal, useToast } from '@/components/ui';
+import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
 import { useSession } from '@/core/session';
 import { parseListInput } from './utils';
 
@@ -49,6 +50,10 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
     setBusy(false);
     setError('');
   }, [open, isAdmin, memberId]);
+
+  useUnsavedDraftGuard(
+    open && Boolean(taskId.trim() || moduleName.trim() || frozenStatement.trim() || sharedPrelude.trim()),
+  );
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

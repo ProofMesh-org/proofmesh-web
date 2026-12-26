@@ -6,7 +6,7 @@
  */
 
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { hasRecentChunkReload, isChunkLoadError } from '@/core/chunkRecovery';
+import { hasRecentChunkReload, hasUnsavedDrafts, isChunkLoadError } from '@/core/chunkRecovery';
 
 export interface ErrorBoundaryProps {
   children: ReactNode;
@@ -61,9 +61,11 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     const chunkFailure = isChunkLoadError(error);
     const heading = this.props.heading ?? (chunkFailure ? '页面加载失败' : `${this.props.label ?? '该面板'}渲染失败`);
     const hint = chunkFailure
-      ? hasRecentChunkReload()
-        ? '站点刚完成更新或当前网络不稳定，自动刷新后仍未能加载最新代码分块（发布窗口内旧代码分块已失效）。请检查网络后手动刷新以获取最新版。'
-        : '站点可能已发布新版本，发布窗口内旧代码分块已失效或网络中断。请刷新以获取最新版；若仍失败，请检查网络后重试。'
+      ? hasUnsavedDrafts()
+        ? '检测到当前页面存在未保存草稿，已暂停自动刷新以防内容丢失（发布窗口内旧代码分块已失效）。请先返回保存或复制草稿，再点击「刷新以获取最新版」。'
+        : hasRecentChunkReload()
+          ? '站点刚完成更新或当前网络不稳定，自动刷新后仍未能加载最新代码分块（发布窗口内旧代码分块已失效）。请检查网络后手动刷新以获取最新版。'
+          : '站点可能已发布新版本，发布窗口内旧代码分块已失效或网络中断。请刷新以获取最新版；若仍失败，请检查网络后重试。'
       : (this.props.hint ??
         '其他分区仍可正常使用；可重试渲染或切换分区。若代码分块加载失败，重试仍会命中同一次失败，请刷新页面重新载入。');
     return (

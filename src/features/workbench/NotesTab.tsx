@@ -7,6 +7,7 @@ import { commands, mcpToolResult } from '@/api/endpoints';
 import type { TaskDetail } from '@/api/types';
 import { Badge, Modal, useToast } from '@/components/ui';
 import { MarkdownBody, MarkdownEditor } from '@/components/MarkdownPreview';
+import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
 import type { QueryResult } from '@/core/hooks';
 import { isVerifierOnlyRoles } from '@/core/roles';
 import { useSession } from '@/core/session';
@@ -64,6 +65,7 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProp
   const [formError, setFormError] = useState('');
 
   const dirty = Boolean(content || nodeId || kind !== 'proof_idea');
+  useUnsavedDraftGuard(dirty);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
