@@ -2842,7 +2842,15 @@ function postProposalReview(ctx) {
   });
 }
 
-const POLICY_KEYS = ['priority', 'tags', 'co_planners', 'dispatch_enabled', 'owner_planner', 'catalogue_paused', 'expected_tags'];
+const POLICY_KEYS = ['priority', 'tags', 'co_planners', 'dispatch_enabled', 'owner_planner', 'catalogue_paused', 'expected_tags', 'expected_co_planners'];
+
+function normalizeCoPlanners(values) {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+function sameStringSet(left, right) {
+  return JSON.stringify([...new Set(left)].sort()) === JSON.stringify([...new Set(right)].sort());
+}
 
 function applyTagUpdate(task, me, { tags, expectedTags, paused }) {
   if (expectedTags !== undefined && expectedTags !== null) {
@@ -2870,6 +2878,12 @@ function postPolicy(ctx) {
   if (body.expected_tags !== undefined && !Array.isArray(body.expected_tags)) fail(400, 'expected_tags requires a tag update');
   const expectedTags = optStringList(body, 'expected_tags');
   const coPlanners = optStringList(body, 'co_planners');
+  if (body.expected_co_planners !== undefined && coPlanners === null) fail(400, 'expected_co_planners requires a co_planners update');
+  if (body.expected_co_planners !== undefined && !Array.isArray(body.expected_co_planners)) fail(400, 'expected_co_planners must be a list');
+  const expectedCoPlanners = optStringList(body, 'expected_co_planners');
+  if (expectedCoPlanners !== null && !sameStringSet(normalizeCoPlanners(expectedCoPlanners), normalizeCoPlanners(task.co_planners))) {
+    fail(409, 'task co_planners changed during policy update');
+  }
   const dispatchEnabled = optBool(body, 'dispatch_enabled');
   if ('owner_planner' in body && body.owner_planner !== null && typeof body.owner_planner !== 'string') fail(400, 'owner_planner must be a string or null');
   const changeMembers = 'owner_planner' in body || coPlanners !== null;
@@ -2879,7 +2893,7 @@ function postPolicy(ctx) {
   const paused = optBool(body, 'catalogue_paused');
   applyTagUpdate(task, me, { tags, expectedTags: body.expected_tags === undefined ? undefined : expectedTags, paused });
   if (priority !== null) task.priority = priority;
-  if (coPlanners !== null) task.co_planners = coPlanners;
+  if (coPlanners !== null) task.co_planners = normalizeCoPlanners(coPlanners);
   if (dispatchEnabled !== null) task.dispatch_enabled = dispatchEnabled;
   if ('owner_planner' in body) task.owner_planner = body.owner_planner;
   return send(ctx, 200, taskMetadata(task));

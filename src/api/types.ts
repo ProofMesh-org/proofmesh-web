@@ -619,6 +619,7 @@ export interface TaskPolicyBody {
   co_planners?: string[];
   tags?: string[];
   expected_tags?: string[];
+  expected_co_planners?: string[];
   catalogue_paused?: boolean;
   exploration_enabled?: boolean;
   exploration_active_limit?: number;

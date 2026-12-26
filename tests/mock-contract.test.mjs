@@ -1191,6 +1191,9 @@ describe('v2 · workbench writes', () => {
     assert.equal((await api.post('/api/tasks/L-task-002/policy', { bogus: 1 }, 'dev-planner')).status, 400);
     assert.equal((await api.post('/api/tasks/L-task-002/policy', { priority: 500 }, 'dev-planner')).status, 400);
     assert.equal((await api.post('/api/tasks/L-task-002/policy', { tags: ['x'], expected_tags: ['stale'] }, 'dev-planner')).status, 409);
+    assert.equal((await api.post('/api/tasks/L-task-002/policy', { expected_co_planners: [] }, 'dev-admin')).status, 400);
+    assert.equal((await api.post('/api/tasks/L-task-002/policy', { co_planners: ['ada'], expected_co_planners: ['stale'] }, 'dev-admin')).status, 409);
+    assert.equal((await api.post('/api/tasks/L-task-002/policy', { co_planners: [' ada ', 'ada'], expected_co_planners: [] }, 'dev-admin')).status, 200);
     const tagged = await api.post('/api/tasks/L-task-002/policy', { tags: ['mathlib', 'v2'], expected_tags: ['mathlib'], co_planners: ['ada'] }, 'dev-planner');
     assert.deepEqual(tagged.body.tags, ['mathlib', 'v2']);
     assert.deepEqual(Object.keys(tagged.body).sort(), ['backend', 'catalogue_paused', 'co_planners', 'dispatch_enabled', 'module_name', 'owner_planner', 'priority', 'status', 'tags', 'task_id']);
