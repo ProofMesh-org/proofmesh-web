@@ -78,12 +78,22 @@ jobs:
         run: npm ci
       - name: Check production backend public rankings privacy before upload
         run: npm run check:public-rankings -- "$PROOFMESH_PRODUCTION_ORIGIN"
+      - name: Resolve the published stable Client commit
+        id: stable-client
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-time 30 https://github.com/ProofMesh-org/ProofMesh/releases/latest/download/release.json -o "$RUNNER_TEMP/production-release.json"
+          ref="$(node scripts/published_client.mjs pin "$RUNNER_TEMP/production-release.json")"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ProofMesh-org/proofmesh-client
-          ref: c3f8c4c2c7634311c18f29d0d3996044d4e67958
+          ref: ${{ steps.stable-client.outputs.ref }}
           path: installer-source
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
       - name: Build production static artifacts (v3-dist)
         env:
           VITE_PROOFMESH_INSTALLER_CHANNEL: v3-dist
@@ -91,9 +101,22 @@ jobs:
         run: |
           npm run build
           test -s dist/index.html
-          (cd installer-source && python3 -m scripts.build_hosted ../dist/client/v3 && python3 scripts/check_bundle.py ../dist/client/v3)
+          (cd installer-source && python3 -m scripts.build_hosted ../dist/client/v3 --production-origin "$PROOFMESH_PRODUCTION_ORIGIN" && python3 scripts/check_bundle.py ../dist/client/v3)
           node scripts/hosted_checksums.mjs dist/client/v3
           GZIP=-9 tar -czf "$RUNNER_TEMP/proofmesh-web-prod.tar.gz" -C dist .
+      - name: Verify hosted Client matches the published stable archive
+        run: |
+          set -euo pipefail
+          base=https://raw.githubusercontent.com/ProofMesh-org/proofmesh-client/v3-dist
+          raw="$RUNNER_TEMP/raw-stable-client"
+          mkdir -p "$raw"
+          for file in client-bundle.json client.pyz client.pyz.sha256; do
+            curl -fsS --retry 3 --max-time 30 "$base/$file" -o "$raw/$file"
+          done
+          node scripts/published_client.mjs verify dist/client/v3 "$raw"
+          # Reject a different joint release completed during the build.
+          curl -fsSL --retry 3 --max-time 30 https://github.com/ProofMesh-org/ProofMesh/releases/latest/download/release.json -o "$RUNNER_TEMP/current-production-release.json"
+          cmp "$RUNNER_TEMP/production-release.json" "$RUNNER_TEMP/current-production-release.json"
       - name: Deploy static release archive over SSH
         env:
           PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
