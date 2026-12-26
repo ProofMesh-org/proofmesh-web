@@ -74,6 +74,21 @@ describe('landing page', () => {
     expect(screen.getByText('近 5 分钟活跃')).toBeInTheDocument();
   });
 
+  it('places a decorative current-line layer behind the landing content', () => {
+    mockHost(anonymousHost());
+    renderAt('/');
+
+    const layer = document.querySelector('.home-flow');
+    expect(layer).toHaveAttribute('aria-hidden', 'true');
+    expect(layer?.querySelector('svg')).toHaveAttribute('focusable', 'false');
+    expect(layer?.querySelectorAll('.home-flow-rail')).toHaveLength(5);
+    expect(layer?.querySelectorAll('.home-flow-trace')).toHaveLength(5);
+    for (const path of layer?.querySelectorAll('.home-flow-trace') ?? []) {
+      expect(path).toHaveAttribute('pathLength', '1000');
+    }
+    expect(document.querySelector('.home-flow')?.parentElement).toHaveClass('home');
+  });
+
   it('builds per-platform install commands from the Host installer origin and copies them', async () => {
     mockHost(anonymousHost());
     const writeText = vi.fn().mockResolvedValue(undefined);

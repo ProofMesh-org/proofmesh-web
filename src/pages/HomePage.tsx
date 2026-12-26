@@ -19,6 +19,7 @@ import {
   installerChannel,
   type Platform,
 } from '@/features/join/install';
+import '@/styles/home-flow.css';
 
 export function HomePage() {
   const joinRef = useRef<HTMLElement>(null);
@@ -37,6 +38,20 @@ export function HomePage() {
 
   return (
     <div className="home">
+      <div className="home-flow" aria-hidden="true">
+        <svg viewBox="0 0 1440 1000" preserveAspectRatio="none" focusable="false">
+          <g className="home-flow-rails">
+            {HOME_FLOW_PATHS.map((d) => (
+              <path key={d} d={d} className="home-flow-rail" />
+            ))}
+          </g>
+          <g className="home-flow-traces">
+            {HOME_FLOW_PATHS.map((d, index) => (
+              <path key={d} d={d} pathLength={1000} className={`home-flow-trace home-flow-trace-${index + 1}`} />
+            ))}
+          </g>
+        </svg>
+      </div>
       <section className="hero" aria-labelledby="hero-title">
         <ProofMeshMark size={64} className="hero-logo" />
         <h1 id="hero-title">{SITE.name}</h1>
@@ -76,6 +91,17 @@ export function HomePage() {
     </div>
   );
 }
+
+/** Long, open curves give the home ground a slow current without becoming a
+ *  band or a box. The rails are the quiet line; the same paths carry a short
+ *  rounded dash that loops from left to right (disabled by reduced-motion). */
+const HOME_FLOW_PATHS = [
+  'M -160 420 C 70 205 285 505 520 365 S 830 95 1085 315 S 1370 535 1600 345',
+  'M -160 640 C 70 840 290 530 520 655 S 855 885 1110 665 S 1380 455 1600 605',
+  'M -140 875 C 125 715 355 1010 610 850 S 930 695 1170 850 S 1420 980 1590 825',
+  'M -150 1035 C 130 1175 395 930 650 1055 S 1020 1235 1260 1015 S 1460 925 1600 1035',
+  'M -150 200 C 210 360 390 20 650 175 S 1010 360 1250 175 S 1470 70 1600 165',
+] as const;
 
 /* ------------------------------- one-click join ------------------------------ */
 
