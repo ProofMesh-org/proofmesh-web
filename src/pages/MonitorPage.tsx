@@ -59,11 +59,11 @@ export function MonitorPage() {
     document.title = '集群监控 · ProofMesh';
   }, []);
 
-  const handleTabChange = (next: MonitorTab) => {
+  const handleTabChange = (next: MonitorTab, replace = false) => {
     const params = new URLSearchParams(searchParams);
     if (next === 'overview') params.delete('tab');
     else params.set('tab', next);
-    setSearchParams(params, { replace: true });
+    setSearchParams(params, { replace });
   };
 
   const countSnapshot = tasksQuery.data ?? summaryQuery.data ?? rankingsQuery.data;

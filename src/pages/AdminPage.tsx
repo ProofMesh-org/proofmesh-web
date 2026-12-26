@@ -17,6 +17,8 @@ import { formatClock } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { isMaintenanceError } from '@/core/retry';
 import { githubBindingState, useSession } from '@/core/session';
+import { DraftCounter } from '@/features/admin/configDrafts';
+import type { ConfigTabProps } from '@/features/admin/ConfigTab';
 import '@/styles/admin.css';
 
 export type AdminTabId = 'overview' | 'access' | 'config' | 'verifiers' | 'github' | 'goldbach' | 'attribution';
@@ -102,12 +104,12 @@ export function AdminPage() {
     return () => window.clearTimeout(timer);
   }, [connected, health, healthError, authEpoch]);
 
-  const setActiveTab = (tab: AdminTabId) => {
+  const setActiveTab = (tab: AdminTabId, replace = false) => {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set('tab', tab);
       return next;
-    }, { replace: true });
+    }, { replace });
   };
 
   const overviewQuery = useQuery<AdminOverview>({
@@ -260,47 +262,73 @@ export function AdminPage() {
         </section>
       ) : null}
 
-      <div {...subTabPanelProps('admin', activeTab)}>
-        <ErrorBoundary key={activeTab} label="管理员控制台内容">
+      <ConfigPanel
+        key={`${authEpoch}:${memberId}`}
+        active={activeTab === 'config'}
+        overview={overview}
+        overviewReady={overview !== null || overviewQuery.error !== null}
+        overviewError={overviewQuery.error}
+        onRefreshOverview={overviewQuery.refresh}
+      />
+
+      {activeTab !== 'config' && (
+        <div {...subTabPanelProps('admin', activeTab)}>
+          <ErrorBoundary key={activeTab} label="管理员控制台内容">
+            <Suspense fallback={<TabFallback label="正在加载管理员页签…" />}>
+              {activeTab === 'overview' ? (
+                <OverviewTab
+                  overview={overview}
+                  loading={overviewQuery.loading}
+                  error={overviewQuery.error}
+                  onRefresh={overviewQuery.refresh}
+                  onSelectTab={setActiveTab}
+                />
+              ) : activeTab === 'access' ? (
+                <AccessTab />
+              ) : activeTab === 'verifiers' ? (
+                hasVerifierPool(bootstrap) ? (
+                  <VerifiersTab overview={overview} onRefreshOverview={overviewQuery.refresh} />
+                ) : (
+                  <p className="hint">当前站点暂未提供独立验证节点的统计与管理功能。</p>
+                )
+              ) : activeTab === 'github' ? (
+                <GithubTab
+                  overview={overview}
+                  overviewError={overviewQuery.error}
+                  onRefreshOverview={overviewQuery.refresh}
+                />
+              ) : activeTab === 'goldbach' && showGoldbach ? (
+                <GoldbachTab overview={overview} onRefreshOverview={overviewQuery.refresh} />
+              ) : activeTab === 'attribution' ? (
+                <AttributionTab key={authEpoch} />
+              ) : null}
+            </Suspense>
+          </ErrorBoundary>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Only keep unsaved config forms mounted. Other panels may contain secrets.
+function ConfigPanel(props: ConfigTabProps) {
+  const [draftCount, setDraftCount] = useState(0);
+  if (!props.active && !draftCount) return null;
+  return (
+    <DraftCounter.Provider value={setDraftCount}>
+      {draftCount > 0 && (
+        <p className="notice" role="status">
+          公告与设置有 {draftCount} 项未保存。切换控制台页签会保留草稿，离开控制台或切换身份将清除草稿。
+        </p>
+      )}
+      <div {...subTabPanelProps('admin', 'config')} hidden={!props.active}>
+        <ErrorBoundary label="管理员控制台内容">
           <Suspense fallback={<TabFallback label="正在加载管理员页签…" />}>
-            {activeTab === 'overview' ? (
-              <OverviewTab
-                overview={overview}
-                loading={overviewQuery.loading}
-                error={overviewQuery.error}
-                onRefresh={overviewQuery.refresh}
-                onSelectTab={setActiveTab}
-              />
-            ) : activeTab === 'access' ? (
-              <AccessTab />
-            ) : activeTab === 'config' ? (
-              <ConfigTab
-                overview={overview}
-                overviewReady={overview !== null || overviewQuery.error !== null}
-                overviewError={overviewQuery.error}
-                onRefreshOverview={overviewQuery.refresh}
-              />
-            ) : activeTab === 'verifiers' ? (
-              hasVerifierPool(bootstrap) ? (
-                <VerifiersTab overview={overview} onRefreshOverview={overviewQuery.refresh} />
-              ) : (
-                <p className="hint">当前站点暂未提供独立验证节点的统计与管理功能。</p>
-              )
-            ) : activeTab === 'github' ? (
-              <GithubTab
-                overview={overview}
-                overviewError={overviewQuery.error}
-                onRefreshOverview={overviewQuery.refresh}
-              />
-            ) : activeTab === 'goldbach' && showGoldbach ? (
-              <GoldbachTab overview={overview} onRefreshOverview={overviewQuery.refresh} />
-            ) : activeTab === 'attribution' ? (
-              <AttributionTab key={authEpoch} />
-            ) : null}
+            <ConfigTab {...props} />
           </Suspense>
         </ErrorBoundary>
       </div>
-    </div>
+    </DraftCounter.Provider>
   );
 }
 
