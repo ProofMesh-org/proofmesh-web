@@ -6,6 +6,7 @@
  */
 
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { hasRecentChunkReload, isChunkLoadError } from '@/core/chunkRecovery';
 
 export interface ErrorBoundaryProps {
   children: ReactNode;
@@ -57,10 +58,14 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   render(): ReactNode {
     const { error } = this.state;
     if (!error) return this.props.children;
-    const heading = this.props.heading ?? `${this.props.label ?? '该面板'}渲染失败`;
-    const hint =
-      this.props.hint ??
-      '其他分区仍可正常使用；可重试渲染或切换分区。若代码分块加载失败，重试仍会命中同一次失败，请刷新页面重新载入。';
+    const chunkFailure = isChunkLoadError(error);
+    const heading = this.props.heading ?? (chunkFailure ? '页面加载失败' : `${this.props.label ?? '该面板'}渲染失败`);
+    const hint = chunkFailure
+      ? hasRecentChunkReload()
+        ? '站点刚完成更新或当前网络不稳定，自动刷新后仍未能加载最新代码分块（发布窗口内旧代码分块已失效）。请检查网络后手动刷新以获取最新版。'
+        : '站点可能已发布新版本，发布窗口内旧代码分块已失效或网络中断。请刷新以获取最新版；若仍失败，请检查网络后重试。'
+      : (this.props.hint ??
+        '其他分区仍可正常使用；可重试渲染或切换分区。若代码分块加载失败，重试仍会命中同一次失败，请刷新页面重新载入。');
     return (
       <section className="card empty-state" role="alert" aria-live="assertive">
         <p>
@@ -68,12 +73,33 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         </p>
         <p className="hint">{hint}</p>
         <div className="cluster">
-          <button type="button" className="button button-small" onClick={this.reset}>
-            重试渲染
-          </button>
-          <button type="button" className="button button-small button-quiet" onClick={() => window.location.reload()}>
-            刷新页面
-          </button>
+          {chunkFailure ? (
+            <>
+              <button
+                type="button"
+                className="button button-small button-primary"
+                onClick={() => window.location.reload()}
+              >
+                刷新以获取最新版
+              </button>
+              <button type="button" className="button button-small button-quiet" onClick={this.reset}>
+                重试渲染
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="button button-small" onClick={this.reset}>
+                重试渲染
+              </button>
+              <button
+                type="button"
+                className="button button-small button-quiet"
+                onClick={() => window.location.reload()}
+              >
+                刷新页面
+              </button>
+            </>
+          )}
         </div>
       </section>
     );
