@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
-import { hasGoldbachAdmin } from '@/api/config';
+import { hasGoldbachAdmin, hasPlannerCapability } from '@/api/config';
 import { commands } from '@/api/endpoints';
 import type { ProposalRow, TaskDetail, TaskPolicyBody, TaskPolicyResult } from '@/api/types';
 import { Badge, LeanCode, Modal, useToast } from '@/components/ui';
@@ -15,6 +15,7 @@ export interface ProposalsPolicyTabProps {
   task: TaskDetail;
   proposals: ProposalRow[] | null;
   query: QueryResult<ProposalRow[]>;
+  hasProposalsChannel?: boolean;
   canManage: boolean;
   onJumpNode: (nodeId: string) => void;
   onPolicySaveStarted: (taskId: string) => PolicySaveToken;
@@ -111,6 +112,7 @@ export function ProposalsPolicyTab({
   task,
   proposals,
   query,
+  hasProposalsChannel = true,
   canManage,
   onJumpNode,
   onPolicySaveStarted,
@@ -120,7 +122,9 @@ export function ProposalsPolicyTab({
   const { client, health, isAdmin, bootstrap } = session;
   const canEditMembership = canManageTask(task, session, { changeMembers: true });
   const legacyWorkbench = bootstrap.capabilities === undefined;
-  const supportsProposalReview = legacyWorkbench || (bootstrap.capabilities?.includes('planner') ?? false);
+  const hasPlanner = hasPlannerCapability(bootstrap);
+  const supportsProposalReview = hasPlanner;
+  const canEditPolicy = canManage && hasPlanner;
   const canEditExploration = health?.planner_configures_exploration === true;
   const toast = useToast();
 
@@ -404,7 +408,11 @@ export function ProposalsPolicyTab({
         </div>
 
         {!proposals ? (
-          query.error ? (
+          !hasProposalsChannel ? (
+            <p className="hint" role="status">
+              当前 Host 未启用提案查询能力组（需启用 planner 或 mcp），暂无法在线拉取待审批提案列表。
+            </p>
+          ) : query.error ? (
             <div className="empty-state" role="alert">
               <p>读取待审批提案失败：{errorMessage(query.error)}</p>
               <button type="button" className="button button-small" onClick={query.refresh}>重试</button>
@@ -547,10 +555,15 @@ export function ProposalsPolicyTab({
       <section className="card stack" aria-label="任务策略配置">
         <div className="section-head">
           <h2>任务策略与派发配置</h2>
-          {!canManage ? <Badge tone="muted">只读</Badge> : null}
+          {!canEditPolicy ? <Badge tone="muted">只读</Badge> : null}
         </div>
+        {canManage && !hasPlanner ? (
+          <p className="hint" role="status">
+            当前 Host 未启用 planner 能力组，任务策略配置当前为只读模式。
+          </p>
+        ) : null}
 
-        {canManage ? (
+        {canEditPolicy ? (
           <form className="form-grid" onSubmit={(event) => void savePolicy(event)}>
             <div className="field">
               <label className="field-label" htmlFor="wb-policy-priority">

@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
+import { hasMcpCapability } from '@/api/config';
 import { commands, mcpToolResult } from '@/api/endpoints';
 import type { Json, TaskDetail } from '@/api/types';
 import { Badge, LeanCode, useToast } from '@/components/ui';
@@ -92,10 +93,11 @@ function isMemberOwnedLease(claimedBy: string | null | undefined, memberId: stri
 }
 
 export function DraftVerifyTab({ task, initialNodeId, onNodeChange, onVerified }: DraftVerifyTabProps) {
-  const { client, connected, memberId, roles, rolesReady } = useSession();
+  const { client, connected, memberId, roles, rolesReady, bootstrap } = useSession();
   const toast = useToast();
   const nodes = task.nodes ?? [];
-  const canVerify = connected && rolesReady && !isVerifierOnlyRoles(roles);
+  const hasMcp = hasMcpCapability(bootstrap);
+  const canVerify = connected && rolesReady && !isVerifierOnlyRoles(roles) && hasMcp;
 
   const ownLeasedNodes = useMemo(
     () => nodes.filter((node) => node.status === 'LEASED' && isMemberOwnedLease(node.claimed_by, memberId)),
@@ -308,7 +310,12 @@ export function DraftVerifyTab({ task, initialNodeId, onNodeChange, onVerified }
           </div>
         </div>
 
-        {!canVerify ? (
+        {!hasMcp ? (
+          <div className="wb-callout" role="status">
+            <strong>当前 Host 未启用 MCP 写通道（mcp 能力组）</strong>
+            <p className="hint">暂不可在工作台认领节点或提交远程 Lean 草稿验证。</p>
+          </div>
+        ) : !canVerify ? (
           <div className="wb-callout">
             <strong>需要成员身份方可调用草稿验证</strong>
             <p className="hint">请使用 Prover、Planner 或管理员账号登录后使用远程 Lean 编译草稿校验。</p>
