@@ -35,7 +35,12 @@ jobs:
     if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     environment: staging
+    env:
+      STAGING_URL: ${{ vars.STAGING_URL }}
     steps:
+      - name: Require staging URL
+        run: |
+          : "${STAGING_URL:?Configure STAGING_URL in the staging environment}"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -46,9 +51,7 @@ jobs:
       - name: Build static artifacts
         run: npm run build
       - name: Check backend public rankings privacy before upload
-        env:
-          STAGING_URL: ${{ vars.STAGING_URL }}
-        run: npm run check:public-rankings -- "${STAGING_URL:-https://proofmesh.dwknowledge.cloud}"
+        run: npm run check:public-rankings -- "$STAGING_URL"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ProofMesh-org/proofmesh-client
@@ -97,11 +100,9 @@ jobs:
             "${GITHUB_SHA}"
 
       - name: External frontend & backend health check
-        env:
-          STAGING_URL: ${{ vars.STAGING_URL }}
         run: |
           set -euo pipefail
-          base="${STAGING_URL:-https://proofmesh.dwknowledge.cloud}"
+          base="$STAGING_URL"
           base="${base%/}"
           for file in install.sh{,.sha256} install.ps1{,.sha256} client.pyz{,.sha256} client-bundle.json{,.sha256}; do
             curl -fsS --compressed --max-time 30 "$base/client/v3/$file" | cmp - "dist/client/v3/$file"
