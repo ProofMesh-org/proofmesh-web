@@ -11,6 +11,7 @@ import { InstallCommand } from '@/components/InstallCommand';
 import { CommunityQr } from '@/features/join/CommunityQr';
 import { ArrowIcon, ProofMeshMark } from '@/components/icons';
 import { OnlineBadge } from '@/components/OnlineBadge';
+import { WelcomeBanner } from '@/features/welcome/WelcomeBanner';
 import {
   PLATFORMS,
   detectPlatform,
@@ -65,6 +66,7 @@ export function HomePage() {
             用户反馈
           </a>
         </div>
+        <WelcomeBanner />
       </section>
 
       <div className="home-grid">

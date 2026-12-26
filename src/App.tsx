@@ -18,25 +18,26 @@
  * /#invite…, /#admin) redirect seamlessly to their canonical routes.
  */
 
-import { Suspense, lazy, useEffect, useLayoutEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   createBrowserRouter,
   createRoutesFromElements,
   RouterProvider,
+  Link,
   Navigate,
   Outlet,
   Route,
   useLocation,
+  useNavigationType,
   useNavigate,
   useParams,
 } from 'react-router-dom';
 import { basePath, relocateBareAuthCallback } from '@/core/base';
-import { useSiteNotices } from '@/core/notices';
+import { activeNoticeQueue, useNoticeState, useSiteNotices } from '@/core/notices';
 import { SessionProvider, useSession } from '@/core/session';
 import { SiteHeader } from '@/components/SiteHeader';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ConfirmProvider, SiteNoticeBar, ToastProvider } from '@/components/ui';
-import { WelcomeBanner } from '@/features/welcome/WelcomeBanner';
 import { HomePage } from '@/pages/HomePage';
 
 const loadMonitorPage = () => import('@/pages/MonitorPage');
@@ -126,19 +127,94 @@ function RouteOutlet() {
   );
 }
 
+/** Route changes behave like a real navigation: a push starts at the top and
+ *  hands focus to the main landmark, while history pops return to the recorded
+ *  scroll position. Query-only changes (tabs/filters) deliberately do neither. */
+function RouteNavigationEffect() {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const positions = useRef(new Map<string, number>());
+  const pathRef = useRef(location.pathname);
+
+  useEffect(() => {
+    const previous = window.history.scrollRestoration;
+    window.history.scrollRestoration = 'manual';
+    return () => {
+      window.history.scrollRestoration = previous;
+    };
+  }, []);
+
+  useEffect(() => {
+    // Only the scroll event records the position: reading `window.scrollY` in the
+    // cleanup would capture the next (possibly shorter) page's clamped offset and
+    // overwrite the position saved for this history entry.
+    const save = () => positions.current.set(location.key, window.scrollY);
+    window.addEventListener('scroll', save, { passive: true });
+    return () => window.removeEventListener('scroll', save);
+  }, [location.key]);
+
+  useEffect(() => {
+    if (pathRef.current === location.pathname) return;
+    pathRef.current = location.pathname;
+    if (navigationType === 'POP') {
+      const saved = positions.current.get(location.key) ?? 0;
+      if (saved <= 0) {
+        window.requestAnimationFrame(() => window.scrollTo(0, 0));
+        return;
+      }
+      // Lazy routes may still be mounting (skeleton shorter than `saved`), so keep
+      // re-applying the saved offset until the restored content is tall enough,
+      // and stop as soon as the visitor starts scrolling themselves.
+      let cancelled = false;
+      let frame = 0;
+      const attempt = () => {
+        if (cancelled) return;
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        if (maxScroll >= saved) {
+          window.scrollTo(0, saved);
+          if (Math.abs(window.scrollY - saved) <= 1) return;
+        }
+        frame = window.requestAnimationFrame(attempt);
+      };
+      frame = window.requestAnimationFrame(attempt);
+      const cancel = () => {
+        cancelled = true;
+      };
+      const timeout = window.setTimeout(cancel, 3000);
+      window.addEventListener('wheel', cancel, { passive: true, once: true });
+      window.addEventListener('touchstart', cancel, { passive: true, once: true });
+      window.addEventListener('keydown', cancel, { once: true });
+      return () => {
+        cancelled = true;
+        window.cancelAnimationFrame(frame);
+        window.clearTimeout(timeout);
+        window.removeEventListener('wheel', cancel);
+        window.removeEventListener('touchstart', cancel);
+        window.removeEventListener('keydown', cancel);
+      };
+    }
+    window.scrollTo(0, 0);
+    document.getElementById('content')?.focus({ preventScroll: true });
+  }, [location.key, location.pathname, navigationType]);
+
+  return null;
+}
+
 function Layout() {
   const { bootstrap, githubLogoutFailed } = useSession();
   const notices = useSiteNotices();
+  const noticeState = useNoticeState();
+  const unreadNoticeCount = activeNoticeQueue(notices, noticeState).length;
   return (
     <div className="shell">
+      <RouteNavigationEffect />
       <a className="skip-link" href="#content">
         跳到正文
       </a>
-      <SiteHeader onPrefetchRoute={prefetchRoute} />
+      <SiteHeader noticeCount={unreadNoticeCount} onPrefetchRoute={prefetchRoute} />
       {githubLogoutFailed && bootstrap.github_username ? (
         <p role="alert" className="notice">未能确认退出登录，请重试。当前账号可能仍处于登录状态。</p>
       ) : null}
-      <WelcomeBanner />
       <SiteNoticeBar notices={notices} />
       <main id="content" tabIndex={-1}>
         <RouteOutlet />
@@ -201,6 +277,26 @@ function Home() {
   return legacyTarget ? null : <HomePage />;
 }
 
+function NotFoundPage() {
+  useEffect(() => {
+    document.title = '页面不存在 · ProofMesh';
+  }, []);
+  return (
+    <div className="stack">
+      <div className="page-head">
+        <h1>页面不存在</h1>
+      </div>
+      <section className="card empty-state">
+        <p>这个地址不存在，可能已迁移或拼写有误。</p>
+        <div className="actions">
+          <Link className="button button-small button-primary" to="/">返回首页</Link>
+          <Link className="button button-small button-quiet" to="/monitor">查看监控</Link>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function TaskAliasRedirect() {
   const { taskId } = useParams<{ taskId?: string }>();
   if (!taskId) return <Navigate to="/workbench" replace />;
@@ -244,7 +340,7 @@ function createAppRouter() {
           <Route path="admin" element={<AdminPage />} />
           <Route path="live" element={<Navigate to="/monitor" replace />} />
           <Route path="status" element={<Navigate to="/monitor" replace />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<NotFoundPage />} />
         </Route>
       </>
   ), { basename: basePath() || '/' });

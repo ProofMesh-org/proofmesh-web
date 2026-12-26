@@ -76,6 +76,9 @@ describe('route resilience during a deployment window', () => {
     expect(await screen.findByRole('heading', { name: '站点公告' })).toBeInTheDocument();
     await waitFor(() => expect(document.title).toBe('站点公告 · ProofMesh'));
     expect(screen.queryByRole('heading', { name: '集群监控' })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('navigation', { name: '主导航' }).querySelector('[aria-current="page"]'),
+    ).toHaveTextContent('公告');
   });
 
   it('renders a recoverable card when a lazy route chunk cannot be loaded', async () => {

@@ -18,16 +18,16 @@ afterEach(() => {
 });
 
 describe('新手指南', () => {
-  it('首次进入显示提示，关闭后重访保持隐藏，仍可从顶栏帮助打开指南', async () => {
+  it('首次进入首页显示提示，关闭后重访保持隐藏，仍可从顶栏帮助打开指南', async () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
-    visit('/#invite?code=example');
-    const banner = screen.getByRole('complementary', { name: '首次使用提示' });
+    visit('/');
+    const banner = screen.getByRole('note', { name: '首次使用提示' });
     expect(within(banner).getByRole('link', { name: '查看新手指南' })).toHaveAttribute('href', '/welcome');
     fireEvent.click(within(banner).getByRole('button', { name: '关闭新手指南提示' }));
     expect(banner).not.toBeInTheDocument();
 
     visit('/join');
-    expect(screen.queryByRole('complementary', { name: '首次使用提示' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('note', { name: '首次使用提示' })).not.toBeInTheDocument();
     const help = screen.getByRole('link', { name: '帮助：新手指南' });
     visit(help.getAttribute('href')!);
     expect(await screen.findByRole('heading', { level: 1, name: '新手指南' })).toBeVisible();
@@ -78,7 +78,7 @@ describe('新手指南', () => {
     }
   });
 
-  it('两个指南入口都在新标签页打开，不带走接入页已选的成员角色', async () => {
+  it('首页提示和顶栏帮助都在新标签页打开指南，接入页仍保留已选角色', async () => {
     mockHost({
       '/api/web/bootstrap': { body: { github_enabled: false } },
     });
@@ -86,13 +86,16 @@ describe('新手指南', () => {
     const planner = await screen.findByLabelText(/Planner/);
     fireEvent.click(planner);
     await waitFor(() => expect(planner).toBeChecked());
-    for (const name of ['查看新手指南', '帮助：新手指南']) {
-      const link = screen.getByRole('link', { name });
-      expect(link).toHaveAttribute('href', '/welcome');
-      expect(link).toHaveAttribute('target', '_blank');
-      expect(link).toHaveAttribute('rel', 'noreferrer');
-    }
-    expect(planner).toBeChecked();
+    const help = screen.getByRole('link', { name: '帮助：新手指南' });
+    expect(help).toHaveAttribute('href', '/welcome');
+    expect(help).toHaveAttribute('target', '_blank');
+    expect(help).toHaveAttribute('rel', 'noreferrer');
+
+    visit('/');
+    const bannerLink = await screen.findByRole('link', { name: '查看新手指南' });
+    expect(bannerLink).toHaveAttribute('href', '/welcome');
+    expect(bannerLink).toHaveAttribute('target', '_blank');
+    expect(bannerLink).toHaveAttribute('rel', 'noreferrer');
   });
 
   it('浏览器禁用存储时本次仍可关闭提示', async () => {
@@ -100,8 +103,8 @@ describe('新手指南', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('Storage disabled');
     });
-    visit('/join');
+    visit('/');
     fireEvent.click(screen.getByRole('button', { name: '关闭新手指南提示' }));
-    expect(screen.queryByRole('complementary', { name: '首次使用提示' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('note', { name: '首次使用提示' })).not.toBeInTheDocument();
   });
 });

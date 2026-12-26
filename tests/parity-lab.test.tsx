@@ -47,6 +47,7 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
     window.__PROOFMESH_CONFIG__ = { bootstrap: anonymousBootstrap };
     mockHost({
       '/api/site-notices': { body: { notices: [] } },
+      'GET /api/v4/projects': { body: { items: [], next_after: null } },
       [`GET /api/v4/projects/${PARITY_LAB_PROJECT_ID}`]: {
         status: 404,
         body: { error: 'project_resource_not_found' },

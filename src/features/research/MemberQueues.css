@@ -14,7 +14,7 @@
 .member-summary h2,
 .member-queue h2 {
   margin: 0;
-  font-size: 19px;
+  font-size: var(--fs-lg);
   font-weight: 650;
   letter-spacing: normal;
   color: var(--text);
@@ -22,14 +22,14 @@
 
 .member-summary h3 {
   margin: 14px 0 6px;
-  font-size: 14px;
+  font-size: var(--fs-body);
 }
 
 .member-summary p,
 .member-queue p {
   margin: 3px 0;
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
 }
 
 .member-summary ul,
@@ -50,7 +50,7 @@
   background: var(--accent-soft);
   border-radius: var(--radius-sm);
   color: var(--accent-text);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .member-queue header {
@@ -95,7 +95,7 @@
 .member-queue footer span {
   margin-right: auto;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 @media (max-width: 850px) {

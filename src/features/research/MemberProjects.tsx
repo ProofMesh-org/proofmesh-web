@@ -143,6 +143,8 @@ function ProjectListDirectory() {
   });
   const next = query.data?.next_after;
   const canCreate = canCreateProject(session);
+  const parityLabInPage = query.data?.items.some((project) => project.project_id === PARITY_LAB_PROJECT_ID) ?? false;
+  const showParityLabEntry = !after && Boolean(query.data) && !parityLabInPage;
 
   return (
     <div className="section">
@@ -153,17 +155,13 @@ function ProjectListDirectory() {
             公开项目对匿名访客与未绑定 GitHub 账号开放只读浏览；私有项目仅其成员可见。写操作仅限项目内具名成员。
           </p>
         </div>
-        <div className="cluster">
-          {canCreate ? (
+        {canCreate ? (
+          <div className="cluster">
             <button type="button" className="button button-small button-primary" onClick={() => setCreateOpen(true)}>
               新建项目
             </button>
-          ) : null}
-          <Link className="button button-small" to={`/projects/${PARITY_LAB_PROJECT_ID}`}>
-            {PARITY_LAB_NAV_LABEL}
-          </Link>
-          <Link className="button button-small" to="/workbench">工作台</Link>
-        </div>
+          </div>
+        ) : null}
       </div>
       <ProjectAccessNotice />
       {notice ? <p role="status" className="hint">{notice}</p> : null}
@@ -186,6 +184,19 @@ function ProjectListDirectory() {
             </section>
           )}
           <div className="stack" data-gap="sm">
+            {showParityLabEntry ? (
+              <article className="card" aria-label="Parity-Lab 1218 固定研究台入口">
+                <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <h2>
+                    <Link to={`/projects/${PARITY_LAB_PROJECT_ID}`}>{PARITY_LAB_TITLE}</Link>
+                  </h2>
+                  <Badge tone="muted">固定研究台</Badge>
+                </div>
+                <p className="hint">
+                  尚未出现在项目目录时，从这里进入启动与检查；初始化后会作为普通项目出现在列表中。
+                </p>
+              </article>
+            ) : null}
             {query.data.items.map((project) => (
               <article className="card member-project-card" key={project.project_id}>
                 <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>

@@ -11,3 +11,10 @@ import { configure } from '@testing-library/dom';
  * chains keep every assertion instead of masking them with a retry.
  */
 configure({ asyncUtilTimeout: 5000 });
+
+// jsdom does not implement scrolling; the route-navigation manager invokes
+// window.scrollTo after pathname changes. Keep that behavior observable without
+// emitting "Not implemented" noise from every SPA navigation test.
+if (typeof window !== 'undefined') {
+  window.scrollTo = (() => undefined) as typeof window.scrollTo;
+}

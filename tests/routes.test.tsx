@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App, { resolveLegacyHash } from '../src/App';
+import { writeStoredToken } from '../src/core/session';
 import { mockHost, sampleSnapshot, type Route } from './helpers';
 
 function host(extra: Record<string, Route> = {}) {
@@ -120,11 +121,12 @@ describe('routes', () => {
     admin.unmount();
   });
 
-  it('lands unknown paths and non-console fragments on the home page', async () => {
+  it('shows a real not-found page for unknown paths and still lands non-console fragments on home', async () => {
     host();
     const unknown = renderAt('/does-not-exist');
-    expect(await screen.findByRole('heading', { level: 1, name: 'ProofMesh' })).toBeInTheDocument();
-    await waitFor(() => expect(location.pathname).toBe('/'));
+    expect(await screen.findByRole('heading', { level: 1, name: '页面不存在' })).toBeInTheDocument();
+    expect(location.pathname).toBe('/does-not-exist');
+    expect(screen.getByRole('link', { name: '返回首页' })).toHaveAttribute('href', '/');
     unknown.unmount();
 
     host();
@@ -133,7 +135,7 @@ describe('routes', () => {
     expect(location.pathname).toBe('/');
   });
 
-  it('shows the ordered main navigation without 管理 for anonymous or non-admin users', async () => {
+  it('shows a stable, grouped main navigation for anonymous or non-admin users', async () => {
     host({
       'GET /api/web/bootstrap': {
         body: {
@@ -159,6 +161,8 @@ describe('routes', () => {
     ]);
     expect(nav.querySelector('[aria-current="page"]')).toHaveTextContent('监控');
     expect(within(nav).queryByRole('link', { name: '管理' })).not.toBeInTheDocument();
+    expect(within(nav).getByRole('link', { name: '公告' })).toHaveAttribute('href', '/notices');
+    expect(screen.queryByRole('link', { name: '管理' })).not.toBeInTheDocument();
     await screen.findByText('2,251');
   });
 
@@ -176,7 +180,20 @@ describe('routes', () => {
     expect(location.pathname).toBe('/projects');
   });
 
-  it('shows the 管理 link in main navigation only when session.isAdmin is true', async () => {
+  it('scrolls to the top and focuses the main landmark when navigating to another pathname', async () => {
+    host();
+    renderAt('/monitor');
+    expect(await screen.findByRole('heading', { level: 1, name: '集群监控' })).toBeInTheDocument();
+    const scrollTo = vi.spyOn(window, 'scrollTo');
+    const nav = screen.getByRole('navigation', { name: '主导航' });
+    fireEvent.click(within(nav).getByRole('link', { name: '研究项目' }));
+
+    expect(await screen.findByRole('heading', { name: '研究项目' })).toBeInTheDocument();
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(0, 0));
+    expect(document.activeElement).toBe(document.getElementById('content'));
+  });
+
+  it('shows 管理 back in the original main-navigation position only for admins', async () => {
     mockHost({
       'GET /api/web/bootstrap': {
         body: {
@@ -214,6 +231,19 @@ describe('routes', () => {
       '管理',
     ]);
     expect(adminLink).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('highlights the account capsule on personal-center pages without inventing a primary tab', async () => {
+    writeStoredToken('tok-admin');
+    host({
+      '/api/health': { body: { ok: true, role: 'admin', roles: ['admin', 'planner'], member_id: 'ada' } },
+    });
+    renderAt('/account');
+
+    const accountLink = await screen.findByRole('link', { name: 'ada' });
+    expect(accountLink).toHaveAttribute('aria-current', 'page');
+    expect(accountLink.closest('.account-chip')).toHaveClass('is-current');
+    expect(screen.getByRole('navigation', { name: '主导航' }).querySelector('[aria-current="page"]')).toBeNull();
   });
 
   it('renders a footer that only carries the Host version badge (web#77 follow-up)', async () => {
@@ -263,6 +293,43 @@ describe('routes', () => {
     );
   });
 
+  it('removes a viewed notice from the unread count and from the top stack', async () => {
+    host({
+      '/api/site-notices': {
+        body: {
+          notices: [
+            { id: 11, body: '需要查看的公告', level: 'warning', public: true, created_at: 1797000000 },
+            { id: 12, body: '下一条未读公告', level: 'info', public: true, created_at: 1797000100 },
+          ],
+        },
+      },
+    });
+    renderAt('/monitor');
+    expect(await screen.findByRole('link', { name: '公告，2 条未读' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: /查看公告详情：需要查看的公告/ }));
+    expect(await screen.findByRole('heading', { level: 1, name: '站点公告' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: '公告，1 条未读' })).toBeInTheDocument();
+  });
+
+  it('closes the front notice, decrements the unread count, and pulls the next unread notice forward', async () => {
+    host({
+      '/api/site-notices': {
+        body: {
+          notices: [
+            { id: 21, body: '第一条关闭对象', level: 'warning', public: true, created_at: 1797000000 },
+            { id: 22, body: '第二条补位公告', level: 'info', public: true, created_at: 1797000001 },
+          ],
+        },
+      },
+    });
+    renderAt('/monitor');
+    expect(await screen.findByRole('link', { name: '公告，2 条未读' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '关闭公告：第一条关闭对象' }));
+    expect(await screen.findByRole('link', { name: '公告，1 条未读' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '查看公告详情：第二条补位公告' })).toBeInTheDocument();
+    expect(screen.queryByText('第一条关闭对象')).not.toBeInTheDocument();
+  });
+
   it('lists notices newest-first on /notices and links each row to its detail page', async () => {
     host({
       '/api/site-notices': {
@@ -284,7 +351,8 @@ describe('routes', () => {
       '旧公告',
     ]);
     expect(rows.map((row) => row.getAttribute('href'))).toEqual(['/notices/3', '/notices/2', '/notices/1']);
-    expect(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '公告' })).toHaveAttribute(
+    expect(screen.queryByRole('region', { name: '站点公告' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '公告，3 条未读' })).toHaveAttribute(
       'aria-current',
       'page',
     );
@@ -310,6 +378,7 @@ describe('routes', () => {
     renderAt('/notices/9');
     expect(await screen.findByRole('alert')).toHaveTextContent('暂时无法读取公告：notice store unavailable');
     expect(screen.queryByText(/这条公告不存在/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '返回公告列表' })).toHaveAttribute('href', '/notices');
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
     expect(await screen.findByText('维护窗口已恢复')).toBeInTheDocument();
     expect(attempts).toBeGreaterThanOrEqual(3);

@@ -79,7 +79,9 @@ export function MonitorPage() {
     <div className="monitor">
       <div className="page-head">
         <h1>集群监控</h1>
-        <SyncStatus query={activeQuery} />
+        <div className="page-head-actions">
+          <SyncStatus query={activeQuery} />
+        </div>
       </div>
 
       {data?.maintenance ? (
