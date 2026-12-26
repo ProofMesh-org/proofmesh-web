@@ -18,6 +18,15 @@ import type {
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { formatInteger } from '@/core/format';
 import { EMPTY_VERIFIER_POOL_HINT } from '@/core/verifierPool';
+import {
+  formatCapacityReason,
+  formatDegradedReason,
+  formatWorkerStatusLabel,
+  isWorkerCooling,
+  isWorkerDegraded,
+  resolveTrustedDispatchBadge,
+  resolveWorkerHealthBadge,
+} from '@/core/verifierStatus';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import {
@@ -27,8 +36,15 @@ import {
   workerSelfcheckSummary,
 } from './utils';
 
-interface MergedWorker {
+export interface MergedWorker {
+  ready?: boolean;
   trusted_dispatch?: boolean;
+  available_slots?: number;
+  available_trusted_slots?: number;
+  available_draft_slots?: number;
+  capacity_reason: string | null;
+  capacity_expires_at: number | null;
+  degraded_reason: string | null;
   verification_checks?: number;
   environment_faults?: number;
   canary_passed?: number;
@@ -55,7 +71,24 @@ interface MergedWorker {
   hardware?: WorkerHardware | null;
 }
 
-function mergeWorkers(poolWorkers: PoolWorker[] | undefined, adminWorkers: AdminWorker[] | undefined): MergedWorker[] {
+function mergeHealthStatus(
+  quarantined: boolean,
+  status: string,
+  adminHealth: string | null | undefined,
+  poolHealth: string | null | undefined,
+): string | null {
+  if (quarantined) return 'QUARANTINED';
+  const admin = adminHealth?.trim() || null;
+  const pool = poolHealth?.trim() || null;
+  if (admin && admin.toUpperCase() !== 'HEALTHY') return admin;
+  if (pool && pool.toUpperCase() !== 'HEALTHY') return pool;
+  return admin ?? pool ?? (status === 'ONLINE' ? 'HEALTHY' : status);
+}
+
+export function mergeWorkers(
+  poolWorkers: PoolWorker[] | undefined,
+  adminWorkers: AdminWorker[] | undefined,
+): MergedWorker[] {
   const byId = new Map<string, MergedWorker>();
   const adminById = new Map<string, AdminWorker>();
   for (const w of adminWorkers ?? []) {
@@ -69,8 +102,12 @@ function mergeWorkers(poolWorkers: PoolWorker[] | undefined, adminWorkers: Admin
       member_id: w.member_id ?? null,
       active_jobs: w.active_jobs ?? 0,
       max_concurrency: w.max_concurrency ?? 0,
+      available_slots: w.available_slots ?? undefined,
+      available_trusted_slots: w.available_trusted_slots ?? undefined,
+      available_draft_slots: w.available_draft_slots ?? undefined,
       jobs_completed: 0,
       jobs_failed: 0,
+      ready: w.ready ?? undefined,
       trusted: Boolean(w.trusted),
       trusted_dispatch: w.trusted_dispatch,
       verification_checks: w.verification_checks,
@@ -86,21 +123,33 @@ function mergeWorkers(poolWorkers: PoolWorker[] | undefined, adminWorkers: Admin
       cooldown_reason: w.cooldown_reason ?? null,
       last_selfcheck: w.last_selfcheck ?? null,
       probe_pending: Boolean(w.probe_pending),
+      capacity_reason: w.capacity_reason ?? null,
+      capacity_expires_at: w.capacity_expires_at ?? null,
+      degraded_reason: w.degraded_reason ?? null,
     });
   }
   for (const w of poolWorkers ?? []) {
     const existing = byId.get(w.worker_id);
     const adminRaw = adminById.get(w.worker_id);
     const quarantined = Boolean(
-      w.quarantined || w.status === 'QUARANTINED' || existing?.quarantined || existing?.status === 'QUARANTINED',
+      w.quarantined ||
+        w.status === 'QUARANTINED' ||
+        w.health_status === 'QUARANTINED' ||
+        existing?.quarantined ||
+        existing?.status === 'QUARANTINED' ||
+        existing?.health_status === 'QUARANTINED',
     );
     const status = quarantined
       ? 'QUARANTINED'
-      : existing?.status && existing.status !== 'UNKNOWN'
+      : existing?.status && existing.status !== 'UNKNOWN' && existing.status !== 'ONLINE'
         ? existing.status
-        : w.status;
+        : (w.status || existing?.status || 'UNKNOWN');
     const trusted = !quarantined && (adminRaw?.trusted ?? w.trusted ?? false);
-    const trusted_dispatch = quarantined ? false : (existing?.trusted_dispatch ?? w.trusted_dispatch);
+    const trusted_dispatch = quarantined
+      ? false
+      : existing?.trusted_dispatch === false || w.trusted_dispatch === false
+        ? false
+        : (existing?.trusted_dispatch ?? w.trusted_dispatch);
     byId.set(w.worker_id, {
       worker_id: w.worker_id,
       display_name: w.display_name === undefined
@@ -111,8 +160,12 @@ function mergeWorkers(poolWorkers: PoolWorker[] | undefined, adminWorkers: Admin
       member_id: w.member_id ?? existing?.member_id ?? null,
       active_jobs: w.active_jobs,
       max_concurrency: w.max_concurrency,
+      available_slots: w.available_slots ?? adminRaw?.available_slots ?? undefined,
+      available_trusted_slots: w.available_trusted_slots ?? adminRaw?.available_trusted_slots ?? undefined,
+      available_draft_slots: w.available_draft_slots ?? adminRaw?.available_draft_slots ?? undefined,
       jobs_completed: w.jobs_completed,
       jobs_failed: w.jobs_failed,
+      ready: w.ready ?? adminRaw?.ready ?? undefined,
       trusted,
       trusted_dispatch,
       verification_checks: existing?.verification_checks ?? w.verification_checks,
@@ -123,23 +176,18 @@ function mergeWorkers(poolWorkers: PoolWorker[] | undefined, adminWorkers: Admin
       quarantine_reason: existing?.quarantine_reason ?? w.quarantine_reason ?? null,
       sharedDrafts: w.capabilities?.participant_shared_drafts ?? existing?.sharedDrafts ?? false,
       worker_version: w.worker_version ?? existing?.worker_version ?? null,
-      health_status: quarantined
-        ? 'QUARANTINED'
-        : (existing?.health_status ?? (status === 'ONLINE' ? 'HEALTHY' : status)),
-      cooldown_until: existing?.cooldown_until ?? null,
-      cooldown_reason: existing?.cooldown_reason ?? null,
-      last_selfcheck: existing?.last_selfcheck ?? null,
-      probe_pending: existing?.probe_pending ?? false,
+      health_status: mergeHealthStatus(quarantined, status, adminRaw?.health_status, w.health_status),
+      cooldown_until: w.cooldown_until ?? existing?.cooldown_until ?? null,
+      cooldown_reason: w.cooldown_reason ?? existing?.cooldown_reason ?? null,
+      last_selfcheck: w.last_selfcheck ?? existing?.last_selfcheck ?? null,
+      probe_pending: w.probe_pending ?? adminRaw?.probe_pending ?? false,
+      capacity_reason: w.capacity_reason ?? existing?.capacity_reason ?? null,
+      capacity_expires_at: w.capacity_expires_at ?? existing?.capacity_expires_at ?? null,
+      degraded_reason: w.degraded_reason ?? existing?.degraded_reason ?? null,
       hardware: w.hardware,
     });
   }
   return [...byId.values()];
-}
-
-function isCooling(worker: MergedWorker): boolean {
-  if (worker.health_status === 'COOLDOWN' && worker.cooldown_reason !== 'PRINCIPAL') return true;
-  if (typeof worker.cooldown_until === 'number' && worker.cooldown_until * 1000 > Date.now()) return true;
-  return false;
 }
 
 export interface VerifiersTabProps {
@@ -173,14 +221,16 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
       sortValue: (row) => row.display_name?.trim() || row.worker_id || '—',
       render: (row) => {
         const online = row.status === 'ONLINE';
-        const cooling = isCooling(row);
+        const cooling = isWorkerCooling(row);
+        const degraded = isWorkerDegraded(row);
         return (
           <div>
             <span className="admin-status-id">
               <span
                 className="admin-dot"
-                data-online={online && !cooling ? 'true' : undefined}
+                data-online={online && !cooling && !degraded ? 'true' : undefined}
                 data-cooldown={cooling ? 'true' : undefined}
+                data-degraded={degraded ? 'true' : undefined}
                 aria-hidden="true"
               />
               <bdi dir="auto">{row.display_name || row.worker_id}</bdi>
@@ -195,23 +245,26 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
       key: 'status',
       header: '状态',
       sortValue: (row) => row.status,
-      render: (row) => (
-        <div className="admin-badge-list">
-          {row.quarantined ? (
-            <Badge tone="pit">已熔断隔离</Badge>
-          ) : (
-            <Badge tone={row.status === 'ONLINE' ? 'flesh' : 'muted'}>
-              {row.status === 'ONLINE' ? '在线' : row.status === 'STALE' ? '陈旧' : row.status}
-            </Badge>
-          )}
-          <Badge tone={row.trusted ? 'skin' : 'muted'}>{row.trusted ? '可信' : row.sharedDrafts ? '共享草稿' : '草稿'}</Badge>
-          {!row.quarantined && row.trusted && row.trusted_dispatch != null && (
-            <Badge tone={row.trusted_dispatch ? 'flesh' : 'muted'}>
-              {row.trusted_dispatch ? '可接正式 L1' : row.probe_pending ? '等待自检' : '暂停正式接单'}
-            </Badge>
-          )}
-        </div>
-      ),
+      render: (row) => {
+        const dispatchBadge = resolveTrustedDispatchBadge(row);
+        return (
+          <div className="admin-badge-list">
+            {row.quarantined ? (
+              <Badge tone="pit">已熔断隔离</Badge>
+            ) : (
+              <Badge tone={row.status === 'ONLINE' ? 'flesh' : 'muted'}>
+                {formatWorkerStatusLabel(row.status, 'admin')}
+              </Badge>
+            )}
+            <Badge tone={row.trusted ? 'skin' : 'muted'}>{row.trusted ? '可信' : row.sharedDrafts ? '共享草稿' : '草稿'}</Badge>
+            {dispatchBadge && (
+              <Badge tone={dispatchBadge.tone} title={dispatchBadge.title}>
+                {dispatchBadge.label}
+              </Badge>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'version',
@@ -257,7 +310,10 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
       key: 'cooldown',
       header: '冷静期 / 健康',
       render: (row) => {
-        const cooling = isCooling(row);
+        const cooling = isWorkerCooling(row);
+        const healthBadge = resolveWorkerHealthBadge(row);
+        const degradedNote = formatDegradedReason(row.degraded_reason);
+        const capacityNote = row.status === 'ONLINE' ? formatCapacityReason(row.capacity_reason, row.active_jobs) : null;
         return (
           <div className="admin-cell-wrap">
             {row.quarantined ? (
@@ -267,15 +323,26 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
               </>
             ) : (
               <>
-                <Badge tone={cooling ? 'pit' : row.status === 'ONLINE' ? 'flesh' : 'muted'}>
-                  {cooling ? '冷静中' : row.health_status ?? '正常'}
-                </Badge>
+                <Badge tone={healthBadge.tone}>{healthBadge.label}</Badge>
                 {cooling && row.cooldown_until ? (
                   <span className="admin-cell-sub">
                     至 {formatTimestamp(row.cooldown_until)}
                     {row.cooldown_reason ? ` · ${row.cooldown_reason}` : ''}
                   </span>
-                ) : row.last_selfcheck || row.probe_pending ? (
+                ) : cooling && row.cooldown_reason ? (
+                  <span className="admin-cell-sub">原因：{row.cooldown_reason}</span>
+                ) : null}
+                {degradedNote ? (
+                  <span className="admin-cell-sub" title={row.degraded_reason ?? undefined}>
+                    {degradedNote}
+                  </span>
+                ) : null}
+                {capacityNote ? (
+                  <span className="admin-cell-sub" title={row.capacity_reason ?? undefined}>
+                    {capacityNote}
+                  </span>
+                ) : null}
+                {!cooling && (row.last_selfcheck || row.probe_pending) ? (
                   <span className="admin-cell-sub">{workerSelfcheckSummary(row.last_selfcheck, row.probe_pending)}</span>
                 ) : null}
               </>
@@ -289,7 +356,8 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
   const jobs = verifiersQuery.data?.jobs ?? {};
   const onlineCount = verifiersQuery.data?.online_workers ?? workers.filter((w) => w.status === 'ONLINE').length;
   const totalCount = verifiersQuery.data?.total_workers ?? workers.length;
-  const coolingCount = workers.filter((w) => isCooling(w)).length;
+  const coolingCount = workers.filter((w) => isWorkerCooling(w)).length;
+  const degradedCount = workers.filter((w) => isWorkerDegraded(w)).length;
 
   return (
     <div className="admin-panel">
@@ -310,7 +378,12 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
               <span className="stat-value">
                 {totalCount > 0 ? `${formatInteger(onlineCount)} / ${formatInteger(totalCount)}` : '—'}
               </span>
-              {totalCount > 0 && <small>冷静期 {formatInteger(coolingCount)} 个</small>}
+              {totalCount > 0 && (
+                <small>
+                  冷静期 {formatInteger(coolingCount)} 个
+                  {degradedCount > 0 ? ` · 降级 ${formatInteger(degradedCount)} 个` : ''}
+                </small>
+              )}
             </dd>
           </div>
           <div className="stat">
@@ -350,7 +423,9 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
               label="已登记验证节点"
               searchable
               searchPlaceholder="按节点名或成员筛选…"
-              searchText={(row) => `${row.display_name ?? ''} ${row.worker_id} ${row.member_id ?? ''} ${row.status} ${row.backend}`}
+              searchText={(row) =>
+                `${row.display_name ?? ''} ${row.worker_id} ${row.member_id ?? ''} ${row.status} ${row.health_status ?? ''} ${row.capacity_reason ?? ''} ${row.degraded_reason ?? ''} ${row.backend}`
+              }
               loading={verifiersQuery.loading && !verifiersQuery.data && workers.length === 0}
               empty={workers.length === 0 ? EMPTY_VERIFIER_POOL_HINT : undefined}
               pageSize={20}
