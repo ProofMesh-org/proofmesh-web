@@ -158,6 +158,7 @@ describe('bootstrap & public reads', () => {
       'github_username',
       'github_bound',
       'installer_origin',
+      'installer_channel',
       'remote_verifier',
       'tokenless_workbench',
       'metacognition',

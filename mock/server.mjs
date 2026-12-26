@@ -1351,6 +1351,7 @@ function getBootstrap(ctx) {
     github_username: MOCK_GITHUB_MODE === 'enabled' && cookieAuthed ? STATE.account.login : null,
     github_bound: MOCK_GITHUB_MODE === 'enabled' && cookieAuthed ? Boolean(STATE.account.member_id) : false,
     installer_origin: null,
+    installer_channel: null,
     remote_verifier: true,
     tokenless_workbench: MOCK_TOKENLESS_WORKBENCH,
     metacognition: true,
