@@ -1392,6 +1392,41 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     expect(screen.getByLabelText(/内容/)).toHaveValue('未发表');
   });
 
+  it('reloads the latest notes when a history post finishes after returning to latest', async () => {
+    writeStoredToken('tok-prover');
+    const template = makeDeepTaskDetail().recent_notes![0];
+    const notes = [{ ...template, note_id: 2, content: '发布前的最新记录' }];
+    const { calls } = mockHost(authRoutes('prover', {
+      'GET /api/tasks/L-deep-tree-069/notes?limit=50': () => ({ body: { notes } }),
+      'GET /api/tasks/L-deep-tree-069/notes?limit=50&since_id=0': {
+        body: { notes: [{ ...template, note_id: 1, content: '历史记录' }] },
+      },
+    }));
+    let finishPost!: () => void;
+    const post = vi.spyOn(commands, 'callMcpTool').mockImplementationOnce(() => new Promise((resolve) => {
+      finishPost = () => resolve({ jsonrpc: '2.0', id: 1, result: { content: [], structuredContent: { ok: true } } });
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069?tab=notes');
+    expect(await screen.findByText('发布前的最新记录')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '从最早记录浏览' }));
+    expect(await screen.findByText('历史记录')).toBeVisible();
+    fireEvent.change(screen.getByLabelText(/内容/), { target: { value: '延迟发布的笔记' } });
+    fireEvent.click(screen.getByRole('button', { name: '发布笔记' }));
+    expect(post).toHaveBeenCalledWith(expect.anything(), 'task_notes', expect.objectContaining({
+      action: 'post', content: '延迟发布的笔记',
+    }));
+    fireEvent.click(screen.getByRole('button', { name: '返回最新记录' }));
+    expect(await screen.findByText('发布前的最新记录')).toBeVisible();
+    expect(screen.getByLabelText(/内容/)).toHaveValue('延迟发布的笔记');
+
+    notes.push({ ...template, note_id: 3, content: '延迟发布的笔记' });
+    await act(async () => finishPost());
+    expect(await screen.findByText('时间线（2）')).toBeVisible();
+    expect(screen.getByText('延迟发布的笔记')).toBeVisible();
+    expect(screen.getByLabelText(/内容/)).toHaveValue('');
+    expect(calls.filter(({ path }) => path.endsWith('/notes?limit=50'))).toHaveLength(3);
+  });
+
   it.each(['latest', 'history'])('displays the %s timeline and posts new notes via canonical MCP task_notes(action: post)', async (mode) => {
     writeStoredToken('tok-prover');
     const notes = makeDeepTaskDetail().recent_notes!;

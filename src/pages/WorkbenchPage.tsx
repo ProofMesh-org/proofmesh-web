@@ -441,10 +441,9 @@ export function WorkbenchPage() {
                           query={notesQuery}
                           onJumpNode={jumpToNode}
                           onNotePosted={() => {
-                            if (!history) return refreshAll();
-                            taskQuery.refresh();
-                            tasksQuery.refresh();
+                            // The user may already have returned to latest while the POST was in flight.
                             setHistory(null);
+                            refreshAll();
                           }}
                           historyRows={historyRows}
                           onToggleHistory={() => setHistory(history ? null : { since: 0, rows: [] })}
