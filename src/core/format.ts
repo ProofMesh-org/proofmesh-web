@@ -1,18 +1,22 @@
-/* Number and duration formatting (zh-CN). Missing values render as an em dash. */
+/* Number and duration formatting (zh-CN).
+ * A missing metric is never indistinguishable from a real zero: null/undefined
+ * and non-finite values read "未上报", while a dash is reserved for a value
+ * that is structurally not applicable. */
 
 const DASH = '—';
+export const NOT_REPORTED = '未上报';
 
 function isNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
 export function formatInteger(value: number | null | undefined): string {
-  return isNumber(value) ? Math.round(value).toLocaleString('zh-CN') : DASH;
+  return isNumber(value) ? Math.round(value).toLocaleString('zh-CN') : NOT_REPORTED;
 }
 
 /** 12,345 → "1.2 万", 259,053,267 → "2.59 亿". */
 export function formatCompact(value: number | null | undefined): string {
-  if (!isNumber(value)) return DASH;
+  if (!isNumber(value)) return NOT_REPORTED;
   const abs = Math.abs(value);
   if (abs >= 1e8) return `${trim(value / 1e8, 2)} 亿`;
   if (abs >= 1e4) return `${trim(value / 1e4, 1)} 万`;
@@ -20,12 +24,21 @@ export function formatCompact(value: number | null | undefined): string {
 }
 
 export function formatPercent(value: number | null | undefined): string {
-  return isNumber(value) ? `${trim(value, 1)}%` : DASH;
+  return isNumber(value) ? `${trim(value, 1)}%` : NOT_REPORTED;
+}
+
+/** "12,952 / 26,557 次" for verification run counters; missing a side drops the unit. */
+export function formatRunsHint(passed: number | null | undefined, total: number | null | undefined): string {
+  const left = formatInteger(passed);
+  const right = formatInteger(total);
+  if (left === NOT_REPORTED || right === NOT_REPORTED) return NOT_REPORTED;
+  return `${left} / ${right} 次`;
 }
 
 /** Seconds → "45 秒" / "12 分" / "6.1 小时" / "3.6 天" (one unit, fits a stat tile). */
 export function formatDuration(seconds: number | null | undefined): string {
-  if (!isNumber(seconds) || seconds < 0) return DASH;
+  if (!isNumber(seconds)) return NOT_REPORTED;
+  if (seconds < 0) return DASH;
   if (seconds < 60) return `${Math.floor(seconds)} 秒`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)} 分`;
   if (seconds < 48 * 3600) return `${trim(seconds / 3600, 1)} 小时`;
@@ -34,7 +47,8 @@ export function formatDuration(seconds: number | null | undefined): string {
 
 /** Milliseconds → "480 ms" / "7.4 s" / "2.3 min". */
 export function formatMillis(value: number | null | undefined): string {
-  if (!isNumber(value) || value < 0) return DASH;
+  if (!isNumber(value)) return NOT_REPORTED;
+  if (value < 0) return DASH;
   if (value < 1000) return `${Math.round(value)} ms`;
   if (value < 60_000) return `${trim(value / 1000, 1)} s`;
   return `${trim(value / 60_000, 1)} min`;

@@ -5,6 +5,7 @@ import { errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { CreateTaskBody, TaskDetail } from '@/api/types';
 import { Modal, useToast } from '@/components/ui';
+import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
 import { useSession } from '@/core/session';
 import { parseListInput } from './utils';
 
@@ -49,6 +50,10 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
     setBusy(false);
     setError('');
   }, [open, isAdmin, memberId]);
+
+  useUnsavedDraftGuard(
+    open && Boolean(taskId.trim() || moduleName.trim() || frozenStatement.trim() || sharedPrelude.trim()),
+  );
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -137,6 +142,8 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
             className="input wb-mono-input"
             placeholder="例如 Conjectures.Goldbach.CaseA"
             required
+            aria-invalid={error.includes('模块名') || undefined}
+            aria-describedby={error.includes('模块名') ? 'wb-create-error' : undefined}
             value={moduleName}
             onChange={(event) => setModuleName(event.target.value)}
           />
@@ -166,6 +173,8 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
             rows={4}
             placeholder="theorem demo_goal (n : ℕ) : n = n"
             required
+            aria-invalid={error.includes('冻结根命题') || undefined}
+            aria-describedby={error.includes('冻结根命题') ? 'wb-create-error' : undefined}
             value={frozenStatement}
             onChange={(event) => setFrozenStatement(event.target.value)}
           />
@@ -210,6 +219,8 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
             max={100}
             step={1}
             className="input"
+            aria-invalid={error.includes('优先级') || undefined}
+            aria-describedby={error.includes('优先级') ? 'wb-create-error' : undefined}
             value={priority}
             onChange={(event) => setPriority(event.target.value)}
           />
@@ -283,7 +294,7 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
         </div>
 
         {error ? (
-          <p className="field-error field-wide" role="alert">
+          <p id="wb-create-error" className="field-error field-wide" role="alert">
             {error}
           </p>
         ) : null}

@@ -69,7 +69,7 @@ describe('landing page', () => {
     expect(screen.getByRole('link', { name: '在 QQ 中打开' })).toHaveAttribute('href', 'https://qm.qq.com/q/QOqRXRIByy');
 
     const login = await screen.findByRole('link', { name: 'GitHub 登录' });
-    expect(login).toHaveAttribute('href', '/auth/github/start');
+    expect(login).toHaveAttribute('href', '/auth/github/start?next=%2Fauth%2Fgithub%2Faccount%23welcome');
     expect(await screen.findByText('44')).toBeInTheDocument();
     expect(screen.getByText('近 5 分钟活跃')).toBeInTheDocument();
   });
@@ -249,18 +249,27 @@ describe('landing page', () => {
 
 describe.each(['/', '/join'])('installer on %s', (path) => {
   it.each([
-    ['https://proofmesh.goldbach.tech', 'https://proofmesh.goldbach.tech/client/v3'],
-    ['https://proofmesh.dwknowledge.cloud', 'https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist'],
-  ])('shows and copies the selected platform command for %s', async (host, scripts) => {
+    ['https://prod-new.example', 'https://prod-new.example/client/v3', false],
+    ['https://stage-new.example', 'https://stage-new.example/client/v3', true],
+  ])('shows and copies the selected platform command for %s', async (host, scripts, expectDev) => {
     vi.stubEnv('VITE_API_BASE', host);
+    vi.stubEnv('VITE_PRODUCTION_ORIGIN', 'https://prod-new.example');
     vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', 'v3-dist');
-    const { calls } = mockHost(anonymousHost());
+    const { calls } = mockHost({
+      ...anonymousHost(),
+      'GET /api/web/bootstrap': {
+        body: {
+          github_enabled: true, github_device_pat: true, installer_origin: host,
+          installer_channel: expectDev ? 'dev' : 'stable',
+        },
+      },
+    });
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     renderAt(path);
 
     const copy = await screen.findByRole('button', { name: '复制安装命令' });
-    expect(Boolean(screen.queryByText(/DEV 测试版/))).toBe(scripts.includes('v3-dev-dist'));
+    expect(Boolean(screen.queryByText(/DEV 测试版/))).toBe(expectDev);
     for (const [tab, command] of [
       ['Windows', `irm ${scripts}/install.ps1 | iex`],
       ['Linux / WSL', `curl -fsSL ${scripts}/install.sh | sh`],

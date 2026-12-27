@@ -6,7 +6,7 @@ export type ToastTone = 'info' | 'success' | 'error';
 
 export interface ToastOptions {
   tone?: ToastTone;
-  /** Milliseconds before auto-dismiss (default 3200); 0 keeps the toast until dismissed. */
+  /** Milliseconds before auto-dismiss (errors default to persistent); 0 keeps it until dismissed. */
   duration?: number;
 }
 
@@ -21,17 +21,31 @@ interface ToastItem {
   duration: number;
 }
 
-const DEFAULT_DURATION = 3200;
+const DEFAULT_DURATION = 5000;
 const MAX_TOASTS = 4;
 
 const ToastContext = createContext<ToastApi | null>(null);
 
 function Toast({ item, onDismiss }: { item: ToastItem; onDismiss: (id: number) => void }) {
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const paused = hovered || focused;
+  const remaining = useRef(item.duration);
+
+  useEffect(() => {
+    remaining.current = item.duration;
+  }, [item.duration]);
+
   useEffect(() => {
     if (item.duration <= 0) return;
-    const timer = window.setTimeout(() => onDismiss(item.id), item.duration);
-    return () => window.clearTimeout(timer);
-  }, [item.id, item.duration, onDismiss]);
+    if (paused) return;
+    const startedAt = Date.now();
+    const timer = window.setTimeout(() => onDismiss(item.id), Math.max(0, remaining.current));
+    return () => {
+      window.clearTimeout(timer);
+      remaining.current = Math.max(0, remaining.current - (Date.now() - startedAt));
+    };
+  }, [item.id, item.duration, paused, onDismiss]);
 
   const urgent = item.tone === 'error';
   return (
@@ -41,10 +55,21 @@ function Toast({ item, onDismiss }: { item: ToastItem; onDismiss: (id: number) =
       role={urgent ? 'alert' : 'status'}
       aria-live={urgent ? 'assertive' : 'polite'}
       aria-atomic="true"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
+      }}
     >
       <span className="toast-mark" aria-hidden="true" />
       <p className="toast-message">{item.message}</p>
-      <button type="button" className="toast-close" aria-label="关闭提示" onClick={() => onDismiss(item.id)}>
+      <button
+        type="button"
+        className="toast-close"
+        aria-label={`关闭提示：${item.message.replace(/\s+/g, ' ').slice(0, 24)}`}
+        onClick={() => onDismiss(item.id)}
+      >
         <CloseIcon />
       </button>
     </div>
@@ -65,9 +90,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       id: nextId.current++,
       message,
       tone: opts?.tone ?? 'info',
-      duration: opts?.duration ?? DEFAULT_DURATION,
+      duration: opts?.duration ?? (opts?.tone === 'error' ? 0 : DEFAULT_DURATION),
     };
-    setItems((current) => [...current, item].slice(-MAX_TOASTS));
+    setItems((current) => {
+      const next = [...current, item];
+      if (next.length <= MAX_TOASTS) return next;
+      // Errors stay until dismissed; evict the oldest non-error first so a new
+      // error is never the toast that gets dropped.
+      const oldestNonError = next.findIndex((entry) => entry.tone !== 'error');
+      if (oldestNonError >= 0) next.splice(oldestNonError, 1);
+      else next.shift();
+      return next;
+    });
   }, []);
 
   const api = useMemo<ToastApi>(() => ({ show }), [show]);

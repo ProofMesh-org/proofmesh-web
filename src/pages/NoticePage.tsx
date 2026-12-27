@@ -9,41 +9,65 @@
 
 import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { errorMessage } from '@/api/client';
 import { formatDateTime } from '@/core/format';
 import {
   NOTICE_LEVEL_LABEL,
   noticeDetailId,
   noticeLevel,
+  useNoticeState,
   useSiteNoticesFeed,
   type NoticeLevel,
 } from '@/core/notices';
 
 export function NoticePage() {
   const { noticeId = '' } = useParams<{ noticeId: string }>();
-  const { notices, loading } = useSiteNoticesFeed();
+  const { notices, loading, error, refresh } = useSiteNoticesFeed();
+  const noticeState = useNoticeState();
   const notice = notices.find((item) => noticeDetailId(item) === noticeId);
   const level: NoticeLevel = notice ? noticeLevel(notice.level) : 'info';
 
   useEffect(() => {
-    document.title = notice ? `${NOTICE_LEVEL_LABEL[level]} · 站点公告 · ProofMesh` : '站点公告 · ProofMesh';
+    const excerpt = notice?.body.trim().replace(/\s+/g, ' ').slice(0, 30);
+    document.title = notice
+      ? `${NOTICE_LEVEL_LABEL[level]} · ${excerpt} · ProofMesh`
+      : '站点公告 · ProofMesh';
   }, [notice, level]);
+
+  useEffect(() => {
+    if (notice) noticeState.markRead(notice);
+  }, [notice, noticeState.markRead]);
 
   if (!notice) {
     return (
       <div className="notice-page">
+        <nav className="breadcrumb" aria-label="面包屑">
+          <Link to="/notices">站点公告</Link>
+          <span aria-hidden="true">/</span>
+          <span aria-current="page">公告详情</span>
+        </nav>
         <div className="page-head">
           <h1>站点公告</h1>
         </div>
-        <section className="card" role="status">
+        <section className="card" role={error ? 'alert' : 'status'}>
           {loading && notices.length === 0 ? (
             <p className="hint">正在读取公告…</p>
+          ) : error ? (
+            <>
+              <p>暂时无法读取公告：{errorMessage(error)}</p>
+              <div className="actions">
+                <button type="button" className="button button-small" onClick={refresh}>
+                  重试
+                </button>
+                <Link className="button button-small button-quiet" to="/notices">返回公告列表</Link>
+              </div>
+            </>
           ) : (
             <>
               <p>这条公告不存在，可能已被撤回或已过期。</p>
               <div className="actions">
-                <Link className="button button-small" to="/">
-                  返回首页
-                </Link>
+                <Link className="button button-small" to="/notices">返回公告列表</Link>
+                <Link className="button button-small button-quiet" to="/">返回首页</Link>
               </div>
             </>
           )}
@@ -60,10 +84,15 @@ export function NoticePage() {
 
   return (
     <div className="notice-page">
+      <nav className="breadcrumb" aria-label="面包屑">
+        <Link to="/notices">站点公告</Link>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">公告详情</span>
+      </nav>
       <div className="page-head">
         <h1>站点公告</h1>
       </div>
-      <article className="card notice-detail" data-level={level} aria-labelledby="notice-detail-body">
+      <article className="card notice-detail" data-level={level}>
         <div className="notice-detail-head">
           <span className="notice-bar-level">{NOTICE_LEVEL_LABEL[level]}</span>
           {publishedAt ? <span className="card-meta">发布于 {publishedAt}</span> : null}
@@ -73,9 +102,8 @@ export function NoticePage() {
         </p>
         {windowMeta.length > 0 ? <p className="notice-detail-meta">{windowMeta.join(' · ')}</p> : null}
         <div className="actions">
-          <Link className="button button-small" to="/">
-            返回首页
-          </Link>
+          <Link className="button button-small" to="/notices">返回公告列表</Link>
+          <Link className="button button-small button-quiet" to="/">返回首页</Link>
         </div>
       </article>
     </div>

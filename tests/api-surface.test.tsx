@@ -21,18 +21,13 @@ describe('paths', () => {
     expect(paths.modelTiers(' gpt-5 ')).toBe('/api/models/tiers?model_id=gpt-5');
     expect(paths.dispatchQueue()).toBe('/api/dispatch/queue?model_id=unknown');
     expect(paths.dispatchQueue({ model_id: 'm', ready_only: true })).toBe('/api/dispatch/queue?model_id=m&ready_only=true');
-    expect(paths.toolkitSearch({ query: 'nat add', limit: 5, only_importable: true, task_id: 'L-1' })).toBe(
-      '/api/toolkit/search?query=nat+add&limit=5&only_importable=1&task_id=L-1',
-    );
-    expect(paths.toolkitSearch({ query: 'x', only_importable: false })).toBe('/api/toolkit/search?query=x&only_importable=0');
     expect(paths.taskNodeAction('L-a/b', 'n 1', 'guidance')).toBe('/api/tasks/L-a%2Fb/nodes/n%201/guidance');
-    expect(paths.taskExplorations('T', { work_id: 7, since_id: 0, limit: 1 })).toBe(
-      '/api/tasks/T/explorations?work_id=7&since_id=0&limit=1',
+    expect(paths.taskNodeAction('L-a/b', 'n 1', 'review-count-counterexample')).toBe(
+      '/api/tasks/L-a%2Fb/nodes/n%201/review-count-counterexample',
     );
-    expect(paths.adminGoldbachGap('L-abc', 'kproof')).toBe('/api/admin/goldbach/L-abc?submit_format=kproof');
-    expect(paths.adminHealthEvents()).toBe('/api/admin/verifiers/health-events');
-    expect(paths.adminHealthEvents(12)).toBe('/api/admin/verifiers/health-events?after=12');
-    expect(paths.adminAdoptCandidate(3, 9)).toBe('/api/admin/explorations/3/candidates/9/adopt');
+    expect(paths.adminGoldbachGap('L-abc', 'source')).toBe('/api/admin/goldbach/L-abc?submit_format=source');
+    expect(paths.githubStart()).toBe('/auth/github/start?next=%2Fauth%2Fgithub%2Faccount%23welcome');
+    expect(paths.githubStart('/projects')).toBe('/auth/github/start?next=%2Fprojects');
     expect(paths.meTokens()).toBe('/api/me/tokens');
     expect(paths.meTokenRevoke('pat_a/b')).toBe('/api/me/tokens/pat_a%2Fb/revoke');
   });
@@ -50,29 +45,21 @@ describe('commands', () => {
     return { writer, calls };
   }
 
-  it('sends the four account command bodies to POST /auth/github/account', async () => {
+  it('sends an empty object body to read-only POST /auth/github/account', async () => {
     const { writer, calls } = recordingWriter();
     await commands.githubAccount(writer);
-    await commands.bindLegacyToken(writer, 'legacy');
-    await commands.joinWithInvite(writer, { code: 'c', member_id: 'm', roles: ['prover'] });
-    await commands.revokeDevice(writer, 4);
-    expect(calls).toEqual([
-      { path: '/auth/github/account', body: {} },
-      { path: '/auth/github/account', body: { token: 'legacy' } },
-      { path: '/auth/github/account', body: { code: 'c', member_id: 'm', roles: ['prover'] } },
-      { path: '/auth/github/account', body: { revoke_device: 4 } },
-    ]);
+    expect(calls).toEqual([{ path: '/auth/github/account', body: {} }]);
   });
 
-  it('wraps MCP tool calls in JSON-RPC and only sends {enabled} for maintenance', async () => {
+  it('wraps canonical MCP tool calls in JSON-RPC and only sends {enabled} for maintenance', async () => {
     const { writer, calls } = recordingWriter();
-    await commands.callMcpTool(writer, 'verify_draft', { task_id: 'T' });
+    await commands.callMcpTool(writer, 'submit_proof', { mode: 'draft', task_id: 'T' });
     await commands.setMaintenance(writer, true);
     expect(calls[0].path).toBe('/mcp');
     expect(calls[0].body).toMatchObject({
       jsonrpc: '2.0',
       method: 'tools/call',
-      params: { name: 'verify_draft', arguments: { task_id: 'T' } },
+      params: { name: 'submit_proof', arguments: { mode: 'draft', task_id: 'T' } },
     });
     expect(calls[1]).toEqual({ path: '/api/admin/maintenance', body: { enabled: true } });
   });

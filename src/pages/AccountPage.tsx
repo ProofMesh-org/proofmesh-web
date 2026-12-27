@@ -2,10 +2,9 @@
  *
  * Supports both Host authentication modes:
  *   - GitHub OAuth: reads account summary via `POST /auth/github/account {}`,
- *     shows credits breakdown, online Prover agents, authorized devices, and
- *     invite-join / legacy-token binding flows.
+ *     shows credits breakdown, personal access tokens, and online Prover agents.
  *   - Member token (`!bootstrap.github_enabled`): identifies the caller via
- *     `session.health` and renders the online Prover agents management panel.
+ *     `session.health` and renders personal access tokens & online Prover agents.
  */
 
 import { useEffect, useState } from 'react';
@@ -18,8 +17,6 @@ import { githubBindingState, useSession } from '@/core/session';
 import { useToast } from '@/components/ui';
 import { AccountSummaryCard } from '@/features/account/AccountSummaryCard';
 import { AgentsSection } from '@/features/account/AgentsSection';
-import { BindingSection } from '@/features/account/BindingSection';
-import { DevicesSection } from '@/features/account/DevicesSection';
 import { PersonalTokensSection } from '@/features/account/PersonalTokensSection';
 import { AccountErrorCard, GithubSignInCard, TokenSignInCard } from '@/features/account/SignedOutCard';
 import { TokenIdentityCard } from '@/features/account/TokenIdentityCard';
@@ -132,9 +129,6 @@ export function AccountPage() {
     if (!githubAccountEnabled) return <GithubSignInCard />;
 
     if (account) {
-      const unbound = !account.member_id && !account.pending;
-      const showDevices = Boolean(account.member_id) || (account.devices?.length ?? 0) > 0;
-
       return (
         <>
           <AccountSummaryCard
@@ -149,14 +143,6 @@ export function AccountPage() {
             refreshing={accountQuery.loading}
           />
 
-          {unbound && !bootstrap.github_device_pat ? (
-            <BindingSection
-              account={account}
-              onAccountUpdated={accountQuery.mutate}
-              onRefresh={accountQuery.refresh}
-            />
-          ) : null}
-
           {account.member_id ? (
             <PersonalTokensSection
               identityKey={`github:${authEpoch}:${account.member_id}`}
@@ -167,22 +153,6 @@ export function AccountPage() {
 
           {account.member_id ? (
             <AgentsSection identityKey={`github:${authEpoch}:${account.member_id}`} />
-          ) : null}
-
-          {showDevices && !bootstrap.github_device_pat ? (
-            <DevicesSection
-              devices={account.devices ?? []}
-              onAccountUpdated={accountQuery.mutate}
-              onRefresh={accountQuery.refresh}
-            />
-          ) : null}
-
-          {!unbound && !bootstrap.github_device_pat ? (
-            <BindingSection
-              account={account}
-              onAccountUpdated={accountQuery.mutate}
-              onRefresh={accountQuery.refresh}
-            />
           ) : null}
         </>
       );

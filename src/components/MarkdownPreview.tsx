@@ -19,6 +19,7 @@ export interface MarkdownEditorProps {
   rows?: number;
   required?: boolean;
   readOnly?: boolean;
+  invalid?: boolean;
   describedBy?: string;
   placeholder?: string;
   className?: string;
@@ -35,6 +36,7 @@ export function MarkdownEditor({
   rows = 6,
   required,
   readOnly,
+  invalid,
   describedBy,
   placeholder,
   className,
@@ -111,6 +113,7 @@ export function MarkdownEditor({
           readOnly={readOnly}
           required={required && mode === 'edit'}
           aria-required={required}
+          aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
           placeholder={placeholder}
           onChange={(event) => onChange(event.target.value)}

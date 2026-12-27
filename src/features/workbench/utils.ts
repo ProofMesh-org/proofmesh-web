@@ -6,42 +6,45 @@ import type {
   TaskListItem,
   TaskNote,
   TaskNotesResponse,
-  TaskVerifications,
-  VerificationRow,
 } from '@/api/types';
 import type { BadgeTone } from '@/components/ui';
-import type { SessionValue } from '@/core/session';
+import type { SessionAccess } from '@/core/session';
 
 /** Upstream #69: visual indentation caps at level 4 so deep trees stay readable. */
 export const MAX_VISUAL_DEPTH = 4;
 
-const VERIFIER_ONLY_ROLES = new Set(['verifier', 'trusted_verifier', 'draft_verifier']);
+/** Never substitute node.version or a holder name for a lease generation. */
+export function releaseEpoch(node: NodeRow | null): number | null {
+  const epoch = node?.lease_epoch;
+  return node?.status === 'LEASED' && node.claimed_by && typeof epoch === 'number'
+    && Number.isInteger(epoch) && epoch > 0 && epoch <= 2147483647 ? epoch : null;
+}
+
+export const MISSING_LEASE_EPOCH = '缺少有效租约代次，无法强制释放。请刷新工作台，或联系管理员升级 Host。';
 
 export interface FlatTreeNode {
   node: NodeRow;
+  hasFailures: boolean | null;
   depth: number;
   visualDepth: number;
   overflowDepth: number;
   childCount: number;
   hasChildren: boolean;
-  ancestorIds: string[];
 }
 
-export function isVerifierOnlyRoles(roles: string[]): boolean {
-  return roles.length > 0 && roles.every((role) => VERIFIER_ONLY_ROLES.has(role));
-}
-
-/** Matches Host `can_manage_task`: admins, host credential (member_id null), or task owner/co-planners. */
+/** Matches Host `check_can_manage_task`. A co-planner may manage policy but not membership. */
 export function canManageTask(
   task: Pick<TaskDetail, 'owner_planner' | 'co_planners'> | null | undefined,
-  session: Pick<SessionValue, 'isAdmin' | 'isPlanner' | 'memberId' | 'health'>,
+  session: Pick<SessionAccess, 'isAdmin' | 'isPlanner' | 'memberId' | 'hostCredential'>,
+  { changeMembers = false }: { changeMembers?: boolean } = {},
 ): boolean {
   if (!task || !session.isPlanner) return false;
   if (session.isAdmin) return true;
-  if (session.health && session.health.member_id === null) return true;
+  if (session.hostCredential) return true;
   if (!task.owner_planner) return true;
   if (!session.memberId) return false;
-  return task.owner_planner === session.memberId || (task.co_planners ?? []).includes(session.memberId);
+  if (task.owner_planner === session.memberId) return true;
+  return !changeMembers && (task.co_planners ?? []).includes(session.memberId);
 }
 
 /** Flattens a proof tree into DFS pre-order rows with capped visual depth (#69). */
@@ -66,27 +69,38 @@ export function buildFlatTree(nodes: NodeRow[]): FlatTreeNode[] {
   const flat: FlatTreeNode[] = [];
   const visited = new Set<string>();
 
-  const walk = (node: NodeRow, depth: number, ancestors: string[]) => {
-    if (visited.has(node.node_id)) return;
-    visited.add(node.node_id);
-    const children = (childrenMap.get(node.node_id) ?? []).filter((child) => !visited.has(child.node_id));
-    flat.push({
-      node,
-      depth,
-      visualDepth: Math.min(depth, MAX_VISUAL_DEPTH),
-      overflowDepth: Math.max(0, depth - MAX_VISUAL_DEPTH),
-      childCount: children.length,
-      hasChildren: children.length > 0,
-      ancestorIds: ancestors,
-    });
-    const nextAncestors = [...ancestors, node.node_id];
-    for (const child of children) walk(child, depth + 1, nextAncestors);
+  // Depth is sufficient to skip a collapsed subtree in preorder. Avoid both
+  // recursive call-stack limits and copying the whole path into every row.
+  const walk = (root: NodeRow) => {
+    const stack = [{ node: root, depth: 0 }];
+    while (stack.length) {
+      const { node, depth } = stack.pop()!;
+      if (visited.has(node.node_id)) continue;
+      visited.add(node.node_id);
+      const children = childrenMap.get(node.node_id) ?? [];
+      let childCount = 0;
+      for (let i = children.length - 1; i >= 0; i -= 1) {
+        const child = children[i];
+        if (visited.has(child.node_id)) continue;
+        stack.push({ node: child, depth: depth + 1 });
+        childCount += 1;
+      }
+      flat.push({
+        node,
+        hasFailures: hasFailureHistory(node),
+        depth,
+        visualDepth: Math.min(depth, MAX_VISUAL_DEPTH),
+        overflowDepth: Math.max(0, depth - MAX_VISUAL_DEPTH),
+        childCount,
+        hasChildren: childCount > 0,
+      });
+    }
   };
 
-  for (const root of childrenMap.get(null) ?? []) walk(root, 0, []);
+  for (const root of childrenMap.get(null) ?? []) walk(root);
   /* Safety net for any disconnected cycle in malformed payloads. */
   for (const node of nodes) {
-    if (!visited.has(node.node_id)) walk(node, 0, []);
+    if (!visited.has(node.node_id)) walk(node);
   }
 
   return flat;
@@ -105,11 +119,11 @@ const TASK_STATUS_META: Record<string, { label: string; tone: BadgeTone }> = {
 
 export function taskStatusMeta(status?: string | null): { label: string; tone: BadgeTone } {
   const key = status || 'UNKNOWN';
-  return TASK_STATUS_META[key] ?? { label: key, tone: 'muted' };
+  return TASK_STATUS_META[key] ?? { label: key === 'UNKNOWN' ? '未知状态' : '其他状态', tone: 'muted' };
 }
 
 const NODE_STATUS_META: Record<string, { label: string; tone: BadgeTone }> = {
-  OPEN: { label: '开放', tone: 'flesh' },
+  OPEN: { label: '待认领', tone: 'flesh' },
   LEASED: { label: '证明中', tone: 'flesh' },
   VERIFIED: { label: '已验证', tone: 'skin' },
   DECOMPOSED: { label: '已拆解', tone: 'skin' },
@@ -120,7 +134,7 @@ const NODE_STATUS_META: Record<string, { label: string; tone: BadgeTone }> = {
 /** Known statuses map to the avocado palette; unknown statuses render neutrally. */
 export function nodeStatusMeta(status?: string | null): { label: string; tone: BadgeTone } {
   const key = status || 'UNKNOWN';
-  return NODE_STATUS_META[key] ?? { label: key, tone: 'muted' };
+  return NODE_STATUS_META[key] ?? { label: key === 'UNKNOWN' ? '未知状态' : '其他状态', tone: 'muted' };
 }
 
 const DIFFICULTY_LABELS: Record<string, string> = {
@@ -188,7 +202,6 @@ export const NOTE_KIND_OPTIONS = [
   { value: 'blocker', label: '阻塞反馈 (blocker)', plannerOnly: false },
   { value: 'mathlib_tip', label: 'Mathlib 提示 (mathlib_tip)', plannerOnly: false },
   { value: 'question', label: '提问 (question)', plannerOnly: false },
-  { value: 'handoff', label: '交接记录 (handoff)', plannerOnly: false },
   { value: 'planner_broadcast', label: '规划广播 (planner_broadcast)', plannerOnly: true },
 ] as const;
 
@@ -205,16 +218,22 @@ export function counterexampleDispositionMeta(disposition?: string | null): { la
 
 /* ----------------------------- payload helpers ---------------------------- */
 
-export function unwrapNotes(raw: TaskNotesResponse | TaskNote[] | null | undefined): TaskNote[] {
-  if (!raw) return [];
-  if (Array.isArray(raw)) return raw;
-  return Array.isArray(raw.notes) ? raw.notes : [];
+export interface NotesEnvelope {
+  notes: TaskNote[];
+  untrusted_data_delimiter?: string;
 }
 
-export function unwrapVerifications(raw: TaskVerifications | VerificationRow[] | null | undefined): VerificationRow[] {
-  if (!raw) return [];
-  if (Array.isArray(raw)) return raw;
-  return Array.isArray(raw.verifications) ? raw.verifications : [];
+export function unwrapNotesEnvelope(raw: TaskNotesResponse | TaskNote[] | null | undefined): NotesEnvelope {
+  if (!raw) return { notes: [] };
+  if (Array.isArray(raw)) return { notes: raw };
+  return {
+    notes: Array.isArray(raw.notes) ? raw.notes : [],
+    untrusted_data_delimiter: raw.untrusted_data_delimiter,
+  };
+}
+
+export function unwrapNotes(raw: TaskNotesResponse | TaskNote[] | null | undefined): TaskNote[] {
+  return unwrapNotesEnvelope(raw).notes;
 }
 
 /** Strips the Host's `<delimiter>\n...\n</delimiter>` wrapper; caller still renders plain text only. */
@@ -276,6 +295,7 @@ function deriveTaskNodeCounts(task: TaskSummaryInput): {
   const nodes = task.nodes ?? [];
   const activeParents = new Set<string>();
   for (const node of nodes) {
+    if (node.has_active_shared_children) activeParents.add(node.node_id);
     if (node.status !== 'PRUNED' && node.parent_node_id && node.parent_node_id !== node.node_id) {
       activeParents.add(node.parent_node_id);
     }
@@ -346,24 +366,31 @@ export function taskProgress(
   return { verified, total, pct };
 }
 
-/** Optional extra proof fields some Hosts attach to verified nodes. */
-export function extractVerifiedProof(node: NodeRow): string | null {
-  const extra = node as unknown as Record<string, unknown>;
-  for (const key of ['verified_proof', 'proof_body', 'proof', 'glue_proof']) {
-    const val = extra[key];
-    if (typeof val === 'string' && val.trim()) return val;
-  }
-  return null;
+export function downloadLeanFile(filename: string, source: string): void {
+  const blob = new Blob([source], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
 
-export function hasFailureHistory(node: NodeRow): boolean {
-  return (node.negative_cache?.length ?? 0) > 0 || (node.count_counterexamples?.length ?? 0) > 0;
+/** Legacy arrays may omit the version on records already scoped to the node. */
+export function currentFailureRecords<T extends { version?: number }>(node: NodeRow, records?: T[]) {
+  return Array.isArray(records)
+    ? records.filter((entry) => entry && (entry.version === undefined || entry.version === node.version))
+    : undefined;
 }
 
-export function isGoldbachGapId(taskId: string): boolean {
-  if (!taskId.startsWith('L-')) return false;
-  const rest = taskId.slice(2);
-  return rest.length > 0 && rest.split('-').every((segment) => /^[a-z0-9]+$/.test(segment));
+export function hasFailureHistory(node: NodeRow): boolean | null {
+  if (typeof node.has_failure_history === 'boolean') return node.has_failure_history;
+  const cache = currentFailureRecords(node, node.negative_cache);
+  const counterexamples = currentFailureRecords(node, node.count_counterexamples);
+  if (!cache && !counterexamples) return null;
+  return Boolean(cache?.length || counterexamples?.length);
 }
 
 export function statementFirstLine(statement: string): string {

@@ -6,11 +6,12 @@ import { Link } from 'react-router-dom';
 import { SITE } from '@/config/site';
 import { useSession } from '@/core/session';
 import { useSlidingIndicator } from '@/core/useSlidingIndicator';
-import { CopyButton } from '@/components/CopyButton';
+import { CopyButton } from '@/components/ui';
 import { InstallCommand } from '@/components/InstallCommand';
 import { CommunityQr } from '@/features/join/CommunityQr';
 import { ArrowIcon, ProofMeshMark } from '@/components/icons';
 import { OnlineBadge } from '@/components/OnlineBadge';
+import { WelcomeBanner } from '@/features/welcome/WelcomeBanner';
 import {
   PLATFORMS,
   detectPlatform,
@@ -65,6 +66,7 @@ export function HomePage() {
             用户反馈
           </a>
         </div>
+        <WelcomeBanner />
       </section>
 
       <div className="home-grid">
@@ -84,7 +86,7 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const baseId = useId();
 
-  const { scripts: origin, dev } = installerChannel(bootstrap.installer_origin, bootstrap.github_device_pat);
+  const { scripts: origin, dev } = installerChannel(bootstrap.installer_origin, bootstrap.github_device_pat, bootstrap.installer_channel);
   const command = bootstrapReady && origin ? installCommand(platform, origin) : null;
   const current = PLATFORMS.find((item) => item.id === platform) ?? PLATFORMS[0];
 
@@ -145,6 +147,8 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
               <InstallCommand command={command} />
               <CopyButton text={command} label="安装命令" />
             </>
+          ) : bootstrapReady ? (
+            <span role="status">站点未提供有效安装地址，请联系维护者。</span>
           ) : (
             <span className="skeleton-line" role="status">
               <span className="sr-only">正在读取安装地址</span>

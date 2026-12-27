@@ -12,8 +12,8 @@ import { ApiError, errorMessage } from '@/api/client';
 import { commands, paths } from '@/api/endpoints';
 import type { ProjectVisibility } from '@/api/types';
 import { Badge } from '@/components/ui';
+import { isVerifierOnlyRoles } from '@/core/roles';
 import { githubBindingState, useSession } from '@/core/session';
-import { isVerifierOnlyRoles } from '@/features/workbench/utils';
 import {
   PARITY_LAB_BENCH_ID,
   PARITY_LAB_DEFAULT_WORK,

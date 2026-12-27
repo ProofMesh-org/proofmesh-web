@@ -6,7 +6,7 @@
 
 import { useId } from 'react';
 import { Link } from 'react-router-dom';
-import { CopyButton } from '@/components/CopyButton';
+import { CopyButton } from '@/components/ui';
 import { ArrowIcon } from '@/components/icons';
 import { CommunityQr } from './CommunityQr';
 import { SITE } from '@/config/site';

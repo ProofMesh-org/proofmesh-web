@@ -54,6 +54,10 @@ export interface RequestOptions {
 
 type CacheEntry = { etag: string; value: unknown };
 
+function staleSessionAbort(): DOMException {
+  return new DOMException('Session invalidated', 'AbortError');
+}
+
 export class ApiClient {
   private cache = new Map<string, CacheEntry>();
   /** Session generation: responses from an older credential session are stale. */
@@ -82,8 +86,12 @@ export class ApiClient {
     const cached = noCache ? undefined : cache.get(path);
     if (cached) headers['If-None-Match'] = cached.etag;
 
+    let timedOut = false;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
     const abort = () => controller.abort();
     if (signal) {
       if (signal.aborted) controller.abort();
@@ -98,10 +106,11 @@ export class ApiClient {
         redirect: 'error',
         signal: controller.signal,
       });
+      if (requestGeneration !== this.generation) throw staleSessionAbort();
       if (response.status === 304 && cached) return cached.value as T;
       const parsed = await readJson(response);
-      const current = requestGeneration === this.generation;
-      if (current && (response.status === 401 || response.status === 403)) {
+      if (requestGeneration !== this.generation) throw staleSessionAbort();
+      if (response.status === 401 || response.status === 403) {
         cache.delete(path);
         this.onUnauthorized?.(response.status, path);
       }
@@ -112,7 +121,7 @@ export class ApiClient {
         throw new ApiError(NON_JSON_MESSAGE, { status: response.status, path });
       }
       const body = parsed.value;
-      if (current && !noCache && response.status === 200) {
+      if (!noCache && response.status === 200) {
         const etag = response.headers.get('ETag');
         if (etag) cache.set(path, { etag, value: body });
         else cache.delete(path);
@@ -120,8 +129,10 @@ export class ApiClient {
       return body as T;
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
-        if (signal?.aborted) throw error;
-        throw new ApiError('请求超时，请检查网络或 Host 状态', { status: 0, path });
+        if (timedOut && !signal?.aborted && requestGeneration === this.generation) {
+          throw new ApiError('请求超时，请检查网络或 Host 状态', { status: 0, path });
+        }
+        throw error;
       }
       throw error;
     } finally {
@@ -156,9 +167,10 @@ export class ApiClient {
       redirect: 'error',
       signal: options.signal,
     });
+    if (requestGeneration !== this.generation) throw staleSessionAbort();
     const parsed = await readJson(response);
-    const current = requestGeneration === this.generation;
-    if (current && (response.status === 401 || response.status === 403)) {
+    if (requestGeneration !== this.generation) throw staleSessionAbort();
+    if (response.status === 401 || response.status === 403) {
       cache.delete(path);
       this.onUnauthorized?.(response.status, path);
     }

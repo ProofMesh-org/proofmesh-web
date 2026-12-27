@@ -9,6 +9,8 @@
 
 页面使用各自的游标，不推算总数。切换成员或项目时清除两组列表。请求失败或响应不符合当前项目及筛选条件时，保留另一组列表和当前组的重试入口。只读列表不加载交付全文，不会占用租约、触发复核或改变证据等级。
 
+现行 v4 页面同时支持公开项目的匿名/未绑定只读浏览（工单列表/详情 `/projects/:projectId/work/:workId`、交付列表/详情 `/projects/:projectId/deliveries/:deliveryId`、知识库 `/knowledge`），以及项目成员的写操作（新建项目 `POST /api/v4/projects`、绑定研究台 `PUT .../benches/{bench}`、创建/认领/提交工单、复核交付、发布知识条目）。完整前端路径以 [`src/api/endpoints.ts`](../src/api/endpoints.ts) 为准；Host 侧完整接口与权限规则见主仓 [`docs/PROJECT_WORKBENCHES.md`](https://github.com/ProofMesh-org/ProofMesh/blob/dev/docs/PROJECT_WORKBENCHES.md)。
+
 在 PM `f13864d9` 的独立 Host 和临时 PG16 上，用合成项目核对了两组各 5 条记录的首尾页。对应的 [Host 读取契约](https://github.com/ProofMesh-org/ProofMesh/blob/f13864d9d80b9fbdab8df9fac69ab17137ae102e/docs/PROJECT_WORKBENCHES.md) 与 [Web #133](https://github.com/ProofMesh-org/proofmesh-web/issues/133) 记录范围。
 
 仍部署 #725 旧目录的站点可显式设置 `window.__PROOFMESH_CONFIG__.project_api = 'legacy'`。以下旧目录、关注与 closeout 说明只适用于该模式。v4 请求失败不会切换至旧接口。
@@ -34,8 +36,7 @@
   `node_scope`，按 `TaskDetail.nodes[].parent_node_id` 计算所列节点及其同任务后代子树闭包，
   仅列出子树范围内的开放节点并禁用整题自动领取提示。若 `allowed_work_types` 未包含
   `proof`，明确提示不要领取证明节点。**可领数一律显示「未知」**——网页不推算、不伪造。
-- **探索工单（Researcher）**：当绑定 `allowed_work_types` 包含 `exploration` 时，独立读取
-  `GET /api/tasks/{task_id}/explorations?limit=50`，展示工单状态、节点/版本、分配标记
+- **探索工单（Researcher · 仅旧 legacy 模式，v4 已退役）**：v4 Host 已退役 `GET /api/tasks/{task_id}/explorations`（返回 `404 route_retired`），新研究工作流统一使用 `/api/v4/projects/{id}/work` 与 `/deliveries`。仅历史 legacy 目录仍展示工单状态、节点/版本、分配标记
   （公开 / 分配给你 / 已定向分配）、是否处于 `node_scope` 子树范围（在任务节点加载完成前不断言越界；任务树加载失败时对非显式根节点标记「节点范围待核对」）、持有者、epoch 与去标签后的方向说明
   （长文本支持折叠展开）。整题绑定提示 `list_exploration`、`claim_next_exploration` 与
   `claim_exploration`；子树绑定（`node_scope` 非空）禁用整题自动领取，仅提示定向
@@ -110,4 +111,4 @@
 - `npx vitest run tests/project-workbench.test.tsx`（覆盖成员/作者撤回/Planner/`disputed` 裁定与乐观并发字段/游标翻页/暂停归档及禁用绑定只读/verifier/未登录/closeout 与探索降级/任务降级/未知项目等）
 - `npm test`、`npm run test:api`、`npm run build`
 - 隔离 PG16 + 真实 Host 联调：`tests/live-host.e2.test.tsx`（设 `E2_LIVE_API_BASE` 后运行），
-  旧记录见 `docs/E2_JOINT_VERIFICATION.md`；待 Engine `#833` E1 账本重合入后需补跑新回执。
+  旧记录见 [`E2_JOINT_VERIFICATION.md`](E2_JOINT_VERIFICATION.md)（历史 `#725` E2 联调归档）。

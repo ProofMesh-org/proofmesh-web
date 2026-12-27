@@ -6,19 +6,21 @@
  *      public or overview monitor views).
  */
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
-import { hasVerifierPool } from '@/api/config';
+import { hasVerifierPool, POLL_INTERVAL_MS } from '@/api/config';
 import { paths, reads } from '@/api/endpoints';
 import type { LiveSnapshot } from '@/api/live';
 import type { DispatchQueue, ModelCatalog, PoolWorker, QueueItem, VerifierPool } from '@/api/types';
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { formatInteger, formatMillis, formatSolvabilityTag } from '@/core/format';
 import { EMPTY_VERIFIER_POOL_HINT, verifierPoolStats } from '@/core/verifierPool';
-import { useQuery } from '@/core/hooks';
+import { isWorkerOnline, isWorkerQuarantined, resolveMonitorWorkerStatusBadges } from '@/core/verifierStatus';
 import { githubBindingState, useSession } from '@/core/session';
+import { QueryTime } from './QueryTime';
 import { hardwareSummary, solvabilityTagTone, tierTone } from './types';
+import { useMonitorQuery } from './useMonitorQuery';
 
 const TIER_ORDER = ['S', 'A', 'B', 'C', 'U'];
 
@@ -58,28 +60,39 @@ function QueueDependencyStatus({ row }: { row: QueueItem }) {
   );
 }
 
-export function ModelsTab({ snapshot }: { snapshot: LiveSnapshot | null }) {
+export function ModelsTab({ snapshot, active }: { snapshot: LiveSnapshot | null; active: boolean }) {
   const { bootstrap, bootstrapReady } = useSession();
   return (
     <div className="tab-section">
-      <ModelTiersSection snapshot={snapshot} />
-      <DispatchQueueSection />
-      {bootstrapReady && hasVerifierPool(bootstrap) && <VerifierHealthSection snapshot={snapshot} />}
+      <ModelTiersSection snapshot={snapshot} active={active} />
+      <DispatchQueueSection active={active} />
+      {bootstrapReady && hasVerifierPool(bootstrap) && <VerifierHealthSection snapshot={snapshot} active={active} />}
     </div>
   );
 }
 
 /* ----------------------------- 1. model tiers ----------------------------- */
 
-function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
+function ModelTiersSection({ snapshot, active }: { snapshot: LiveSnapshot | null; active: boolean }) {
   const { client, authEpoch } = useSession();
   const [modelInput, setModelInput] = useState('');
   const [lookupResult, setLookupResult] = useState<ModelCatalog['classification'] | null>(null);
   const [lookupError, setLookupError] = useState('');
   const [lookupBusy, setLookupBusy] = useState(false);
+  const lookupRequest = useRef<AbortController | null>(null);
 
-  const catalogQuery = useQuery<ModelCatalog>({
+  useEffect(() => {
+    setLookupBusy(false);
+    return () => {
+      lookupRequest.current?.abort();
+      lookupRequest.current = null;
+    };
+  }, [active, authEpoch]);
+
+  const catalogQuery = useMonitorQuery<ModelCatalog>({
     key: `monitor-model-tiers:${authEpoch}`,
+    enabled: active,
+    interval: 4 * POLL_INTERVAL_MS, // Configuration changes less often than the queue.
     fetcher: (signal) => reads.modelTiers(client, undefined, signal),
   });
 
@@ -123,6 +136,7 @@ function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
 
   const handleLookup = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!active || lookupRequest.current) return;
     const trimmed = modelInput.trim();
     if (!trimmed) {
       setLookupResult(null);
@@ -131,14 +145,21 @@ function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
     }
     setLookupError('');
     setLookupBusy(true);
+    const controller = new AbortController();
+    lookupRequest.current = controller;
     try {
-      const result = await reads.modelTiers(client, trimmed);
+      const result = await reads.modelTiers(client, trimmed, controller.signal);
+      if (controller.signal.aborted) return;
       setLookupResult(result.classification ?? { model_id: trimmed, tier: 'U' });
     } catch (error) {
+      if (controller.signal.aborted) return;
       setLookupResult(null);
       setLookupError(errorMessage(error));
     } finally {
-      setLookupBusy(false);
+      if (lookupRequest.current === controller) {
+        lookupRequest.current = null;
+        setLookupBusy(false);
+      }
     }
   };
 
@@ -147,6 +168,10 @@ function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
       <div className="section-head">
         <div>
           <h2 id="model-tiers-heading">模型分级指南</h2>
+          <QueryTime source="模型分级目录" query={catalogQuery} />
+          {!catalogQuery.data && tiersView.keys.length > 0 && (
+            <span className="card-meta">来源：集群快照</span>
+          )}
           <p className="section-intro">按模型数学能力划分档位，用于节点路由与骨架补全调度。</p>
         </div>
         {tiersView.sources.length ? (
@@ -215,18 +240,19 @@ function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
         </div>
       ) : null}
 
-      {catalogQuery.loading && !tiersView.keys.length ? (
+      {catalogQuery.error && !catalogQuery.data && (
+        <div className="empty-state" style={{ marginTop: 16 }} role="alert">
+          <p>暂时无法加载模型分级目录：{errorMessage(catalogQuery.error)}</p>
+          <button type="button" className="button button-small" disabled={catalogQuery.loading} onClick={catalogQuery.refresh}>
+            重试
+          </button>
+        </div>
+      )}
+      {catalogQuery.loading && !catalogQuery.data && !tiersView.keys.length ? (
         <div className="tier-grid" aria-busy="true">
           {[0, 1, 2].map((index) => (
             <div key={index} className="tier-card skeleton-card" />
           ))}
-        </div>
-      ) : catalogQuery.error && !tiersView.keys.length ? (
-        <div className="empty-state" style={{ marginTop: 16 }} role="alert">
-          <p>暂时无法加载模型分级目录：{errorMessage(catalogQuery.error)}</p>
-          <button type="button" className="button button-small" onClick={catalogQuery.refresh}>
-            重试
-          </button>
         </div>
       ) : tiersView.keys.length ? (
         <div className="tier-grid">
@@ -255,7 +281,7 @@ function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
             );
           })}
         </div>
-      ) : (
+      ) : catalogQuery.error ? null : (
         <p className="muted" style={{ marginTop: 16 }}>
           暂无模型分级数据
         </p>
@@ -266,7 +292,7 @@ function ModelTiersSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
 
 /* ---------------------------- 2. dispatch queue --------------------------- */
 
-function DispatchQueueSection() {
+function DispatchQueueSection({ active }: { active: boolean }) {
   const { client, connected, authEpoch, bootstrap } = useSession();
   const navigate = useNavigate();
   const [draftModel, setDraftModel] = useState('');
@@ -276,9 +302,9 @@ function DispatchQueueSection() {
 
   const canQuery = connected || Boolean(bootstrap.tokenless_workbench);
 
-  const queueQuery = useQuery<DispatchQueue>({
+  const queueQuery = useMonitorQuery<DispatchQueue>({
     key: `monitor-dispatch:${authEpoch}:${appliedModel}:${readyOnly ? '1' : '0'}`,
-    enabled: canQuery,
+    enabled: active && canQuery,
     fetcher: (signal) =>
       reads.dispatchQueue(
         client,
@@ -296,7 +322,14 @@ function DispatchQueueSection() {
         header: '任务 ID',
         mono: true,
         sortValue: (row) => row.task_id,
-        render: (row) => row.task_id,
+        render: (row) => (
+          <Link
+            to={`/workbench/${encodeURIComponent(row.task_id)}`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {row.task_id}
+          </Link>
+        ),
       },
       {
         key: 'node_id',
@@ -345,7 +378,9 @@ function DispatchQueueSection() {
 
   const onApply = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setAppliedModel(draftModel.trim());
+    const model = draftModel.trim();
+    if (model !== appliedModel) setAppliedModel(model);
+    else if (!queueQuery.loading) queueQuery.refresh();
   };
 
   return (
@@ -353,9 +388,10 @@ function DispatchQueueSection() {
       <div className="section-head">
         <div>
           <h2 id="dispatch-queue-heading">调度队列</h2>
+          {canQuery && !unauthorized && <QueryTime source="调度队列" query={queueQuery} />}
           <p className="section-intro">按调用方模型档位与依赖就绪状态预览当前可认领节点。</p>
         </div>
-        {queueQuery.data ? (
+        {canQuery && !unauthorized && queueQuery.data ? (
           <Badge tone={tierTone(queueQuery.data.caller_tier)}>
             调用档位：{queueQuery.data.caller_tier}
           </Badge>
@@ -413,15 +449,19 @@ function DispatchQueueSection() {
               />
               <span>仅看依赖就绪</span>
             </label>
-            <button type="submit" className="button button-small">
+            <button
+              type="submit"
+              className="button button-small"
+              disabled={queueQuery.loading && draftModel.trim() === appliedModel}
+            >
               筛选队列
             </button>
           </form>
 
-          {queueQuery.error ? (
+          {queueQuery.error && !queueQuery.data ? (
             <div className="empty-state" role="alert">
               <p>暂时无法读取调度队列：{errorMessage(queueQuery.error)}</p>
-              <button type="button" className="button button-small" onClick={queueQuery.refresh}>
+              <button type="button" className="button button-small" disabled={queueQuery.loading} onClick={queueQuery.refresh}>
                 重试
               </button>
             </div>
@@ -488,8 +528,7 @@ function orderWorkersByDefault(workers: PoolWorker[]): PoolWorker[] {
   return workers
     .map((worker, index) => ({ worker, index }))
     .sort((a, b) => {
-      const onlineDelta =
-        Number(b.worker.status === 'ONLINE') - Number(a.worker.status === 'ONLINE');
+      const onlineDelta = Number(isWorkerOnline(b.worker)) - Number(isWorkerOnline(a.worker));
       if (onlineDelta !== 0) return onlineDelta;
       const completedDelta = b.worker.jobs_completed - a.worker.jobs_completed;
       if (completedDelta !== 0) return completedDelta;
@@ -498,12 +537,12 @@ function orderWorkersByDefault(workers: PoolWorker[]): PoolWorker[] {
     .map(({ worker }) => worker);
 }
 
-function VerifierHealthSection({ snapshot }: { snapshot: LiveSnapshot | null }) {
+function VerifierHealthSection({ snapshot, active }: { snapshot: LiveSnapshot | null; active: boolean }) {
   const { client, connected, authEpoch } = useSession();
 
-  const poolQuery = useQuery<VerifierPool>({
+  const poolQuery = useMonitorQuery<VerifierPool>({
     key: `monitor-verifiers:${authEpoch}:${connected ? 'auth' : 'anon'}`,
-    enabled: connected,
+    enabled: active && connected,
     fetcher: (signal) => reads.verifiers(client, signal),
   });
 
@@ -521,7 +560,7 @@ function VerifierHealthSection({ snapshot }: { snapshot: LiveSnapshot | null }) 
         render: (row) => (
           <div>
             <bdi dir="auto">{row.display_name?.trim() || row.worker_id || '—'}</bdi>
-            {row.display_name?.trim() ? <span className="admin-cell-sub">节点 ID <bdi dir="ltr">{row.worker_id || '—'}</bdi></span> : null}
+            {row.display_name?.trim() ? <span className="cell-sub">节点 ID <bdi dir="ltr">{row.worker_id || '—'}</bdi></span> : null}
           </div>
         ),
       },
@@ -529,11 +568,18 @@ function VerifierHealthSection({ snapshot }: { snapshot: LiveSnapshot | null }) 
         key: 'status',
         header: '状态',
         sortValue: (row) => row.status,
-        render: (row) => (
-          <Badge tone={row.status === 'ONLINE' ? 'flesh' : row.status === 'STALE' ? 'pit' : 'muted'}>
-            {row.status === 'ONLINE' ? '在线' : row.status === 'STALE' ? '失联' : row.status}
-          </Badge>
-        ),
+        render: (row) => {
+          const badges = resolveMonitorWorkerStatusBadges(row);
+          return (
+            <div className="badge-group">
+              {badges.map((badge) => (
+                <Badge key={badge.label} tone={badge.tone} title={badge.title}>
+                  {badge.label}
+                </Badge>
+              ))}
+            </div>
+          );
+        },
       },
       {
         key: 'backend',
@@ -547,9 +593,10 @@ function VerifierHealthSection({ snapshot }: { snapshot: LiveSnapshot | null }) 
         render: (row) => {
           const onlyOwn = row.capabilities?.only_own === true;
           const sharedDrafts = row.capabilities?.participant_shared_drafts === true;
+          const trusted = !isWorkerQuarantined(row) && Boolean(row.trusted);
           return (
             <div className="badge-group">
-              <Badge tone={row.trusted ? 'skin' : 'muted'}>{row.trusted ? '可信算力' : '普通'}</Badge>
+              <Badge tone={trusted ? 'skin' : 'muted'}>{trusted ? '可信算力' : '普通'}</Badge>
               <Badge tone="muted">{onlyOwn ? '仅本人草稿' : sharedDrafts ? '共享草稿' : '共享池'}</Badge>
             </div>
           );
@@ -600,6 +647,7 @@ function VerifierHealthSection({ snapshot }: { snapshot: LiveSnapshot | null }) 
       <div className="section-head">
         <div>
           <h2 id="verifier-health-heading">验证集群健康摘要</h2>
+          {connected && <QueryTime source="验证节点池" query={poolQuery} />}
           <p className="section-intro">
             展示验证节点池的聚合吞吐与节点健康状态；未登录公共视图不公开节点原始标识符。
           </p>
@@ -646,14 +694,14 @@ function VerifierHealthSection({ snapshot }: { snapshot: LiveSnapshot | null }) 
             </p>
           )}
         </div>
-      ) : poolQuery.error ? (
+      ) : poolQuery.error && !poolQuery.data ? (
         <div className="empty-state" role="alert">
           <p>
             {poolQuery.error instanceof ApiError && poolQuery.error.status === 404
               ? '当前 Host 未启用验证池能力组（verifiers，GET /api/verifiers 返回 404），请检查 PROOFMESH_CAPABILITIES 配置。'
               : `暂时无法读取验证节点池：${errorMessage(poolQuery.error)}`}
           </p>
-          <button type="button" className="button button-small" onClick={poolQuery.refresh}>
+          <button type="button" className="button button-small" disabled={poolQuery.loading} onClick={poolQuery.refresh}>
             重试
           </button>
         </div>
@@ -665,7 +713,7 @@ function VerifierHealthSection({ snapshot }: { snapshot: LiveSnapshot | null }) 
                 <dt>在线节点</dt>
                 <dd>
                   <span className="stat-value">
-                    {formatInteger(workerRows.filter((row) => row.status === 'ONLINE').length)}
+                    {formatInteger(workerRows.filter((row) => isWorkerOnline(row)).length)}
                   </span>
                   <small>共 {formatInteger(workerRows.length)} 个</small>
                 </dd>
@@ -674,7 +722,7 @@ function VerifierHealthSection({ snapshot }: { snapshot: LiveSnapshot | null }) 
                 <dt>可信算力</dt>
                 <dd>
                   <span className="stat-value">
-                    {formatInteger(workerRows.filter((row) => Boolean(row.trusted)).length)}
+                    {formatInteger(workerRows.filter((row) => !isWorkerQuarantined(row) && Boolean(row.trusted)).length)}
                   </span>
                 </dd>
               </div>

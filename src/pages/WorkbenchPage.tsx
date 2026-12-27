@@ -4,29 +4,29 @@
  * v2 avocado minimalist aesthetic with shared UI primitives.
  */
 
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { hasToolkit, hasVerifierPool } from '@/api/config';
+import { hasMcpCapability, hasVerifierPool } from '@/api/config';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, mcpToolResult, reads } from '@/api/endpoints';
 import type { ProposalRow, TaskDetail, TaskListItem } from '@/api/types';
-import { CopyButton } from '@/components/CopyButton';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { HealthRecoveryCard } from '@/components/HealthRecoveryCard';
-import { Badge, LeanCode, SubTabs, TabFallback, subTabPanelProps, type SubTab } from '@/components/ui';
-import { formatInteger } from '@/core/format';
+import { MemberAuthGate } from '@/components/MemberAuthGate';
+import { Badge, CopyButton, LeanCode, SubTabs, TabFallback, subTabPanelProps, type SubTab } from '@/components/ui';
+import { formatClock, formatInteger } from '@/core/format';
 import { useQuery } from '@/core/hooks';
-import { useSession } from '@/core/session';
-import { WorkbenchAuthGate } from '@/features/workbench/AuthGate';
+import { useSessionAccess } from '@/core/session';
 import { CreateTaskModal } from '@/features/workbench/CreateTaskModal';
+import type { PolicySaveToken } from '@/features/workbench/ProposalsPolicyTab';
 import { TaskDirectory } from '@/features/workbench/TaskDirectory';
 import {
   canManageTask,
-  isVerifierOnlyRoles,
   taskNodeCounts,
   taskProgress,
   taskStatusMeta,
-  unwrapNotes,
+  unwrapNotesEnvelope,
 } from '@/features/workbench/utils';
 import '@/styles/workbench.css';
 
@@ -35,20 +35,16 @@ type WorkbenchTabId =
   | 'merged'
   | 'notes'
   | 'proposals'
-  | 'explorations'
   | 'verifications'
-  | 'draft'
-  | 'toolkit';
+  | 'draft';
 
 const WORKBENCH_TABS = new Set<WorkbenchTabId>([
   'tree',
   'merged',
   'notes',
   'proposals',
-  'explorations',
   'verifications',
   'draft',
-  'toolkit',
 ]);
 
 function parseWorkbenchTab(raw: string | null): WorkbenchTabId {
@@ -61,10 +57,8 @@ const loadProofTreeTab = () => import('@/features/workbench/ProofTreeTab');
 const loadMergedProofTab = () => import('@/features/workbench/MergedProofTab');
 const loadNotesTab = () => import('@/features/workbench/NotesTab');
 const loadProposalsPolicyTab = () => import('@/features/workbench/ProposalsPolicyTab');
-const loadExplorationsTab = () => import('@/features/workbench/ExplorationsTab');
 const loadVerificationsCreditsTab = () => import('@/features/workbench/VerificationsCreditsTab');
 const loadDraftVerifyTab = () => import('@/features/workbench/DraftVerifyTab');
-const loadToolkitSearchTab = () => import('@/features/workbench/ToolkitSearchTab');
 
 const ProofTreeTab = lazy(() => loadProofTreeTab().then((module) => ({ default: module.ProofTreeTab })));
 const MergedProofTab = lazy(() => loadMergedProofTab().then((module) => ({ default: module.MergedProofTab })));
@@ -72,17 +66,11 @@ const NotesTab = lazy(() => loadNotesTab().then((module) => ({ default: module.N
 const ProposalsPolicyTab = lazy(() =>
   loadProposalsPolicyTab().then((module) => ({ default: module.ProposalsPolicyTab })),
 );
-const ExplorationsTab = lazy(() =>
-  loadExplorationsTab().then((module) => ({ default: module.ExplorationsTab })),
-);
 const VerificationsCreditsTab = lazy(() =>
   loadVerificationsCreditsTab().then((module) => ({ default: module.VerificationsCreditsTab })),
 );
 const DraftVerifyTab = lazy(() =>
   loadDraftVerifyTab().then((module) => ({ default: module.DraftVerifyTab })),
-);
-const ToolkitSearchTab = lazy(() =>
-  loadToolkitSearchTab().then((module) => ({ default: module.ToolkitSearchTab })),
 );
 
 const WORKBENCH_TAB_PREFETCH: Record<WorkbenchTabId, () => Promise<unknown>> = {
@@ -90,10 +78,8 @@ const WORKBENCH_TAB_PREFETCH: Record<WorkbenchTabId, () => Promise<unknown>> = {
   merged: loadMergedProofTab,
   notes: loadNotesTab,
   proposals: loadProposalsPolicyTab,
-  explorations: loadExplorationsTab,
   verifications: loadVerificationsCreditsTab,
   draft: loadDraftVerifyTab,
-  toolkit: loadToolkitSearchTab,
 };
 
 function prefetchWorkbenchTab(tab: WorkbenchTabId): void {
@@ -102,43 +88,41 @@ function prefetchWorkbenchTab(tab: WorkbenchTabId): void {
 
 export function WorkbenchPage() {
   const { taskId } = useParams<{ taskId?: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedNodeId = searchParams.get('node');
   const navigate = useNavigate();
-  const session = useSession();
+  const session = useSessionAccess();
 
-  // Native route manifests do not expose the legacy exploration endpoints.
-  const showExplorations = session.bootstrap.capabilities === undefined;
-  const showVerification = hasVerifierPool(session.bootstrap);
-  const showDraft = showVerification ||
-    (session.bootstrap.remote_verifier === true && session.bootstrap.capabilities?.includes('mcp'));
-  const showToolkit = hasToolkit(session.bootstrap);
-  const requestedTab = parseWorkbenchTab(searchParams.get('tab'));
-  const verifierOnly = session.connected && isVerifierOnlyRoles(session.roles);
+  const hasMcp = hasMcpCapability(session.bootstrap);
+  const showDraft = hasVerifierPool(session.bootstrap) || (hasMcp && session.bootstrap.remote_verifier === true);
+  const selectedTab = parseWorkbenchTab(searchParams.get('tab'));
+  const { verifierOnly, canCreateTask } = session;
   const canLoadWorkbench =
     session.bootstrapReady && session.canOpenWorkbench && session.rolesReady && !verifierOnly;
-  const canCreateTask = session.isPlanner || session.isAdmin;
-  const canVerifyDraft = Boolean(showDraft) && session.connected && session.rolesReady && !verifierOnly;
+  const canVerifyDraft = showDraft && hasMcp && session.connected && session.rolesReady && !verifierOnly;
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [selectedTab, setSelectedTab] = useState<WorkbenchTabId>(requestedTab);
-  const hiddenTab =
-    (selectedTab === 'explorations' && !showExplorations) ||
-    (selectedTab === 'draft' && !showDraft) ||
-    (selectedTab === 'toolkit' && !showToolkit);
+  const editorKey = JSON.stringify([taskId, session.memberId, session.authEpoch]);
+  const [visitedTabs, setVisitedTabs] = useState<Set<WorkbenchTabId>>(() => new Set());
+  const selectTab = useCallback((tab: WorkbenchTabId, replace = false) => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      if (tab === 'tree') next.delete('tab');
+      else next.set('tab', tab);
+      return next;
+    }, { replace });
+  }, [setSearchParams]);
+  const hiddenTab = selectedTab === 'draft' && !showDraft;
   const activeTab = hiddenTab ? 'tree' : selectedTab;
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [draftNodeId, setDraftNodeId] = useState<string | null>(null);
+  useEffect(() => {
+    setVisitedTabs(new Set());
+  }, [editorKey]);
 
   useEffect(() => {
-    document.title = taskId ? `${taskId} · 证明工作台 · ProofMesh` : '证明工作台 · ProofMesh';
-  }, [taskId]);
-
-  /* Reset per-task UI state when navigating between tasks. */
-  useEffect(() => {
-    setSelectedTab(requestedTab);
-    setSelectedNodeId(null);
-    setDraftNodeId(null);
-  }, [taskId, requestedTab]);
+    if (selectedTab === 'notes' || selectedTab === 'draft') {
+      setVisitedTabs((visited) => new Set(visited).add(selectedTab));
+    }
+  }, [selectedTab, editorKey]);
 
   const tasksQuery = useQuery<TaskListItem[]>({
     key: canLoadWorkbench ? `wb-tasks:${session.authEpoch}` : null,
@@ -154,26 +138,45 @@ export function WorkbenchPage() {
 
   const tasks = tasksQuery.data ?? [];
   const task = taskQuery.data?.task_id === taskId ? taskQuery.data : null;
+  // Anchor the Host clock when the task arrives, even if the draft tab opens much later.
+  const serverTime = task?.server_time;
+  const clockOffsetMs = useMemo(() => serverTime == null ? 0 : serverTime * 1000 - Date.now(), [serverTime]);
+  const policySaveSequenceRef = useRef(0);
+  const latestPolicySaveRef = useRef<PolicySaveToken | null>(null);
+
+  useEffect(() => {
+    policySaveSequenceRef.current = 0;
+    latestPolicySaveRef.current = null;
+  }, [taskId]);
+
+  const onPolicySaveStarted = useCallback((savingTaskId: string): PolicySaveToken => {
+    const saveToken = { taskId: savingTaskId, sequence: policySaveSequenceRef.current + 1 };
+    policySaveSequenceRef.current = saveToken.sequence;
+    latestPolicySaveRef.current = saveToken;
+    return saveToken;
+  }, []);
+
+  useEffect(() => {
+    document.title = taskId
+      ? `${task?.module_name || taskId} · 证明工作台 · ProofMesh`
+      : '证明工作台 · ProofMesh';
+  }, [taskId, task?.module_name]);
 
   // Keep the last loaded counts when switching tabs, but only fetch the visible list.
   const listKey = canLoadWorkbench && task ? `${task.task_id}:${session.authEpoch}` : null;
   const notesQuery = useQuery({
     key: listKey && `wb-notes:${listKey}`,
     enabled: activeTab === 'notes',
-    fetcher: async (signal) => unwrapNotes(await reads.taskNotes(session.client, taskId!, signal)),
-  });
-  const explorationsQuery = useQuery({
-    key: listKey && `wb-explorations:${listKey}`,
-    enabled: activeTab === 'explorations',
-    fetcher: (signal) => reads.taskExplorations(session.client, taskId!, { limit: 50 }, signal),
+    fetcher: async (signal) => unwrapNotesEnvelope(await reads.taskNotes(session.client, taskId!, signal)),
   });
   // Some Hosts omit the pending queue from the task overview.
-  const canListProposals = session.connected && (session.isPlanner || session.roles.includes('prover'));
+  const canListProposals = session.connected && (session.isPlanner || session.isProver);
   const hasNativeProposalsRest = session.bootstrap.capabilities?.includes('planner') ?? false;
-  const hasMcpFallback = session.bootstrap.capabilities === undefined || session.bootstrap.capabilities.includes('mcp');
+  const hasMcpFallback = hasMcp;
+  const hasProposalsChannel = hasNativeProposalsRest || hasMcpFallback;
   const proposalsQuery = useQuery({
-    key: listKey && canListProposals && !task?.pending_proposals ? `wb-proposals:${listKey}` : null,
-    enabled: activeTab === 'proposals',
+    key: listKey && canListProposals && hasProposalsChannel && !task?.pending_proposals ? `wb-proposals:${listKey}` : null,
+    enabled: activeTab === 'proposals' && hasProposalsChannel,
     fetcher: async (signal) => {
       if (hasNativeProposalsRest) {
         try {
@@ -185,8 +188,14 @@ export function WorkbenchPage() {
           }
         }
       }
+      if (!hasMcpFallback) {
+        throw new Error('当前 Host 未启用提案查询能力（planner / mcp）');
+      }
       const reply = await commands.callMcpTool(
-        session.client, 'list_replan_proposals', { task_id: taskId!, status: 'PENDING' }, signal,
+        session.client,
+        'replan_node',
+        { action: 'list', task_id: taskId!, status: 'PENDING' },
+        signal,
       );
       const result = mcpToolResult<{ proposals: ProposalRow[] }>(reply);
       if (!result || typeof result === 'string' || !Array.isArray(result.proposals)) {
@@ -211,36 +220,47 @@ export function WorkbenchPage() {
     navigate('/workbench');
   }, [navigate]);
 
+  const selectNode = useCallback((nodeId: string | null) => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      if (nodeId) next.set('node', nodeId); else next.delete('node');
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+
   const jumpToNode = useCallback((nodeId: string) => {
-    setSelectedNodeId(nodeId);
-    setSelectedTab('tree');
-  }, []);
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete('tab');
+      next.set('node', nodeId);
+      return next;
+    });
+  }, [setSearchParams]);
 
   const openDraftForNode = useCallback((nodeId: string) => {
-    setDraftNodeId(nodeId);
-    setSelectedTab('draft');
-  }, []);
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.set('tab', 'draft');
+      next.set('node', nodeId);
+      return next;
+    });
+  }, [setSearchParams]);
 
   const refreshAll = () => {
     taskQuery.refresh();
     tasksQuery.refresh();
     if (activeTab === 'notes') notesQuery.refresh();
-    if (activeTab === 'explorations') explorationsQuery.refresh();
     if (activeTab === 'proposals') proposalsQuery.refresh();
   };
 
   const subTabs: Array<SubTab<WorkbenchTabId>> = [
     { id: 'tree', label: '证明树', count: task?.nodes?.length ?? 0 },
     { id: 'merged', label: '合并证明' },
-    { id: 'notes', label: '笔记与公告', count: notesQuery.data?.length },
+    { id: 'notes', label: '笔记与公告', count: notesQuery.data?.notes.length },
     { id: 'proposals', label: '提案与策略', count: pendingProposals?.length },
+    { id: 'verifications', label: '任务贡献' },
   ];
-  if (showExplorations) {
-    subTabs.push({ id: 'explorations', label: '探索工单', count: explorationsQuery.data?.orders?.length });
-  }
-  subTabs.push({ id: 'verifications', label: showVerification ? '验证与贡献' : '任务贡献' });
   if (showDraft) subTabs.push({ id: 'draft', label: '草稿验证' });
-  if (showToolkit) subTabs.push({ id: 'toolkit', label: '工具库检索' });
 
   /* Wait for bootstrap before showing auth gate to avoid flashing (#66). */
   if (!session.bootstrapReady) {
@@ -260,7 +280,7 @@ export function WorkbenchPage() {
         <div className="page-head">
           <h1>证明工作台</h1>
         </div>
-        <WorkbenchAuthGate />
+        <MemberAuthGate />
       </div>
     );
   }
@@ -271,7 +291,7 @@ export function WorkbenchPage() {
         <div className="page-head">
           <h1>证明工作台</h1>
         </div>
-        {session.healthError ? (
+        {session.healthFailed ? (
           <HealthRecoveryCard />
         ) : (
           <div className="card skeleton-card" aria-busy="true" />
@@ -286,7 +306,7 @@ export function WorkbenchPage() {
         <div className="page-head">
           <h1>证明工作台</h1>
         </div>
-        <WorkbenchAuthGate verifierOnly />
+        <MemberAuthGate verifierOnly />
       </div>
     );
   }
@@ -299,7 +319,6 @@ export function WorkbenchPage() {
           loading={tasksQuery.loading}
           error={tasksQuery.error}
           canCreate={canCreateTask}
-          onSelect={openTask}
           onRefresh={tasksQuery.refresh}
           onOpenCreate={() => setCreateOpen(true)}
         />
@@ -327,7 +346,7 @@ export function WorkbenchPage() {
                     ) : null}
                     {tasks.map((item) => (
                       <option key={item.task_id} value={item.task_id}>
-                        {item.task_id} · {item.module_name}
+                        {item.module_name} · {item.task_id}
                       </option>
                     ))}
                   </select>
@@ -356,6 +375,13 @@ export function WorkbenchPage() {
             </div>
           </div>
 
+          {taskQuery.error && task ? (
+            <p className="notice" role="alert">
+              任务刷新失败，仍显示最近成功的数据：{errorMessage(taskQuery.error)}
+              {taskQuery.updatedAt > 0 ? ` · 最近成功读取于 ${formatClock((performance.timeOrigin + taskQuery.updatedAt) / 1000)}` : ''}
+              <button type="button" className="button button-small" onClick={taskQuery.refresh}>重试</button>
+            </p>
+          ) : null}
           {taskQuery.error && !task ? (
             <section className="card empty-state" role="alert">
               <p>无法加载任务 {taskId}：{errorMessage(taskQuery.error)}</p>
@@ -378,7 +404,7 @@ export function WorkbenchPage() {
                 <SubTabs
                   tabs={subTabs}
                   value={activeTab}
-                  onChange={setSelectedTab}
+                  onChange={selectTab}
                   label="任务工作台子页"
                   idPrefix="wb-task"
                   onPrefetch={prefetchWorkbenchTab}
@@ -386,57 +412,74 @@ export function WorkbenchPage() {
               </div>
 
               <div {...subTabPanelProps('wb-task', activeTab)}>
-                <ErrorBoundary key={`${task.task_id}:${activeTab}`} label="任务工作台内容">
-                  <Suspense fallback={<TabFallback label="正在加载工作台页签…" />}>
-                    {activeTab === 'tree' ? (
+                <Suspense fallback={<TabFallback label="正在加载工作台页签…" />}>
+                  {(activeTab === 'notes' || visitedTabs.has('notes')) && (
+                    <div hidden={activeTab !== 'notes'}>
+                      <ErrorBoundary key={editorKey} label="任务笔记">
+                        <NotesTab task={task} query={notesQuery} onJumpNode={jumpToNode} onNotePosted={refreshAll} />
+                      </ErrorBoundary>
+                    </div>
+                  )}
+                  {showDraft && (activeTab === 'draft' || visitedTabs.has('draft')) && (
+                    <div hidden={activeTab !== 'draft'}>
+                      <ErrorBoundary key={editorKey} label="草稿验证">
+                        <DraftVerifyTab
+                          clockOffsetMs={clockOffsetMs}
+                          task={task}
+                          initialNodeId={selectedNodeId}
+                          onNodeChange={selectNode}
+                          onVerified={taskQuery.refresh}
+                        />
+                      </ErrorBoundary>
+                    </div>
+                  )}
+                  <ErrorBoundary key={`${editorKey}:${activeTab}`} label="任务工作台内容">
+                    {activeTab === 'tree' && (
                       <ProofTreeTab
+                        key={session.authEpoch}
+                        taskUpdatedAt={taskQuery.updatedAt}
                         task={task}
                         selectedNodeId={selectedNodeId}
-                        onSelectNode={setSelectedNodeId}
+                        onSelectNode={selectNode}
                         canManage={canManage}
                         canVerifyDraft={canVerifyDraft}
                         isPlannerNonOwner={isPlannerNonOwner}
                         onOpenDraft={openDraftForNode}
                         onMutated={refreshAll}
                       />
-                    ) : null}
-
-                    {activeTab === 'merged' ? <MergedProofTab task={task} /> : null}
-
-                    {activeTab === 'notes' ? (
-                      <NotesTab task={task} query={notesQuery} onJumpNode={jumpToNode} onNotePosted={refreshAll} />
-                    ) : null}
-
-                    {activeTab === 'proposals' ? (
+                    )}
+                    {activeTab === 'merged' && <MergedProofTab task={task} />}
+                    {activeTab === 'proposals' && (
                       <ProposalsPolicyTab
                         task={task}
                         proposals={pendingProposals}
                         query={proposalsQuery}
+                        hasProposalsChannel={hasProposalsChannel}
                         canManage={canManage}
                         onJumpNode={jumpToNode}
-                        onMutated={refreshAll}
+                        onPolicySaveStarted={onPolicySaveStarted}
+                        onMutated={(applyPolicy, saveToken) => {
+                          if (!applyPolicy) return refreshAll();
+                          const latestSave = latestPolicySaveRef.current;
+                          if (
+                            !saveToken
+                            || saveToken.taskId !== taskId
+                            || latestSave?.taskId !== saveToken.taskId
+                            || saveToken.sequence < latestSave.sequence
+                          ) {
+                            return;
+                          }
+                          // Retire the pre-save read before its continuation can overwrite the committed policy.
+                          flushSync(() => {
+                            taskQuery.mutate((current) => applyPolicy(current ?? task));
+                            refreshAll();
+                          });
+                        }}
                       />
-                    ) : null}
-
-                    {activeTab === 'explorations' ? (
-                      <ExplorationsTab task={task} query={explorationsQuery} onJumpNode={jumpToNode} onAdopted={refreshAll} />
-                    ) : null}
-
-                    {activeTab === 'verifications' ? (
-                      <VerificationsCreditsTab task={task} onJumpNode={jumpToNode} />
-                    ) : null}
-
-                    {activeTab === 'draft' ? (
-                      <DraftVerifyTab
-                        task={task}
-                        initialNodeId={draftNodeId ?? selectedNodeId}
-                        onVerified={taskQuery.refresh}
-                      />
-                    ) : null}
-
-                    {activeTab === 'toolkit' && showToolkit ? <ToolkitSearchTab task={task} /> : null}
-                  </Suspense>
-                </ErrorBoundary>
+                    )}
+                    {activeTab === 'verifications' && <VerificationsCreditsTab task={task} onJumpNode={jumpToNode} />}
+                  </ErrorBoundary>
+                </Suspense>
               </div>
             </>
           )}
@@ -472,8 +515,8 @@ function TaskHeroCard({ task }: { task: TaskDetail }) {
               <CopyButton text={task.task_id} label="任务 ID" />
               <Badge tone={status.tone}>{status.label}</Badge>
               {task.catalogue_paused ? <Badge tone="pit">目录暂停</Badge> : null}
-              {dispatchOff ? <Badge tone="muted">派发已关闭</Badge> : null}
-              <Badge tone="muted">P{task.priority}</Badge>
+              {dispatchOff ? <Badge tone="muted">已停派</Badge> : null}
+              <Badge tone="muted">优先级 {task.priority}</Badge>
             </div>
             <h1 className="wb-hero-title">{task.module_name}</h1>
           </div>
@@ -489,7 +532,7 @@ function TaskHeroCard({ task }: { task: TaskDetail }) {
               <span className="wb-progress-fill" style={{ width: `${progress.pct}%` }} />
             </div>
             <div className="wb-task-metrics">
-              <span>开放 {formatInteger(counts.open)}</span>
+              <span>待认领 {formatInteger(counts.open)}</span>
               <span>证明中 {formatInteger(counts.leased)}</span>
               <span>待重规划 {formatInteger(counts.needsReplan)}</span>
               {pausedCount > 0 ? <span className="wb-metric-warn">暂停 {formatInteger(pausedCount)}</span> : null}

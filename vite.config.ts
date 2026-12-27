@@ -67,5 +67,9 @@ export default defineConfig({
     setupFiles: ['tests/setup.ts'],
     include: ['tests/**/*.test.{ts,tsx}'],
     css: false,
+    /* Chained boot requests can take longer than vitest's 5000 ms default when
+     * the suite runs under CPU contention; `tests/setup.ts` raises the Testing
+     * Library wait window to match. No retries: every test must pass once. */
+    testTimeout: 15000,
   },
 });

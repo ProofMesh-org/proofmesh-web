@@ -3,10 +3,13 @@
 .welcome-help {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 2px;
-  padding: 6px 4px;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
+  padding: 6px 6px;
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
@@ -62,7 +65,7 @@
 .welcome-banner-kicker {
   color: var(--accent-text);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   letter-spacing: 0.15em;
 }
@@ -70,14 +73,14 @@
 .welcome-banner-title {
   margin-top: 2px;
   color: var(--text);
-  font-size: 14.5px;
+  font-size: var(--fs-body);
   font-weight: 650;
 }
 
 .welcome-banner-text {
   margin-top: 1px;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 
 .welcome-banner-link {
@@ -89,7 +92,7 @@
   border-radius: 999px;
   background: var(--accent);
   color: var(--on-accent);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-weight: 650;
   text-decoration: none;
   white-space: nowrap;
@@ -109,7 +112,7 @@
   border-radius: 999px;
   background: transparent;
   color: var(--muted);
-  font-size: 22px;
+  font-size: var(--fs-lg);
   line-height: 1;
   cursor: pointer;
 }
@@ -155,7 +158,7 @@
   border: 1px solid transparent;
   border-radius: 999px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   text-decoration: none;
   white-space: nowrap;
 }
@@ -190,7 +193,7 @@
 .welcome-kicker {
   color: var(--accent-text);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   letter-spacing: 0.15em;
   text-transform: uppercase;
@@ -240,7 +243,7 @@
 .welcome-cta {
   height: 46px;
   padding: 0 22px;
-  font-size: 15px;
+  font-size: var(--fs-body);
   font-weight: 600;
 }
 
@@ -258,13 +261,13 @@
   align-items: baseline;
   gap: 7px;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 
 .welcome-facts dt {
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 17px;
+  font-size: var(--fs-md);
   font-weight: 700;
   letter-spacing: -0.04em;
 }
@@ -348,7 +351,7 @@
   right: 36px;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: var(--fs-xs);
   letter-spacing: 0.16em;
 }
 
@@ -361,7 +364,7 @@
   color: var(--muted);
   box-shadow: 0 10px 24px -18px rgba(0, 0, 0, 0.3);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: var(--fs-xs);
   letter-spacing: 0.1em;
   white-space: nowrap;
 }
@@ -403,7 +406,7 @@
 .welcome-section-note {
   max-width: 25rem;
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   line-height: 1.7;
   text-align: right;
 }
@@ -470,7 +473,7 @@
 .welcome-role-index {
   color: var(--role-accent);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   letter-spacing: 0.06em;
 }
@@ -478,7 +481,7 @@
 .welcome-role-name {
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -486,7 +489,7 @@
 .welcome-role-card h3 {
   margin: 34px 0 10px;
   color: var(--text);
-  font-size: 21px;
+  font-size: var(--fs-lg);
   font-weight: 650;
   line-height: 1.3;
   letter-spacing: -0.025em;
@@ -494,7 +497,7 @@
 
 .welcome-role-card p {
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   line-height: 1.75;
 }
 
@@ -550,13 +553,13 @@
   background: var(--accent-soft);
   color: var(--accent-text);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 700;
 }
 
 .welcome-steps h3 {
   margin: 2px 0 5px;
-  font-size: 16px;
+  font-size: var(--fs-md);
   font-weight: 650;
   line-height: 1.45;
 }
@@ -574,7 +577,7 @@
 
 .welcome-steps li p {
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   line-height: 1.75;
 }
 
@@ -595,7 +598,7 @@
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   text-decoration: none;
 }
 
@@ -620,7 +623,7 @@
   gap: 14px;
   padding: 13px 0;
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   line-height: 1.55;
   list-style: none;
@@ -636,7 +639,7 @@
   flex: none;
   color: var(--accent-text);
   font-family: var(--font-mono);
-  font-size: 17px;
+  font-size: var(--fs-md);
   font-weight: 400;
   line-height: 1;
 }
@@ -649,7 +652,7 @@
   max-width: 45rem;
   padding: 0 22px 14px 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.8;
 }
 
@@ -679,7 +682,7 @@
   max-width: 36rem;
   margin-top: 8px;
   color: inherit;
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   line-height: 1.7;
   opacity: 0.82;
 }
@@ -710,7 +713,7 @@
   align-items: center;
   gap: 4px;
   color: inherit;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   white-space: nowrap;
   text-decoration: none;
 }
@@ -730,7 +733,7 @@
   margin: 0 auto;
   padding: 0 28px 30px;
   color: var(--subtle);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 @media (max-width: 960px) {
@@ -778,7 +781,7 @@
 
   .welcome-back {
     padding-inline: 8px;
-    font-size: 12px;
+    font-size: var(--fs-xs);
   }
 
   .welcome-main {
@@ -800,7 +803,7 @@
   }
 
   .welcome-float-tag {
-    font-size: 8px;
+    font-size: var(--fs-xs);
   }
 
   .welcome-mark-caption {
@@ -813,7 +816,7 @@
   }
 
   .welcome-lede {
-    font-size: 15.5px;
+    font-size: var(--fs-body);
   }
 
   .welcome-actions {
@@ -826,11 +829,11 @@
   }
 
   .welcome-facts div {
-    font-size: 11.5px;
+    font-size: var(--fs-xs);
   }
 
   .welcome-facts dt {
-    font-size: 15px;
+    font-size: var(--fs-body);
   }
 
   .welcome-section {
@@ -859,7 +862,7 @@
 
   .welcome-role-card h3 {
     margin-top: 14px;
-    font-size: 19px;
+    font-size: var(--fs-lg);
   }
 
   .welcome-guide-grid {
@@ -927,17 +930,17 @@
   }
 
   .welcome-banner-title {
-    font-size: 13.5px;
+    font-size: var(--fs-sm);
   }
 
   .welcome-banner-text {
-    font-size: 11.5px;
+    font-size: var(--fs-xs);
   }
 
   .welcome-banner-link {
     margin-left: 49px;
     padding: 7px 12px;
-    font-size: 12px;
+    font-size: var(--fs-xs);
   }
 
   .welcome-banner-close {
@@ -950,5 +953,85 @@
 @media (prefers-reduced-motion: reduce) {
   .welcome-role-card {
     transition: none;
+  }
+}
+
+/* First-visit guidance now lives inside the home hero, after the primary CTA.
+   It no longer pushes the H1 or competes with site-wide notices on every page. */
+.hero > .welcome-banner {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  width: min(100%, 760px);
+  margin: 22px 0 0;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: none;
+  font-size: var(--fs-xs);
+}
+
+.hero > .welcome-banner .welcome-banner-mark {
+  flex-basis: 34px;
+  width: 34px;
+  height: 34px;
+  border-radius: 13px;
+}
+
+.hero > .welcome-banner .welcome-banner-mark .proofmesh-mark {
+  width: 26px;
+  height: 26px;
+}
+
+.hero > .welcome-banner .welcome-banner-copy {
+  display: flex;
+  flex: 1 1 260px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.hero > .welcome-banner .welcome-banner-title {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.hero > .welcome-banner .welcome-banner-text {
+  margin: 0;
+}
+
+.welcome-banner-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-min);
+  border-radius: var(--control-radius);
+}
+
+.welcome-banner-close {
+  width: var(--touch-min);
+  height: var(--touch-min);
+}
+
+@media (max-width: 560px) {
+  .hero > .welcome-banner {
+    align-items: center;
+    gap: 8px 10px;
+    width: 100%;
+    margin-top: 18px;
+  }
+
+  .hero > .welcome-banner .welcome-banner-copy {
+    flex-basis: 180px;
+    padding-right: 0;
+  }
+
+  .hero > .welcome-banner .welcome-banner-link {
+    margin-left: 0;
+  }
+
+  .hero > .welcome-banner .welcome-banner-close {
+    position: static;
   }
 }

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { ArrowIcon, ProofMeshMark } from '@/components/icons';
-import { ThemeToggle } from '@/components/SiteHeader';
+import { ThemeToggle } from '@/components/ThemeToggle';
 import { withBase } from '@/core/base';
 import { markSeen } from './WelcomeBanner';
 
