@@ -37,6 +37,22 @@ interface KeyedQueryState<T> extends QueryState<T> {
   key: string | null;
 }
 
+const MAX_STALE_ABORT_RETRIES = 2;
+
+export function isAbortError(error: unknown): boolean {
+  if (typeof DOMException !== 'undefined' && error instanceof DOMException) {
+    return error.name === 'AbortError';
+  }
+  if (error instanceof Error) {
+    return error.name === 'AbortError';
+  }
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'AbortError'
+  );
+}
+
 function cleanState<T>(key: string | null, data: T | null): KeyedQueryState<T> {
   return { key, data, error: null, loading: false, updatedAt: 0 };
 }
@@ -71,12 +87,15 @@ export function useQuery<T>({
     if (!active || key === null) return;
     const requestKey = key;
     let controller: AbortController | null = null;
+    let disposed = false;
+    let staleAbortRetries = 0;
 
-    const load = async (supersede = true) => {
+    const load = async (supersede = true, isStaleRetry = false) => {
       // A timer-driven poll must not abort the request it is replacing just
       // before that request's own timeout can surface an error. Explicit
       // refreshes and visibility changes still supersede an in-flight read.
-      if (!supersede && controller) return;
+      if (disposed || (!supersede && controller)) return;
+      if (!isStaleRetry) staleAbortRetries = 0;
       controller?.abort();
       const current = new AbortController();
       controller = current;
@@ -85,29 +104,47 @@ export function useQuery<T>({
         const base = prev.key === requestKey ? prev : cleanState(requestKey, initialRef.current);
         return { ...base, loading: true };
       });
+      let retryStaleAbort = false;
       try {
         const data = await fetcherRef.current(signal);
         // A fetcher can still settle after cancellation if it ignores the signal.
-        if (signal.aborted || keyRef.current !== requestKey) return;
+        if (disposed || signal.aborted || keyRef.current !== requestKey) return;
+        staleAbortRetries = 0;
         setState((prev) =>
           prev.key === requestKey
             ? { key: requestKey, data, error: null, loading: false, updatedAt: performance.now() }
             : prev,
         );
       } catch (error) {
-        if (signal.aborted || keyRef.current !== requestKey) return;
-        if (error instanceof DOMException && error.name === 'AbortError') return;
-        setState((prev) =>
-          prev.key === requestKey
-            ? {
-                ...prev,
-                loading: false,
-                error: error instanceof Error ? error : new Error(String(error)),
-              }
-            : prev,
-        );
+        if (disposed || signal.aborted || keyRef.current !== requestKey) return;
+        if (isAbortError(error)) {
+          // A non-controller AbortError (e.g. ApiClient staleSessionAbort() after
+          // client.invalidate() without changing the query key) means this read was
+          // retired mid-flight under an older session generation. Re-run under the
+          // new generation (bounded) instead of stranding the view at loading: true.
+          if (staleAbortRetries < MAX_STALE_ABORT_RETRIES) {
+            staleAbortRetries += 1;
+            retryStaleAbort = true;
+          } else {
+            setState((prev) => (prev.key === requestKey ? { ...prev, loading: false } : prev));
+          }
+        } else {
+          staleAbortRetries = 0;
+          setState((prev) =>
+            prev.key === requestKey
+              ? {
+                  ...prev,
+                  loading: false,
+                  error: error instanceof Error ? error : new Error(String(error)),
+                }
+              : prev,
+          );
+        }
       } finally {
         if (controller === current) controller = null;
+      }
+      if (retryStaleAbort && !disposed && keyRef.current === requestKey && !controller) {
+        void load(true, true);
       }
     };
 
@@ -125,6 +162,7 @@ export function useQuery<T>({
     document.addEventListener('visibilitychange', onVisible);
 
     return () => {
+      disposed = true;
       controller?.abort();
       controller = null;
       if (timer) window.clearInterval(timer);

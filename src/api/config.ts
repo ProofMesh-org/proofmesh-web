@@ -9,8 +9,8 @@
 import type { BootstrapResponse } from './types';
 
 export interface InjectedConfig {
-  /** Explicit compatibility mode for installations still serving the #725 catalogue. */
-  project_api?: 'v4' | 'legacy';
+  /** Explicit project API mode override. */
+  project_api?: 'v4';
   /** Absolute Host base, e.g. "https://host.example/team". Defaults to same origin. */
   api_base?: string;
   /** Pre-resolved bootstrap payload (skips network probing). */
@@ -27,11 +27,15 @@ export function injectedConfig(): InjectedConfig {
   return (typeof window !== 'undefined' && window.__PROOFMESH_CONFIG__) || {};
 }
 
-export function projectApi(bootstrap: BootstrapResponse) {
+export function projectApi(bootstrap: BootstrapResponse): 'v4' | 'disabled' {
   const override = injectedConfig().project_api;
-  if (override) return override;
+  if (override === 'v4') return 'v4';
   if (bootstrap.capabilities && !bootstrap.capabilities.includes('projects')) return 'disabled';
-  return bootstrap.project_api ?? 'v4';
+  return 'v4';
+}
+
+function hasCapability(bootstrap: BootstrapResponse, capability: string): boolean {
+  return bootstrap.capabilities ? bootstrap.capabilities.includes(capability) : true;
 }
 
 // After migration 0026, cluster-live still returns an empty verifier pool.
@@ -40,14 +44,46 @@ export function hasVerifierPool(bootstrap: BootstrapResponse): boolean {
   return bootstrap.capabilities?.includes('verifiers') ?? true;
 }
 
-/** Result patrol routes are retired on v4 native Hosts without `patrol` capability. */
-export function hasPatrol(bootstrap: BootstrapResponse): boolean {
-  return bootstrap.capabilities?.includes('patrol') ?? true;
+/** Account Prover agent slot management (/api/me/agents). Defaults to true on legacy Hosts without a manifest. */
+export function hasAgentsCapability(bootstrap: BootstrapResponse): boolean {
+  return hasCapability(bootstrap, 'agents');
 }
 
-/** Verified-lemma toolkit search is retired on v4 native Hosts without `toolkit` capability. */
-export function hasToolkit(bootstrap: BootstrapResponse): boolean {
-  return bootstrap.capabilities?.includes('toolkit') ?? true;
+/** Personal Access Token routes (/api/me/tokens) mount when agents or GitHub WebFlow is enabled.
+ *  Defaults to true on legacy Hosts without a capabilities manifest. */
+export function hasPersonalTokensCapability(bootstrap: BootstrapResponse): boolean {
+  if (!bootstrap.capabilities) return true;
+  return hasAgentsCapability(bootstrap) || Boolean(bootstrap.github_enabled);
+}
+
+/** Host admin control plane (/api/admin). Defaults to true on legacy Hosts without a manifest. */
+export function hasAdminControlCapability(bootstrap: BootstrapResponse): boolean {
+  return hasCapability(bootstrap, 'admin-control');
+}
+
+/** Planner REST routes (task create, credits, proposals, policy, node guidance/routing/release/counterexample). */
+export function hasPlannerCapability(bootstrap: BootstrapResponse): boolean {
+  return hasCapability(bootstrap, 'planner');
+}
+
+/** MCP HTTP JSON-RPC channel (POST /mcp and verification jobs). */
+export function hasMcpCapability(bootstrap: BootstrapResponse): boolean {
+  return hasCapability(bootstrap, 'mcp');
+}
+
+/** Goldbach admin/sync surfaces are only enabled when the Host advertises a
+ *  dedicated Goldbach capability token (T04 C-006/C-066) or live GOLDBACH_OPS
+ *  (`sync-health`/`reflux-congestion`/`task-breaker`) alongside `admin-control`
+ *  — never generic `planner` or `admin-control` alone (X02 SEAM-04). */
+export function hasGoldbachAdmin(bootstrap: BootstrapResponse): boolean {
+  const caps = bootstrap.capabilities;
+  if (!caps) return false;
+  if (caps.includes('goldbach') || caps.includes('goldbach-admin')) return true;
+  const hasGoldbachOps =
+    caps.includes('sync-health')
+    || caps.includes('reflux-congestion')
+    || caps.includes('task-breaker');
+  return hasGoldbachOps && caps.includes('admin-control');
 }
 
 /** Base for REST calls. Empty string means "same origin". */

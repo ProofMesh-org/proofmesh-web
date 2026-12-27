@@ -1,5 +1,6 @@
 import { useLiveSnapshot } from '@/core/live';
 import { formatInteger } from '@/core/format';
+import { PROVER_STATE_META, proverPresenceSummary } from '@/core/proverPresence';
 
 /** Live count of distinct members active within the Host's presence window. */
 export function OnlineBadge() {
@@ -7,6 +8,12 @@ export function OnlineBadge() {
   const online = data?.online;
   const total = online?.total_nodes;
   const windowMinutes = Math.round((online?.window_seconds ?? 300) / 60);
+  const provers = proverPresenceSummary(online?.provers, online?.role_counts?.prover);
+  const showProverBreakdown =
+    provers.hasStateBreakdown &&
+    provers.workingCount !== null &&
+    provers.connectedCount !== null &&
+    provers.workingCount + provers.connectedCount > 0;
 
   if (!data && error) {
     return (
@@ -45,9 +52,35 @@ export function OnlineBadge() {
       role="status"
       title={error ? '最近一次刷新失败，显示的是上次结果' : undefined}
     >
-      <span className="pulse" aria-hidden="true" />
-      <strong>{formatInteger(total)}</strong>
-      <span>人在线</span>
+      <span className="online-badge-main">
+        <span className="pulse" aria-hidden="true" />
+        <strong>{formatInteger(total)}</strong>
+        <span>人在线</span>
+      </span>
+      {showProverBreakdown ? (
+        <span
+          className="online-badge-breakdown"
+          aria-label={`Prover：${PROVER_STATE_META.working.label} ${formatInteger(provers.workingCount)}，${PROVER_STATE_META.connected.label} ${formatInteger(provers.connectedCount)}`}
+        >
+          <span
+            className="presence-chip"
+            data-presence="working"
+            title={PROVER_STATE_META.working.hint}
+          >
+            <span className="presence-dot" aria-hidden="true" />
+            {PROVER_STATE_META.working.shortLabel} {formatInteger(provers.workingCount)}
+          </span>
+          <span className="dot-sep" aria-hidden="true">·</span>
+          <span
+            className="presence-chip"
+            data-presence="connected"
+            title={PROVER_STATE_META.connected.hint}
+          >
+            <span className="presence-dot" aria-hidden="true" />
+            {PROVER_STATE_META.connected.shortLabel} {formatInteger(provers.connectedCount)}
+          </span>
+        </span>
+      ) : null}
       <small>近 {windowMinutes} 分钟活跃</small>
     </div>
   );

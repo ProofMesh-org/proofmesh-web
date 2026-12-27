@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
-import { POLL_INTERVAL_MS } from '@/api/config';
+import { hasAgentsCapability, POLL_INTERVAL_MS } from '@/api/config';
 import { commands, reads } from '@/api/endpoints';
 import type { AgentSlot, AgentsReport } from '@/api/types';
 import { formatInteger } from '@/core/format';
@@ -15,19 +15,24 @@ export interface AgentsSectionProps {
 }
 
 export function AgentsSection({ identityKey }: AgentsSectionProps) {
-  const { client } = useSession();
+  const { client, bootstrap } = useSession();
+  const agentsEnabled = hasAgentsCapability(bootstrap);
   const confirm = useConfirm();
   const toast = useToast();
   const countInputId = useId();
 
   const agentsQuery = useQuery<AgentsReport>({
-    key: `account-agents:${identityKey}`,
+    key: agentsEnabled ? `account-agents:${identityKey}` : null,
+    enabled: agentsEnabled,
     interval: POLL_INTERVAL_MS,
     fetcher: async (signal) => {
       try {
         return await reads.meAgentsActivity(client, signal);
       } catch (error) {
-        if (error instanceof ApiError && (error.status === 400 || error.status === 404)) {
+        if (
+          error instanceof ApiError &&
+          (error.status === 400 || (error.status === 404 && bootstrap.capabilities === undefined))
+        ) {
           return await reads.meAgents(client, signal);
         }
         throw error;
@@ -242,6 +247,24 @@ export function AgentsSection({ identityKey }: AgentsSectionProps) {
     setDesiredDraft(String(next));
     setCountError('');
   };
+
+  if (!agentsEnabled) {
+    return (
+      <section className="card account-section" aria-label="我的在线节点与 Agent 管理">
+        <div className="account-section-head">
+          <div className="account-section-title">
+            <h2>我的在线节点</h2>
+            <Badge tone="muted">未启用</Badge>
+          </div>
+        </div>
+        <div className="empty-state" role="status">
+          <p className="muted">
+            当前 Host 未启用在线 Prover 实例管理能力组（agents），暂不可查看或调整并行节点槽位。
+          </p>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="card account-section" aria-label="我的在线节点与 Agent 管理">

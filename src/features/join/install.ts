@@ -7,7 +7,9 @@
 import { SITE } from '@/config/site';
 import { apiBase } from '@/api/config';
 import { paths } from '@/api/endpoints';
-import type { ClientBundleManifest } from '@/api/types';
+import type { InstallerChannel } from '@/api/types';
+import { safeInstallerOrigin } from '@/core/base';
+export { safeInstallerOrigin } from '@/core/base';
 
 export type Platform = 'windows' | 'linux' | 'macos';
 
@@ -24,60 +26,55 @@ export function detectPlatform(): Platform {
   return 'linux';
 }
 
-/** Loopback hosts may use http:// for local development; everything else must be HTTPS. */
-function isLoopbackHost(hostname: string): boolean {
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
-}
-
-/** Accepts only a bare https origin (plus optional deployment path); plaintext http
- *  is limited to loopback development hosts so copied install commands cannot be
- *  fetched over an interceptable channel. Brackets are only allowed on IPv6 hosts,
- *  never inside the deployment pathname (which would trigger curl/shell globbing). */
-export function safeInstallerOrigin(value: string | null | undefined): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    if (url.protocol === 'http:') {
-      if (!isLoopbackHost(url.hostname)) return null;
-    } else if (url.protocol !== 'https:') {
-      return null;
-    }
-    if (url.username || url.password || url.search || url.hash) return null;
-    const baseOrigin = url.origin;
-    const pathname = url.pathname.replace(/\/+$/, '');
-    if (!/^[A-Za-z0-9:/._~%[\]-]+$/.test(baseOrigin)) return null;
-    if (!/^[A-Za-z0-9/._~%-]*$/.test(pathname)) return null;
-    return `${baseOrigin}${pathname}`;
-  } catch {
-    return null;
-  }
-}
-
 /** Single-quotes a POSIX shell URL argument when brackets (e.g. IPv6 `[::1]`) are present
  *  so zsh/sh do not fail with glob expansion errors. */
 function quotePosixUrl(value: string): string {
   return /[[\]]/.test(value) ? `'${value}'` : value;
 }
 
-const STAGING = 'https://proofmesh.dwknowledge.cloud';
 const DEV_CHANNEL = 'https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist';
 const RELEASE_CHANNEL = 'https://raw.githubusercontent.com/ProofMesh-org/proofmesh-client/v3-dist';
-const PRODUCTION_V3 = `${SITE.fallbackInstallerOrigin}${paths.v3InstallerBase()}`;
 
-export function installerChannel(advertised: string | null, devicePat = false) {
+export function installerChannel(
+  advertised: string | null,
+  devicePat = false,
+  channel?: InstallerChannel | null,
+) {
   const host = safeInstallerOrigin(apiBase() || location.origin);
-  const origin = safeInstallerOrigin(advertised) ?? host ?? SITE.fallbackInstallerOrigin;
-  if (host === STAGING || origin === STAGING) return { scripts: devicePat ? STAGING + paths.v3InstallerBase() : DEV_CHANNEL, dev: true, external: true };
-  // The same-origin v3 scripts are still external to the root bundle:
-  // /client-bundle.json is reserved for v2 profile upgrades.
+  const advertisedOrigin = safeInstallerOrigin(advertised);
+  const production = safeInstallerOrigin(SITE.productionOrigin);
+  const productionV3 = production ? production + paths.v3InstallerBase() : null;
+  const origin = advertisedOrigin ?? host ?? safeInstallerOrigin(SITE.fallbackInstallerOrigin) ?? '';
+  const staging = safeInstallerOrigin(SITE.stagingOrigin);
+  if (channel === 'dev') {
+    const devOrigin = advertisedOrigin ?? host;
+    return {
+      scripts: devicePat ? (devOrigin ? devOrigin + paths.v3InstallerBase() : '') : DEV_CHANNEL,
+      dev: true,
+      external: true,
+    };
+  }
+  if (channel === 'stable') {
+    const stableOrigin = advertisedOrigin ?? host;
+    return {
+      scripts: stableOrigin ? stableOrigin + paths.v3InstallerBase() : '',
+      dev: false,
+      external: true,
+    };
+  }
+  // Old Hosts may still rely on the staging origin injected by the deployment.
+  // An explicit stable channel always wins over that compatibility fallback.
+  if (staging && (host === staging || origin === staging)) {
+    return { scripts: devicePat ? staging + paths.v3InstallerBase() : DEV_CHANNEL, dev: true, external: true };
+  }
   if (import.meta.env.VITE_PROOFMESH_INSTALLER_CHANNEL === 'v3-dist' &&
-      host === SITE.fallbackInstallerOrigin && origin === host) {
-    return { scripts: PRODUCTION_V3, dev: false, external: true };
+      productionV3 && host === production && origin === host) {
+    return { scripts: productionV3, dev: false, external: true };
   }
   return {
     scripts: origin,
     dev: false,
-    external: origin === RELEASE_CHANNEL || origin === PRODUCTION_V3,
+    external: origin === RELEASE_CHANNEL || origin === productionV3,
   };
 }
 
@@ -111,39 +108,4 @@ export function installCommand(
     return `curl -fsSL ${scriptUrl} | sh -s -- --no-auto-upgrade`;
   }
   return `curl -fsSL ${scriptUrl} | sh`;
-}
-
-export interface BundleArtifactInfo {
-  version: string | null;
-  sha256: string | null;
-  sizeBytes: number | null;
-}
-
-/** Reads client version, SHA-256 and archive size from `GET /client-bundle.json`. */
-export function extractBundleInfo(manifest: ClientBundleManifest | null | undefined): BundleArtifactInfo {
-  if (!manifest) return { version: null, sha256: null, sizeBytes: null };
-  const version =
-    typeof manifest.client_version === 'string' && manifest.client_version.trim()
-      ? manifest.client_version.trim()
-      : null;
-
-  let sha256 =
-    typeof manifest.sha256 === 'string' && manifest.sha256.trim() ? manifest.sha256.trim() : null;
-  let sizeBytes: number | null = null;
-
-  const files = manifest.files;
-  if (files && typeof files === 'object' && !Array.isArray(files)) {
-    const pyz = (files as Record<string, unknown>)['client.pyz'];
-    if (pyz && typeof pyz === 'object') {
-      const record = pyz as { sha256?: unknown; size?: unknown };
-      if (!sha256 && typeof record.sha256 === 'string' && record.sha256.trim()) {
-        sha256 = record.sha256.trim();
-      }
-      if (typeof record.size === 'number' && Number.isFinite(record.size) && record.size >= 0) {
-        sizeBytes = record.size;
-      }
-    }
-  }
-
-  return { version, sha256, sizeBytes };
 }

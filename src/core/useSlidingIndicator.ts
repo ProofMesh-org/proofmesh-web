@@ -96,15 +96,23 @@ export function useSlidingIndicator<T extends HTMLElement = HTMLElement>(activeK
     const rootRect = root.getBoundingClientRect();
     const activeRect = active?.getBoundingClientRect();
     const width = activeRect?.width ?? 0;
+    if (!activeRect) {
+      // Routes such as /account have no primary-navigation tab. Hide the pill
+      // without forgetting where it last was, so the next click continues from
+      // that position instead of flying in from the first tab.
+      const last = current.current;
+      apply(last ? { ...last, width: 0, height: 0 } : { x: 0, y: 0, width: 0, height: 0 });
+      velocity.current = 0;
+      settle();
+      return;
+    }
     const maxX = Math.max(0, root.scrollWidth - width);
-    target.current = activeRect
-      ? {
-          x: Math.min(Math.max(0, activeRect.left - rootRect.left + root.scrollLeft - root.clientLeft), maxX),
-          y: activeRect.top - rootRect.top + root.scrollTop - root.clientTop,
-          width,
-          height: activeRect.height,
-        }
-      : { x: 0, y: 0, width: 0, height: 0 };
+    target.current = {
+      x: Math.min(Math.max(0, activeRect.left - rootRect.left + root.scrollLeft - root.clientLeft), maxX),
+      y: activeRect.top - rootRect.top + root.scrollTop - root.clientTop,
+      width,
+      height: activeRect.height,
+    };
 
     const reduceMotion =
       typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -123,9 +131,30 @@ export function useSlidingIndicator<T extends HTMLElement = HTMLElement>(activeK
     runSpring();
   }, [apply, runSpring, settle]);
 
+  const revealActive = useCallback(() => {
+    const root = containerRef.current;
+    const active = root?.querySelector<HTMLElement>('[aria-current="page"], [aria-selected="true"]');
+    if (!root || !active) return;
+    const rootRect = root.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+    const left = activeRect.left - rootRect.left;
+    const right = activeRect.right - rootRect.left;
+    const padding = 12;
+    if (left >= padding && right <= root.clientWidth - padding) return;
+    const next = root.scrollLeft + left - Math.max(padding, (root.clientWidth - activeRect.width) / 2);
+    const reduceMotion =
+      typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (typeof root.scrollTo === 'function') {
+      root.scrollTo({ left: Math.max(0, next), behavior: reduceMotion ? 'auto' : 'smooth' });
+    } else {
+      root.scrollLeft = Math.max(0, next);
+    }
+  }, []);
+
   useLayoutEffect(() => {
     measure();
-  }, [activeKey, measure]);
+    revealActive();
+  }, [activeKey, measure, revealActive]);
 
   useEffect(() => {
     const root = containerRef.current;

@@ -5,13 +5,23 @@ import {
   formatInteger,
   formatMillis,
   formatPercent,
+  formatRunsHint,
 } from '../src/core/format';
 
 describe('format', () => {
-  it('groups integers and dashes missing values', () => {
+  it('groups integers and distinguishes missing values from a real zero', () => {
     expect(formatInteger(2251)).toBe('2,251');
-    expect(formatInteger(undefined)).toBe('—');
-    expect(formatInteger(Number.NaN)).toBe('—');
+    expect(formatInteger(0)).toBe('0');
+    expect(formatInteger(undefined)).toBe('未上报');
+    expect(formatInteger(Number.NaN)).toBe('未上报');
+  });
+
+  it('formats verification run counters without a unit when a side is missing', () => {
+    expect(formatRunsHint(12952, 26557)).toBe('12,952 / 26,557 次');
+    expect(formatRunsHint(0, 17)).toBe('0 / 17 次');
+    expect(formatRunsHint(undefined, 26557)).toBe('未上报');
+    expect(formatRunsHint(12952, null)).toBe('未上报');
+    expect(formatRunsHint(undefined, undefined)).toBe('未上报');
   });
 
   it('compacts large counts with 万 and 亿', () => {
@@ -27,6 +37,8 @@ describe('format', () => {
     expect(formatDuration(22134)).toBe('6.1 小时');
     expect(formatDuration(306862)).toBe('3.6 天');
     expect(formatDuration(-1)).toBe('—');
+    expect(formatDuration(undefined)).toBe('未上报');
+    expect(formatPercent(null)).toBe('未上报');
     expect(formatMillis(479.3)).toBe('479 ms');
     expect(formatMillis(7379)).toBe('7.4 s');
     expect(formatMillis(137282)).toBe('2.3 min');

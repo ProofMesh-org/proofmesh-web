@@ -12,8 +12,8 @@ import type { LiveSnapshot } from '@/api/live';
 import type { TaskListItem } from '@/api/types';
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { formatInteger, formatSolvabilityTag } from '@/core/format';
-import { useQuery } from '@/core/hooks';
 import { githubBindingState, useSession } from '@/core/session';
+import { QueryTime } from './QueryTime';
 import {
   normalizeApiTask,
   normalizeLiveTask,
@@ -21,6 +21,7 @@ import {
   taskStatusInfo,
   type MonitorTaskRow,
 } from './types';
+import { useMonitorQuery } from './useMonitorQuery';
 
 type StatusFilter = 'ALL' | 'ACTIVE' | 'MERGED' | 'MERGE_FAILED' | 'ARCHIVED';
 
@@ -33,9 +34,11 @@ const STATUS_FILTERS: Array<{ id: StatusFilter; label: string }> = [
 ];
 
 export function TasksTab({
+  active,
   snapshot,
   snapshotLoading,
 }: {
+  active: boolean;
   snapshot: LiveSnapshot | null;
   snapshotLoading: boolean;
 }) {
@@ -54,9 +57,9 @@ export function TasksTab({
 
   const shouldFallback = !snapshotLoading && !hasSnapshotTasks;
 
-  const fallbackQuery = useQuery<TaskListItem[]>({
+  const fallbackQuery = useMonitorQuery<TaskListItem[]>({
     key: `monitor-tasks-fallback:${authEpoch}:${connected ? 'auth' : 'anon'}`,
-    enabled: shouldFallback,
+    enabled: active && shouldFallback,
     fetcher: (signal) => reads.tasks(client, signal),
   });
 
@@ -96,8 +99,14 @@ export function TasksTab({
         sortValue: (row) => row.task_id,
         render: (row) => (
           <div className="task-title-cell">
-            <span className="task-id-link">{row.task_id}</span>
-            {row.module_name ? <span className="task-module-sub">{row.module_name}</span> : null}
+            <Link
+              className="task-title-link"
+              to={`/workbench/${encodeURIComponent(row.task_id)}`}
+              onClick={(event) => event.stopPropagation()}
+            >
+              {row.module_name || row.task_id}
+            </Link>
+            {row.module_name ? <span className="task-module-sub mono-text">{row.task_id}</span> : null}
           </div>
         ),
       },
@@ -173,9 +182,10 @@ export function TasksTab({
         <div className="section-head">
           <div>
             <h2 id="monitor-tasks-heading">任务进度</h2>
+            {shouldFallback && !fallbackUnauthorized && <QueryTime source="任务目录" query={fallbackQuery} />}
             <p className="section-intro">点击任意任务行进入工作台查看证明树、节点状态与合并源码。</p>
           </div>
-          {shouldFallback && fallbackQuery.data ? (
+          {shouldFallback && !fallbackUnauthorized && fallbackQuery.data ? (
             <span className="card-meta">来源：任务目录接口</span>
           ) : (
             <span className="card-meta">共 {formatInteger(allTasks.length)} 项任务</span>
@@ -206,10 +216,10 @@ export function TasksTab({
               ) : null}
             </div>
           </div>
-        ) : fallbackError ? (
+        ) : fallbackError && !fallbackQuery.data ? (
           <div className="empty-state" role="alert">
             <p>暂时无法读取任务列表：{errorMessage(fallbackError)}</p>
-            <button type="button" className="button button-small" onClick={fallbackQuery.refresh}>
+            <button type="button" className="button button-small" disabled={fallbackQuery.loading} onClick={fallbackQuery.refresh}>
               重试
             </button>
           </div>

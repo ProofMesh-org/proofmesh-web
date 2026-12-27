@@ -138,9 +138,9 @@ function WorkRow({ projectId, work }: { projectId: string; work: WorkSummary }) 
       <p className="hint">
         工单 ID <code>{work.work_id}</code> · {verificationLabel(work.verification_status)}
       </p>
-      {work.source_delivery_id ? (
-        <p className="hint">来源交付 {work.source_delivery_id} · 版本 {work.source_version}</p>
-      ) : null}
+      {work.sources.length === 1 ? (
+        <p className="hint">来源交付 {work.sources[0].delivery_id} · 版本 {work.sources[0].version}</p>
+      ) : work.sources.length > 1 ? <p className="hint">来源交付 {work.sources.length} 份，详见工单详情</p> : null}
       {work.delivery_id ? (
         <p className="hint">
           当前交付 <Link to={deliveryPath(projectId, work.delivery_id)}>{work.delivery_id}</Link>
@@ -369,8 +369,6 @@ export function WorkDetailView({ projectId, workId }: { projectId: string; workI
     return <DetailFailure error={error} loading={loading} retry={refresh} what="工单" />;
   }
   if (!data) return <p role="status">正在读取工单详情…</p>;
-  const source = data.source;
-  const sourceDeliveryId = source ? nonEmptyString(source.delivery_id) : null;
   return (
     <article className="card project-detail" aria-label="工单详情">
       <div className="cluster project-browser-row-head">
@@ -405,25 +403,23 @@ export function WorkDetailView({ projectId, workId }: { projectId: string; workI
         </dd>
       </dl>
       <VerificationGuide />
-      {source ? (
+      {data.sources.length > 0 ? (
         <section className="stack project-detail-section" data-gap="xs" aria-label="来源交付">
-          <h3>来源交付</h3>
-          <p>
-            {sourceDeliveryId ? (
-              <Link to={deliveryPath(projectId, sourceDeliveryId)}>
-                {sourceDeliveryId}
-              </Link>
-            ) : (
-              '—'
-            )}{' '}
-            · 版本 {fieldText(source.version)} · {evidenceLabel(fieldText(source.evidence_level))} ·{' '}
-            {reviewStatusLabel(fieldText(source.review_status))}
-          </p>
-          <p className="hint">
-            来源工单 {fieldText(source.work_id)} · 复核者 {fieldText(source.reviewer_id)} · 验证状态{' '}
-            {verificationLabel(fieldText(source.verification_status))}
-          </p>
-          <p className="hint">内容摘要 <code>{fieldText(source.content_sha256)}</code></p>
+          <h3>来源交付（{data.sources.length}）</h3>
+          {data.sources.map((source) => (
+            <div key={JSON.stringify([source.delivery_id, source.version])}>
+              <p>
+                <Link to={deliveryPath(projectId, source.delivery_id)}>{source.delivery_id}</Link>
+                {' '}· 版本 {source.version} · {evidenceLabel(fieldText(source.evidence_level))} ·{' '}
+                {reviewStatusLabel(fieldText(source.review_status))}
+              </p>
+              <p className="hint">
+                来源工单 {fieldText(source.work_id)} · 复核者 {fieldText(source.reviewer_id)} · 验证状态{' '}
+                {verificationLabel(fieldText(source.verification_status))}
+              </p>
+              <p className="hint">内容摘要 <code>{fieldText(source.content_sha256)}</code></p>
+            </div>
+          ))}
         </section>
       ) : null}
       <section className="stack project-detail-section" data-gap="xs">

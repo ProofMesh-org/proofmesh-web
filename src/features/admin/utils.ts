@@ -33,15 +33,6 @@ export const GATEWAY_STATES: Record<string, string> = {
   blocked: '等待网关处理',
 };
 
-export const HEALTH_EVENT_LABELS: Record<string, string> = {
-  WORKER_MANUAL_COOLDOWN: '手动冷静',
-  WORKER_AUTO_COOLDOWN: '自动冷静',
-  WORKER_COOLDOWN_CLEARED: '解除冷静',
-  WORKER_SELFCHECK_FAILED: '自检失败',
-  WORKER_SELFCHECK_PASSED: '自检通过',
-  WORKER_PROBE_TIMEOUT: '探针超时',
-};
-
 export const SETTING_LABELS: Record<string, { label: string; help: string }> = {
   planner_can_create_tasks: {
     label: '允许 Planner 创建任务',
@@ -101,12 +92,6 @@ export function parseRoles(raw: string | string[] | null | undefined): string[] 
       .map((item) => item.trim())
       .filter(Boolean);
   }
-}
-
-export function isGoldbachGapId(taskId: string): boolean {
-  if (!taskId.startsWith('L-')) return false;
-  const rest = taskId.slice(2);
-  return rest.length > 0 && rest.split('-').every((segment) => /^[a-z0-9]+$/.test(segment));
 }
 
 export function formatBytesGiB(bytes: number | null | undefined): string | null {

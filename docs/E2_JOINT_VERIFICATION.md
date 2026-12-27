@@ -1,5 +1,7 @@
 # E2 联调可复跑记录（Web #122 + Web #123 + Engine #827）
 
+> **历史联调归档（`#725` legacy 目录模式）**：本文件保留 Web `#122/#123` 与 Engine `#827` 评审阶段的一次性隔离联调记录，不代表当前默认 v4 项目工作台路径。现行 v4 成员项目说明见 [`RESEARCH_PROJECT_WORKBENCH.md`](RESEARCH_PROJECT_WORKBENCH.md)，前端唯一 URL 出口见 [`src/api/endpoints.ts`](../src/api/endpoints.ts)。
+
 本记录对应评审意见：用隔离 PG16 + 真实 Host 验证「研究项目工作台」从发现项目、看可做工作、
 经 MCP 领取到核对交付/退修/重交/复核回执的链路，并核对身份与按钮展示。
 
@@ -40,9 +42,9 @@ PROOFMESH_RUST_ROUTES="health,runtime,tasks,notices,mcp,research-closeout" \
 PROOFMESH_RESEARCH_PROJECTS_FILE=<隔离 research-projects.json> \
 PROOFMESH_RUST_BACKGROUND_TASKS=0 pm-host
 
-# 3) 成员经既有 MCP 工具领取（真实 Host /mcp）
+# 3) 成员经 MCP 自动领取（示例已更新为规范工具名，省略 node_id）
 curl -sS -X POST -H "Authorization: Bearer $ADA_TOKEN" -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"claim_next_node","arguments":{"task_ids":["L-e2"],"agent_id":"ada:inst"}}}' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"claim_node","arguments":{"task_ids":["L-e2"],"agent_id":"ada:inst"}}}' \
   http://127.0.0.1:18787/mcp
 # 回执：isError=false；node_id=n1；status=LEASED；claimed_by=ada:inst；lease_epoch=1
 
@@ -58,7 +60,7 @@ E2_LIVE_API_BASE=http://127.0.0.1:18787 E2_LIVE_RECEIPT_FILE=e2-live-receipts.js
 
 1. **成员 ada**：页面显示项目标题、`当前身份 ada`、`可领数：未知（以任务页和当前身份为准）`；
    只列 OPEN 节点（`n2`；已被 MCP 领取的 `n1` 不在开放工作里）；显示客户端 MCP 领取指引
-   `claim_next_node` / `claim_node`；页面无任何认领/领取按钮。交付回执只看到自己的
+   （自动领取或指定节点领取）；页面无任何认领/领取按钮。交付回执只看到自己的
    `交付 #ada_pending`（待复核，有「撤回」按钮、无「通过」按钮），看不到 bo 的待复核交付。
 2. **可复核成员 planner (`plan`)**：页面显示 Planner 徽标与 `当前身份 plan`；能看到任务内全部交付
    （ada 与 bo 的回执）。对 bo 的待复核交付点「退修」→ 该行状态变为退修，动作只剩「争议」
@@ -118,8 +120,8 @@ verifier-only 页面的 `/api/runtime` 403 是既有 verifier 角色限制（页
 
 ## 边界
 
-- 工作台不代领，领取由成员经客户端 MCP 工具完成；实测以 `claim_next_node` 领取 `n1`，
-  `claim_node` 为同页提示的可选入口。
+- 工作台不代领，实测由成员经客户端 MCP 自动领取 `n1`。现行工具 `claim_node` 省略
+  `node_id` 时自动领取，传入 `node_id` 时领取指定节点。
 - 「退修再交」目前通过 `attempt_purpose="repair"` 的新工单/新回执体现；E1 的显式关联字段与
   贡献回执导出按评审意见留到后续 PR。
 - `#122` 合入后需 rebase 本 PR 并确认净 diff 仅剩 E2 增量（目前 #122 仍 OPEN）。

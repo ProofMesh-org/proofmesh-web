@@ -39,7 +39,7 @@ it('does not restore the prior ETag after invalidation', async () => {
   const pending = client.get('/test');
   client.invalidate();
   finish(Response.json({}, { headers: { ETag: 'old' } }));
-  await pending;
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   await client.get('/test');
   expect(fetcher.mock.calls[1][1].headers['If-None-Match']).toBeUndefined();
 });

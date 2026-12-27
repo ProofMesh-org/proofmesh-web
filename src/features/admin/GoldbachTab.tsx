@@ -17,10 +17,11 @@ import type {
   GoldbachPlan,
 } from '@/api/types';
 import { Badge, DataTable, LeanCode, Modal, useToast, type DataColumn } from '@/components/ui';
+import { isGoldbachGapId } from '@/config/domains';
 import { formatInteger } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
-import { formatTimestamp, GATEWAY_STATES, isGoldbachGapId } from './utils';
+import { formatTimestamp, GATEWAY_STATES } from './utils';
 
 interface CatalogueRow {
   task_id: string;
@@ -43,7 +44,6 @@ export function GoldbachTab({ overview, onRefreshOverview }: GoldbachTabProps) {
 
   /* Selected gap for detail modal */
   const [selectedGap, setSelectedGap] = useState<string | null>(null);
-  const [submitFormat, setSubmitFormat] = useState<'source' | 'kproof'>('source');
 
   /* Create catalogue task modal */
   const [createOpen, setCreateOpen] = useState(false);
@@ -78,9 +78,9 @@ export function GoldbachTab({ overview, onRefreshOverview }: GoldbachTabProps) {
   });
 
   const gapQuery = useQuery<GoldbachGap>({
-    key: selectedGap ? `admin-goldbach-gap:${authEpoch}:${selectedGap}:${submitFormat}` : null,
+    key: selectedGap ? `admin-goldbach-gap:${authEpoch}:${selectedGap}:source` : null,
     enabled: Boolean(selectedGap),
-    fetcher: (signal) => reads.goldbachGap(client, selectedGap!, submitFormat, signal),
+    fetcher: (signal) => reads.goldbachGap(client, selectedGap!, 'source', signal),
   });
 
   const plan = planQuery.data;
@@ -108,8 +108,6 @@ export function GoldbachTab({ overview, onRefreshOverview }: GoldbachTabProps) {
   };
 
   const openGapDetail = (gapId: string) => {
-    const defaultFmt = plan?.submit_format === 'kproof' ? 'kproof' : 'source';
-    setSubmitFormat(defaultFmt);
     setSelectedGap(gapId);
   };
 
@@ -440,7 +438,6 @@ export function GoldbachTab({ overview, onRefreshOverview }: GoldbachTabProps) {
             searchText={(row) => `${row.task_id} ${row.tags.join(' ')} ${row.root ?? ''}`}
             loading={catalogueQuery.loading && !catalogueQuery.data}
             empty="暂无 Goldbach 目录项"
-            onRowClick={(row) => openGapDetail(row.task_id)}
             pageSize={20}
           />
         )}
@@ -460,24 +457,6 @@ export function GoldbachTab({ overview, onRefreshOverview }: GoldbachTabProps) {
       >
         {selectedGap ? (
           <div className="stack">
-            <div className="cluster">
-              <span className="field-label">查看格式：</span>
-              <button
-                type="button"
-                className={`button button-small ${submitFormat === 'source' ? 'button-primary' : 'button-quiet'}`}
-                onClick={() => setSubmitFormat('source')}
-              >
-                source（源码）
-              </button>
-              <button
-                type="button"
-                className={`button button-small ${submitFormat === 'kproof' ? 'button-primary' : 'button-quiet'}`}
-                onClick={() => setSubmitFormat('kproof')}
-              >
-                kproof（证书）
-              </button>
-            </div>
-
             {gapQuery.loading && !gapQuery.data ? (
               <div className="card skeleton-card" aria-busy="true" />
             ) : gapQuery.error ? (
@@ -497,9 +476,6 @@ export function GoldbachTab({ overview, onRefreshOverview }: GoldbachTabProps) {
                       <Badge tone={gapQuery.data.status === 'MERGED' ? 'flesh' : 'skin'}>
                         {gapQuery.data.status ?? '—'}
                       </Badge>
-                      <Badge tone={gapQuery.data.certificate_ready ? 'flesh' : 'muted'}>
-                        {gapQuery.data.certificate_ready ? '证书就绪' : '证书未就绪'}
-                      </Badge>
                       {gapQuery.data.catalogue_paused ? <Badge tone="pit">目录已暂停</Badge> : null}
                     </div>
                   </dd>
@@ -512,7 +488,7 @@ export function GoldbachTab({ overview, onRefreshOverview }: GoldbachTabProps) {
                   </dd>
                   <dt>合并版本 / 格式</dt>
                   <dd>
-                    v{gapQuery.data.merge_version ?? 0} · {gapQuery.data.submit_format ?? submitFormat}
+                    v{gapQuery.data.merge_version ?? 0} · {gapQuery.data.submit_format ?? 'source'}
                   </dd>
                   {gapQuery.data.imports?.length ? (
                     <>
@@ -534,12 +510,12 @@ export function GoldbachTab({ overview, onRefreshOverview }: GoldbachTabProps) {
                 {gapQuery.data.source ? (
                   <LeanCode
                     code={gapQuery.data.source}
-                    title={`提交源码 (${gapQuery.data.submit_format ?? submitFormat})`}
+                    title={`提交源码 (${gapQuery.data.submit_format ?? 'source'})`}
                     maxHeight={260}
                     copyLabel="提交源码"
                   />
                 ) : (
-                  <p className="hint">当前状态下尚未生成可提交的源码或证书。</p>
+                  <p className="hint">当前状态下尚未生成可提交的源码。</p>
                 )}
               </div>
             ) : null}
