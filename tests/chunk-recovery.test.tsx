@@ -264,7 +264,7 @@ describe('WorkbenchPage unsaved draft protection on vite:preloadError', () => {
           github_enabled: true,
           github_username: 'bob-gh',
           github_bound: true,
-          capabilities: ['live', 'workbench', 'verifiers'],
+          capabilities: ['live', 'workbench', 'verifiers', 'mcp'],
         },
       },
       '/api/health': {

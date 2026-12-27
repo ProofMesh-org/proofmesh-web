@@ -23,7 +23,9 @@
  *   PORT=<n> | --port <n>               listen port (default 8799)
  *   MOCK_GITHUB_MODE=compat|enabled|disabled   GitHub login mode (default compat)
  *   MOCK_DISABLE_BOOTSTRAP=1            /api/web/bootstrap → 401 (headless Host)
- *   MOCK_DISABLE_GOLDBACH=1             omit `goldbach` capability (admin Goldbach routes → 404)
+ *   MOCK_PROFILE=full|core|core-read|legacy-goldbach  full is the default
+ *   MOCK_PENDING_DRAFT=1               return pending drafts until get_verification_job
+ *   MOCK_DISABLE_GOLDBACH=1             suppress even the legacy Goldbach fixture
  *   MOCK_PUBLIC_DASHBOARD=0             anonymous live / site-notices / tiers / runtime → 401
  *   MOCK_TOKENLESS_WORKBENCH=1          workbench reads work without a credential
  *   MOCK_CLIENT_ARTIFACTS=0             /install.sh and /install.ps1 → 404
@@ -61,7 +63,11 @@ const LEGACY_HEALTH_FIELD = process.env.MOCK_LEGACY_HEALTH === '1';
 const MOCK_VERSION = '4.2.1-mock';
 const MOCK_GITHUB_MODE = process.env.MOCK_GITHUB_MODE || 'compat'; // 'compat' | 'enabled' | 'disabled'
 const MOCK_DISABLE_BOOTSTRAP = process.env.MOCK_DISABLE_BOOTSTRAP === '1';
-const MOCK_DISABLE_GOLDBACH = process.env.MOCK_DISABLE_GOLDBACH === '1';
+const MOCK_PROFILE = process.env.MOCK_PROFILE || 'full';
+if (!['full', 'core', 'core-read', 'legacy-goldbach'].includes(MOCK_PROFILE)) {
+  throw new Error('MOCK_PROFILE must be full, core, core-read or legacy-goldbach');
+}
+const LEGACY_GOLDBACH = MOCK_PROFILE === 'legacy-goldbach' && process.env.MOCK_DISABLE_GOLDBACH !== '1';
 const MOCK_PUBLIC_DASHBOARD = process.env.MOCK_PUBLIC_DASHBOARD !== '0';
 const MOCK_TOKENLESS_WORKBENCH = process.env.MOCK_TOKENLESS_WORKBENCH === '1';
 const MOCK_CLIENT_ARTIFACTS = process.env.MOCK_CLIENT_ARTIFACTS !== '0';
@@ -71,11 +77,14 @@ const MOCK_ACCOUNT_CREDITS = process.env.MOCK_ACCOUNT_CREDITS !== '0';
 const MOCK_MAINTENANCE = process.env.MOCK_MAINTENANCE === '1';
 const MOCK_PLANNER_CAN_CREATE_TASKS = process.env.MOCK_PLANNER_CAN_CREATE_TASKS !== '0';
 
+// pm-router::RouteGroup bundles, plus the independent verifier-pool flag.
+// "full" includes the pool. Neither core profile enables it.
 const MOCK_CAPABILITIES = [
-  'admin-control', 'agents', ...(MOCK_DISABLE_GOLDBACH ? [] : ['goldbach']), 'health', 'live',
-  'mcp', 'metrics', 'notices', 'planner', 'projects', 'reflux-congestion', 'runtime',
-  'sync-health', 'task-breaker', 'tasks', 'tiers', 'verifiers',
-];
+  'health', 'live', 'notices', 'runtime', 'tasks', 'tiers',
+  ...(MOCK_PROFILE === 'core-read' ? [] : ['mcp', 'metrics', 'planner']),
+  ...(['full', 'legacy-goldbach'].includes(MOCK_PROFILE) ? ['admin-control', 'agents', 'projects', 'verifiers'] : []),
+  ...(LEGACY_GOLDBACH ? ['goldbach'] : []),
+].sort();
 
 const STARTED = Math.floor(Date.now() / 1000);
 const HOST_STARTED_AT = STARTED - 5 * 3600 - 17 * 60;
@@ -551,6 +560,7 @@ const STATE = {
   nextNoticeId: 7,
   nextNoteId: 1,
   nextTaskSerial: 1,
+  draftJobs: new Map(),
   maintenance: { enabled: MOCK_MAINTENANCE, updated_at: MOCK_MAINTENANCE ? STARTED : 0 },
   settings: {
     max_concurrency: { key: 'max_concurrency', label: '验证并发上限', help: '同时进行的 Lean 编译数', value: 4, startup: 2, overridden: true, min: 1, max: 32, integer: true },
@@ -746,7 +756,7 @@ function taskOverview(task, me) {
     imports: task.imports,
     merge_version: task.merge_version,
     nodes: nodesFor(task).map(nodeView),
-    pending_proposals: runtime.pending_proposals,
+    ...(isPlanner(me) || me?.roles.includes('prover') ? { pending_proposals: runtime.pending_proposals } : {}),
     recent_notes: runtime.recent_notes,
     ...(isPlanner(me) ? { merged_source: task.status === 'MERGED' ? mergedSource(task) : null, merge_error: null } : {}),
   };
@@ -954,22 +964,24 @@ function adminOverview(me) {
         ['允许来源', 'https://host.example', '环境 PROOFMESH_ALLOWED_ORIGINS'],
         ['Host 版本', MOCK_VERSION, '构建产物'],
       ],
-      goldbach_focus: {
-        registered: !MOCK_DISABLE_GOLDBACH,
-        candidates: goldbachCandidates(),
-        editable: !MOCK_DISABLE_GOLDBACH,
-        overridden: true,
-        value: STATE.goldbach,
-      },
+      ...(LEGACY_GOLDBACH ? {
+        goldbach_focus: {
+          registered: true,
+          candidates: goldbachCandidates(),
+          editable: true,
+          overridden: true,
+          value: STATE.goldbach,
+        },
+      } : {}),
     },
     live: { ...live, workers },
-    gateway: {
+    gateway: LEGACY_GOLDBACH ? {
       at: now() - 240,
       jobs: [
         { task: 'L-task-001', account: STATE.gateway.account, state: 'accepted', version: 3, submission_id: 'sub_8891', published_sha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', diagnostic: null },
         { task: 'L-task-010', account: STATE.gateway.account, state: 'checking', version: 1, submission_id: null, published_sha: null, diagnostic: '主站核验中' },
       ],
-    },
+    } : null,
     broadcasts: {
       schedule: scheduleView(),
       notices: STATE.notices.map((notice) => ({
@@ -1364,7 +1376,7 @@ function getBootstrap(ctx) {
     admin_credential_configured: MOCK_ADMIN_CREDENTIAL_CONFIGURED,
     version: MOCK_VERSION,
     capabilities: MOCK_CAPABILITIES,
-    project_api: 'v4',
+    project_api: MOCK_CAPABILITIES.includes('projects') ? 'v4' : 'legacy',
     model_catalog: { tiers: MODEL_TIERS.tiers, sources: MODEL_TIERS.sources, labels: MODEL_TIERS.labels, descriptions: MODEL_TIERS.descriptions },
     client_adapters: null,
   });
@@ -1379,6 +1391,7 @@ function getRuntime(ctx) {
   return send(ctx, 200, {
     service: 'ProofMesh',
     version: MOCK_VERSION,
+    capabilities: MOCK_CAPABILITIES,
     api_mode: 'headless',
     database_backend: 'postgresql',
     backend: 'mock',
@@ -2592,7 +2605,7 @@ function getTasks(ctx) {
   return send(ctx, 200, out);
 }
 
-const CREATE_TASK_KEYS = ['module_name', 'frozen_statement', 'imports', 'task_id', 'root_node_id', 'child_specs', 'glue_proof', 'helpers', 'allowed_imports', 'shared_prelude', 'owner_planner', 'co_planners', 'priority', 'tags', 'dispatch_enabled', 'glue_helpers', 'catalogue_paused', 'overlay_pins', 'shared_child_ids'];
+const CREATE_TASK_KEYS = ['module_name', 'frozen_statement', 'imports', 'task_id', 'root_node_id', 'child_specs', 'glue_proof', 'helpers', 'allowed_imports', 'shared_prelude', 'owner_planner', 'co_planners', 'priority', 'tags', 'dispatch_enabled', 'glue_helpers', 'overlay_pins', 'shared_child_ids', ...(LEGACY_GOLDBACH ? ['catalogue_paused'] : [])];
 
 function createTask(ctx, { catalogue }) {
   if (catalogue && !MOCK_CAPABILITIES.includes('goldbach')) fail(404, 'goldbach capability disabled');
@@ -2677,7 +2690,13 @@ function getNodeDetail(ctx) {
 function getTaskOverview(ctx) {
   const me = requireTasksRead(ctx);
   const task = taskOverview(requireTask(ctx.params[0]), me);
-  if (ctx.url.searchParams.get('include_proofs') === '0') delete task.merged_source;
+  const includeProofs = ctx.url.searchParams.get('include_proofs') ?? '1';
+  if (!['0', '1'].includes(includeProofs)) fail(400, 'include_proofs must be 0 or 1');
+  if (includeProofs === '0') {
+    delete task.merged_source;
+    delete task.pending_proposals;
+    task.nodes = task.nodes.filter((node) => node.status !== 'PRUNED');
+  }
   return send(ctx, 200, task, {}, { etagStripKeys: ['server_time'] });
 }
 
@@ -2795,8 +2814,8 @@ function postNodeAction(ctx) {
   if (failureId === null) fail(400, 'failure_id must be an integer');
   const decision = reqString(body, 'decision', { max: 16 });
   if (!['confirm', 'dismiss'].includes(decision)) fail(400, 'decision must be confirm or dismiss');
-  const note = reqString(body, 'review_note', { max: 2048, allowEmpty: true }).trim();
-  if (!note) fail(400, 'review_note must describe the reproduction or reason for dismissal');
+  const note = typeof body.review_note === 'string' ? body.review_note.trim() : '';
+  if (!note || Buffer.byteLength(note) > 2048) fail(400, 'review_note must be non-empty and at most 2048 bytes');
   const evidence = node.count_counterexamples.find((item) => item.failure_id === failureId);
   if (!evidence || node.status === 'PRUNED') fail(400, 'counterexample is not for the current active node version');
   const disposition = decision === 'confirm' ? 'CONFIRMED' : 'DISMISSED';
@@ -2849,7 +2868,7 @@ function postProposalReview(ctx) {
   });
 }
 
-const POLICY_KEYS = ['priority', 'tags', 'co_planners', 'dispatch_enabled', 'owner_planner', 'catalogue_paused', 'expected_tags', 'expected_co_planners'];
+const POLICY_KEYS = ['priority', 'tags', 'co_planners', 'dispatch_enabled', 'owner_planner', 'expected_tags', 'expected_co_planners', ...(LEGACY_GOLDBACH ? ['catalogue_paused'] : [])];
 
 function normalizeCoPlanners(values) {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
@@ -3209,7 +3228,7 @@ function postSettings(ctx) {
   }
   rejectUnknown(body, ['key', 'expected', 'value']);
   if (typeof body.key !== 'string') fail(400, 'key must be a string');
-  if (body.key === 'goldbach_focus') {
+  if (LEGACY_GOLDBACH && body.key === 'goldbach_focus') {
     if (body.expected !== undefined && JSON.stringify(body.expected) !== JSON.stringify(STATE.goldbach)) fail(409, '攻关配置已更新，请重新载入后再保存');
     if (body.value === null || body.value === undefined) {
       STATE.goldbach = { enabled: true, focus_limit: 3, mode: 'auto', task_ids: [] };
@@ -3381,13 +3400,14 @@ function postCataloguePolicy(ctx) {
 
 const MCP_TOOLS = [
   { name: 'submit_proof', description: 'Verify a draft or submit a formal proof for a leased node.', planner: false },
+  { name: 'get_verification_job', description: 'Read a draft verification job by job_id.', planner: false },
   { name: 'claim_node', description: 'Claim an OPEN leaf node to obtain an active lease.', planner: false },
   { name: 'task_notes', description: 'List or post collaborative notes on a task.', planner: false },
   { name: 'inspect_task', description: 'Read a task overview or merged proof by view.', planner: true },
   { name: 'list_work', description: 'List dispatchable nodes with view="open_nodes".', planner: false },
   { name: 'search_knowledge', description: 'Search verified lemmas with scope="lemmas".', planner: false },
   { name: 'update_node', description: 'Update node dispatch state (pause/resume, optional force-release).', planner: true },
-  { name: 'replan_node', description: 'List replan proposals or execute reopen/decompose replanning.', planner: true },
+  { name: 'replan_node', description: 'List replan proposals or execute reopen/decompose replanning.', planner: false },
 ];
 
 function mcpReply(ctx, id, payload) {
@@ -3498,7 +3518,29 @@ function callTool(ctx, me, tool, args) {
       const source = [args.proof_body, args.proof, args.source, args.lean_source].find((item) => typeof item === 'string') ?? '';
       const ok = !/\bsorry\b/.test(source);
       const diagnostics = ok ? [] : [{ severity: 'error', line: source.split('\n').findIndex((line) => /\bsorry\b/.test(line)) + 1, message: "declaration uses 'sorry'" }];
-      return toolResult({ ok, mode, diagnostics, backend: 'mock', duration_ms: 420 });
+      const result = { ok, mode, diagnostics, backend: 'mock', duration_ms: 420 };
+      if (mode !== 'draft') return toolResult(result);
+
+      // Keep only the public result and identity captured at submission. A
+      // later lease change must not rewrite the job or transfer ownership.
+      const job = {
+        job_id: 'vj_' + randomBytes(16).toString('hex'),
+        operation: 'verify_draft', node_id: nodeId, node_version: node.version,
+        lease_epoch: node.lease_epoch, submission_id: null,
+        status: 'DONE', pending: false, result,
+      };
+      STATE.draftJobs.set(job.job_id, { owner: me.member_id, job });
+      return toolResult(process.env.MOCK_PENDING_DRAFT === '1'
+        ? { ...job, status: 'QUEUED', pending: true, result: null }
+        : job);
+    }
+    case 'get_verification_job': {
+      const stored = STATE.draftJobs.get(reqString(args, 'job_id'));
+      if (!stored) fail(404, 'verification job not found');
+      if (!isAdmin(me) && (!me.member_id || me.member_id !== stored.owner)) {
+        fail(403, 'verification job belongs to another member');
+      }
+      return toolResult(stored.job);
     }
     case 'claim_node': {
       const badAgent = checkOptionalAgentId(me, args);
@@ -3608,11 +3650,12 @@ function callTool(ctx, me, tool, args) {
       return toolResult({ node_ids: nodeIds, paused: args.paused, force_released: released.length > 0, released_node_ids: released });
     }
     case 'replan_node': {
-      const action = typeof args.action === 'string' ? args.action : 'list';
+      const action = args.action ?? 'execute';
       if (action === 'list') {
         const task = toolTask(args);
         return toolResult({ task_id: task.task_id, proposals: runtimeFor(task).pending_proposals });
       }
+      if (!isPlanner(me)) fail(403, 'planner role required');
       if (action !== 'execute') fail(400, 'replan_node action must be list or execute');
       if (args.new_statement !== undefined || args.proof_body !== undefined) {
         fail(400, 'statement rewrite and direct proof_body replan modes are not supported in v4 (use reopen or decompose)');
@@ -3750,18 +3793,9 @@ function containsProofMeshSecret(text) {
 /*                                route table                                 */
 /* -------------------------------------------------------------------------- */
 
-const ROUTES = [
-  ['GET', /^\/api\/web\/bootstrap$/, getBootstrap, { public: true }],
-  ['GET', /^\/api\/runtime$/, getRuntime, { public: true }],
-  ['GET', /^\/api\/health$/, getHealth],
-  ['GET', /^\/api\/site-notices$/, getSiteNotices],
-  ['GET', /^\/api\/notices$/, getAgentNotices],
-  ['GET', /^\/api\/models\/tiers$/, getModelTiers],
-  ['GET', /^\/api\/cluster\/live$/, getClusterLive],
-  ['GET', /^\/api\/leaderboard$/, getLeaderboard],
-  ['GET', /^\/api\/verifiers$/, getVerifiers],
-  ['GET', /^\/api\/dispatch\/queue$/, getDispatchQueue],
+const enabled = (group, routes) => MOCK_CAPABILITIES.includes(group) ? routes : [];
 
+const PROJECTS_ROUTES = [
   ['GET', /^\/api\/v4\/projects$/, getMemberProjects, { public: true }],
   ['POST', /^\/api\/v4\/projects$/, postMemberProject, { public: true }],
   ['GET', /^\/api\/v4\/projects\/[^/]+$/, getMemberProject, { public: true }],
@@ -3777,25 +3811,30 @@ const ROUTES = [
   ['GET', /^\/api\/v4\/projects\/[^/]+\/knowledge$/, getMemberKnowledge, { public: true }],
   ['POST', /^\/api\/v4\/projects\/[^/]+\/knowledge$/, postMemberKnowledge],
   ['GET', /^\/api\/v4\/projects\/[^/]+\/knowledge\/[^/]+$/, getMemberKnowledgeEntry, { public: true }],
+];
 
-  ['GET', /^\/api\/tasks$/, getTasks],
+const PLANNER_ROUTES = [
   ['POST', /^\/api\/tasks$/, (ctx) => createTask(ctx, { catalogue: false })],
-  ['GET', /^\/api\/tasks\/([^/]+)$/, getTaskOverview],
   ['GET', /^\/api\/tasks\/([^/]+)\/credits$/, getCredits],
-  ['GET', /^\/api\/tasks\/([^/]+)\/notes$/, getNotes],
   ['GET', /^\/api\/tasks\/([^/]+)\/proposals$/, getProposals],
-  ['GET', /^\/api\/tasks\/([^/]+)\/nodes\/([^/]+)$/, getNodeDetail],
   ['POST', /^\/api\/tasks\/([^/]+)\/nodes\/([^/]+)\/(guidance|routing|release|review-count-counterexample)$/, postNodeAction],
   ['POST', /^\/api\/tasks\/([^/]+)\/proposals\/([^/]+)\/review$/, postProposalReview],
   ['POST', /^\/api\/tasks\/([^/]+)\/policy$/, postPolicy],
+];
 
+const AGENTS_ROUTES = [
   ['GET', /^\/api\/me\/agents$/, getAgents],
   ['POST', /^\/api\/me\/agents$/, postAgents],
   ['POST', /^\/api\/me\/agents\/revoke$/, postAgentsRevoke],
+];
+
+const PERSONAL_TOKEN_ROUTES = [
   ['GET', /^\/api\/me\/tokens$/, getMyTokens],
   ['POST', /^\/api\/me\/tokens$/, postMyTokens],
   ['POST', /^\/api\/me\/tokens\/([^/]+)\/revoke$/, postMyTokenRevoke],
+];
 
+const ADMIN_CONTROL_ROUTES = [
   ['GET', /^\/api\/admin\/overview$/, getAdminOverview],
   ['GET', /^\/api\/admin\/nodes\/([^/]+)$/, getAdminNode],
   ['POST', /^\/api\/admin\/nodes\/([^/]+)\/contributor$/, postAdminNodeContributor],
@@ -3807,15 +3846,41 @@ const ROUTES = [
   ['POST', /^\/api\/admin\/notices\/revoke$/, postNoticeRevoke],
   ['GET', /^\/api\/admin\/settings$/, getSettings],
   ['POST', /^\/api\/admin\/settings$/, postSettings],
-  ['GET', /^\/api\/admin\/github$/, () => fail(404, 'not found')],
   ['POST', /^\/api\/admin\/github$/, postGithub],
+];
+
+const GOLDBACH_ROUTES = [
   ['GET', /^\/api\/admin\/goldbach$/, getGoldbachPlan],
   ['GET', /^\/api\/admin\/goldbach\/catalogue$/, getCatalogue],
   ['POST', /^\/api\/admin\/goldbach\/catalogue$/, (ctx) => createTask(ctx, { catalogue: true })],
   ['POST', /^\/api\/admin\/goldbach\/catalogue\/([^/]+)$/, postCataloguePolicy],
   ['GET', /^\/api\/admin\/goldbach\/([^/]+)$/, getGoldbachGap],
+];
 
-  ['POST', /^\/mcp$/, postMcp, { rawBody: true }],
+const ROUTES = [
+  ['GET', /^\/api\/web\/bootstrap$/, getBootstrap, { public: true }],
+  ['GET', /^\/api\/runtime$/, getRuntime, { public: true }],
+  ['GET', /^\/api\/health$/, getHealth],
+  ['GET', /^\/api\/site-notices$/, getSiteNotices],
+  ['GET', /^\/api\/notices$/, getAgentNotices],
+  ['GET', /^\/api\/models\/tiers$/, getModelTiers],
+  ['GET', /^\/api\/cluster\/live$/, getClusterLive],
+  ['GET', /^\/api\/leaderboard$/, getLeaderboard],
+  ['GET', /^\/api\/verifiers$/, getVerifiers],
+  ['GET', /^\/api\/dispatch\/queue$/, getDispatchQueue],
+  ...enabled('projects', PROJECTS_ROUTES),
+  ['GET', /^\/api\/tasks$/, getTasks],
+  ['GET', /^\/api\/tasks\/([^/]+)$/, getTaskOverview],
+  ['GET', /^\/api\/tasks\/([^/]+)\/nodes\/([^/]+)$/, getNodeDetail],
+  ['GET', /^\/api\/tasks\/([^/]+)\/notes$/, getNotes],
+  ...enabled('planner', PLANNER_ROUTES),
+  ...enabled('agents', AGENTS_ROUTES),
+  ...(MOCK_CAPABILITIES.includes('agents') || MOCK_GITHUB_MODE === 'enabled' ? PERSONAL_TOKEN_ROUTES : []),
+  ...enabled('admin-control', ADMIN_CONTROL_ROUTES),
+  ...enabled('goldbach', GOLDBACH_ROUTES),
+  ...enabled('mcp', [
+    ['POST', /^\/mcp$/, postMcp, { rawBody: true }],
+  ]),
 
   ['GET', /^\/auth\/github\/session$/, getGithubSession, { public: true }],
   ['GET', /^\/auth\/github\/account$/, getAccount, { public: true }],
@@ -3825,6 +3890,21 @@ const ROUTES = [
   ['GET', /^\/auth\/github\/callback$/, getGithubCallback, { public: true }],
   ['GET', /^\/(install\.sh|install\.ps1)$/, getArtifact, { public: true }],
 ];
+
+// pm-router/src/registration.rs::missing_route is method-sensitive. A retired
+// endpoint must return this error even if credentials or JSON are invalid.
+function retiredRoute(method, path) {
+  if (method === 'POST' && ['/api/invites/redeem', '/api/verifiers/heartbeat'].includes(path)) return true;
+  if (['GET', 'POST'].includes(method) && ['/api/github/join', '/api/verifiers/admission'].includes(path)) return true;
+  if (!LEGACY_GOLDBACH && /^\/api\/admin\/goldbach(?:\/|$)/.test(path)) return true;
+  if (['GET', 'HEAD'].includes(method) && (
+    /^\/api\/goldbach\/(sync-health|reflux-congestion|task-breaker)$/.test(path)
+    || /^\/api\/tasks\/[^/]+\/(certificate|merged|verifications)$/.test(path)
+  )) return true;
+  return ['GET', 'HEAD', 'POST'].includes(method) && (
+    /^\/api\/tasks\/[^/]+\/explorations$/.test(path) || /^\/api\/admin\/explorations(?:\/|$)/.test(path)
+  );
+}
 
 function dispatch(request, response, url, body, raw) {
   if (request.method === 'OPTIONS') {
@@ -3846,8 +3926,23 @@ function dispatch(request, response, url, body, raw) {
     }
   }
   if (!route) {
-    if (allowed.size) return json(response, 405, { error: 'method not allowed' }, { Allow: [...allowed].join(', ') });
-    return json(response, 404, { error: `没有这个接口：${path}` });
+    if (retiredRoute(request.method, path)) {
+      const message = path.includes('/goldbach') || path.endsWith('/certificate')
+        ? 'This route has retired from pm-host. Use the standalone ProofMesh-Adapter-Goldbach service instead.'
+        : 'This route has retired from pm-host.';
+      return json(response, 404, { error: 'route_retired', message });
+    }
+    const project = /^\/api\/v4\/projects(?:\/|$)/.test(path);
+    // pm-router uses 404 for most method mismatches. MCP GET and Axum's
+    // default method rejection on these paths return 405 instead.
+    const rejectsMethod = project || path.startsWith('/auth/github/')
+      || (method === 'GET' && path === '/mcp') || path === '/api/admin/github'
+      || /^\/api\/tasks\/[^/]+\/nodes\/[^/]+$/.test(path);
+    if (allowed.size && rejectsMethod) {
+      response.writeHead(405, { ...CORS, Allow: [...allowed].join(', ') });
+      return response.end();
+    }
+    return json(response, 404, { error: project ? 'project_route_not_found' : 'route_not_taken_over' });
   }
   const options = route[3] || {};
   const { me, bad } = identity(request);

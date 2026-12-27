@@ -71,19 +71,11 @@ export function hasMcpCapability(bootstrap: BootstrapResponse): boolean {
   return hasCapability(bootstrap, 'mcp');
 }
 
-/** Goldbach admin/sync surfaces are only enabled when the Host advertises a
- *  dedicated Goldbach capability token (T04 C-006/C-066) or live GOLDBACH_OPS
- *  (`sync-health`/`reflux-congestion`/`task-breaker`) alongside `admin-control`
- *  — never generic `planner` or `admin-control` alone (X02 SEAM-04). */
+// Native pm-host retired the catalogue. Only explicit legacy support can
+// enable these writes. Read-only operational signals imply no admin API.
 export function hasGoldbachAdmin(bootstrap: BootstrapResponse): boolean {
   const caps = bootstrap.capabilities;
-  if (!caps) return false;
-  if (caps.includes('goldbach') || caps.includes('goldbach-admin')) return true;
-  const hasGoldbachOps =
-    caps.includes('sync-health')
-    || caps.includes('reflux-congestion')
-    || caps.includes('task-breaker');
-  return hasGoldbachOps && caps.includes('admin-control');
+  return Boolean(caps?.includes('goldbach') || caps?.includes('goldbach-admin'));
 }
 
 /** Base for REST calls. Empty string means "same origin". */

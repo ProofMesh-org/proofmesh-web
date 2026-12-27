@@ -33,7 +33,7 @@ pages/ & App.tsx (路由装配、懒加载与预取)
 - **会话与安全边界**：
   - `SessionProvider`（[src/core/session.tsx](src/core/session.tsx)）仅通过 `GET /api/web/bootstrap` 与 `GET /api/health` 同步身份；`/api/runtime` 探针豁免误清空会话；未绑定成员身份的 GitHub Cookie 不会清空用户显式输入的 Bearer 令牌；跨标签切换 Cookie 会话时退役过期响应防止延迟 `401` 误登出。
   - `ApiClient`（[src/api/client.ts](src/api/client.ts)）在代际切换时抛出 `AbortError`，仅在真实超时定时器触发时映射为 `status: 0` 超时错误。
-  - 管理员控制台（[src/pages/AdminPage.tsx](src/pages/AdminPage.tsx)）与工作台策略面板（[src/features/workbench/ProposalsPolicyTab.tsx](src/features/workbench/ProposalsPolicyTab.tsx)）统一使用 `hasGoldbachAdmin(bootstrap)` 门控 Goldbach 同步能力组并在进入 `<SubTabs>` 前截断非法 `?tab=goldbach`。
+  - 管理员控制台（[src/pages/AdminPage.tsx](src/pages/AdminPage.tsx)）与工作台策略面板（[src/features/workbench/ProposalsPolicyTab.tsx](src/features/workbench/ProposalsPolicyTab.tsx)）只在旧部署显式发布 `goldbach` 或 `goldbach-admin` 时显示同步与目录写入入口。原生 Host 已退役这组路由。`sync-health`、`reflux-congestion` 和 `task-breaker` 不能证明目录可写。
 - **工作台与管理台规范**：
   - `DraftVerifyTab` 调用规范 `submit_proof(mode: 'draft')` 与一键 `claim_node`，并透传 `agent_id`，按节点保留草稿与作业查询历史；
   - `NodeModals` 调用 `update_node(action: 'dispatch')`、`replan_node(action: 'execute')`（仅 `reopen` / `decompose`）、`POST .../guidance`（携带 `expected: { version, planner_guidance }` 乐观锁防覆盖）与 `POST .../review-count-counterexample`；
@@ -51,3 +51,22 @@ pages/ & App.tsx (路由装配、懒加载与预取)
 - **API 契约测试**：`npm run test:api` 运行 [tests/mock-contract.test.mjs](tests/mock-contract.test.mjs) 与 [tests/check-public-rankings.test.mjs](tests/check-public-rankings.test.mjs)。
 - **静态架构与安全守护**：[tests/contract.test.ts](tests/contract.test.ts) 与 [tests/deploy-csp.test.ts](tests/deploy-csp.test.ts) 持续校验路由代理、URL 隔离、目录零循环、零分层倒置、零跨 feature 引用及 CSP 安全头。
 - **接口真源**：现行前端消费清单以 [src/api/endpoints.ts](src/api/endpoints.ts) 与 [src/api/types.ts](src/api/types.ts) 为唯一真源；Host 侧权威接口契约见主仓 `docs/INTERFACE_CONTRACT.md`。
+
+### 3.1 原生路由回归（[#230](https://github.com/ProofMesh-org/proofmesh-web/issues/230)）
+
+基线为 [Web 556cb143](https://github.com/ProofMesh-org/proofmesh-web/tree/556cb1430db85ab1d50336dc0238e42cc219a1ac) 和 [Host c89f5674](https://github.com/ProofMesh-org/ProofMesh/tree/c89f5674131ca15cafc5ac4e54092f97b6077ed6)。[共享用例](tests/host-route-cases.mjs) 在三个配置中各检查 34 组请求，覆盖方法、路径、挂载条件和 404 错误码。
+
+| `MOCK_PROFILE` | 只读任务、笔记、验证节点 | 提案、贡献、Planner 写入、MCP | 实例、管理、项目 |
+|---|---|---|---|
+| `core-read` | 已挂载 | 未挂载 | 未挂载 |
+| `core` | 已挂载 | 已挂载 | 未挂载 |
+| `full`（默认） | 已挂载 | 已挂载 | 已挂载 |
+
+- 个人令牌在 `agents` 或 GitHub WebFlow 开启时可用。用 `MOCK_GITHUB_MODE=enabled` 检查后者。`verifiers` 独立表示验证池可用，只有 `full` 模拟启用验证池。
+- `POST /api/tasks/{id}/notes` 返回 `404 route_not_taken_over`。笔记写入使用 MCP。`/api/admin/goldbach` 及其子路径返回 `404 route_retired`。项目关闭时是 `404 project_route_not_found`。
+- 原生建任务和策略写入都拒绝 `catalogue_paused`。旧目录交互只在另选 `MOCK_PROFILE=legacy-goldbach` 时测试，独立于原生矩阵。
+- 任务摘要省略 `pending_proposals`，Prover 可通过 `replan_node(action="list")` 读取提案。用 `MOCK_PENDING_DRAFT=1` 模拟草稿排队，再以作业 ID 查询。模拟服务只保存测试结果，不运行 Lean。
+
+在 Web 仓运行 `npm run test:api` 检查 Mock。准备可信的主仓源码与 Rust 工具链后，运行 `node scripts/check_native_routes.mjs ../ProofMesh`。脚本复制源码到临时目录，用相同用例调用真实 `pm-router` 和仓内替身服务，结束后删除临时副本。首次执行需要下载 Cargo 锁定的依赖。可用 `CARGO_TARGET_DIR` 复用依赖构建缓存。
+
+`mounted` 只检查请求未被 404 或 405 拦截。身份、业务结果、PostgreSQL、反向代理与部署环境仍需单独验收。

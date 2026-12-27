@@ -1054,6 +1054,10 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
     fireEvent.click(within(reviewInspector).getByRole('button', { name: '复核反例' }));
     dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText(/裁决结论/), { target: { value: 'dismiss' } });
+    fireEvent.change(within(dialog).getByLabelText(/复核说明/), { target: { value: '验'.repeat(683) } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '驳回反例' }));
+    expect(await within(dialog).findByText(/复核说明不能超过 2048 字节/)).toBeVisible();
+    expect(calls.some(({ path }) => path.endsWith('/review-count-counterexample'))).toBe(false);
     fireEvent.change(within(dialog).getByLabelText(/复核说明/), { target: { value: '38 = 7 + 31 成立' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '驳回反例' }));
     await waitFor(() =>

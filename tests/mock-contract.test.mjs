@@ -6,6 +6,7 @@
  * contributor attribution, v4 project writes & knowledge, and Host-truth
  * permission matrices) and the 404/405 retirement of deleted legacy endpoints.
  */
+import { routeCases } from './host-route-cases.mjs';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -23,7 +24,7 @@ let tokenlessBase;
 function startMockServer(extraEnv = {}, registerCleanup = (stop) => suiteCleanups.push(stop)) {
   const proc = fork(resolve(ROOT, 'mock/server.mjs'), ['--port', '0'], {
     cwd: ROOT,
-    env: { ...process.env, ...extraEnv, MOCK_HOST: '127.0.0.1' },
+    env: { ...process.env, MOCK_PROFILE: 'full', MOCK_DISABLE_GOLDBACH: '0', MOCK_PENDING_DRAFT: '0', ...extraEnv, MOCK_HOST: '127.0.0.1' },
     execArgv: [],
     stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
   });
@@ -172,7 +173,9 @@ describe('bootstrap & public reads', () => {
     assert.ok(body.model_catalog?.tiers?.S?.models?.length);
     assert.ok(Array.isArray(body.capabilities), 'missing capabilities manifest');
     assert.ok(body.capabilities.includes('projects') && body.capabilities.includes('live'));
-    assert.ok(body.capabilities.includes('goldbach'));
+    for (const retired of ['goldbach', 'goldbach-admin', 'sync-health', 'reflux-congestion', 'task-breaker']) {
+      assert.ok(!body.capabilities.includes(retired), retired);
+    }
     assert.ok(!body.capabilities.includes('patrol'), 'patrol was retired');
     assert.ok(!body.capabilities.includes('toolkit'), 'toolkit was retired');
   });
@@ -293,8 +296,8 @@ describe('bootstrap & public reads', () => {
   });
 });
 
-describe('retired v2/v3 routes return 404/405 (DEC-22 Option A parity)', () => {
-  it('answers 404 for all deleted legacy endpoints and 405 for retired POST /api/tasks/:id/notes', async () => {
+describe('retired and unmounted Web routes (#230)', () => {
+  it('answers 404 for deleted endpoints, including POST /api/tasks/:id/notes', async () => {
     const retired404 = [
       ['GET', '/api/toolkit/search?query=prime'],
       ['GET', '/api/patrol/candidates'],
@@ -330,7 +333,8 @@ describe('retired v2/v3 routes return 404/405 (DEC-22 Option A parity)', () => {
     }
 
     const postNoteRes = await post('/api/tasks/L-task-001/notes', { kind: 'proof_idea', content: 'retired' }, 'dev-prover');
-    assert.equal(postNoteRes.status, 405);
+    assert.equal(postNoteRes.status, 404);
+    assert.equal(postNoteRes.body.error, 'route_not_taken_over');
   });
 });
 
@@ -477,7 +481,8 @@ describe('admin surface', () => {
     assert.equal(body.config.reload_status, 'unsupported');
     assert.ok(Array.isArray(body.config.controls));
     assert.ok(!body.config.controls.some((control) => control.key === 'advanced_worker_overrides'));
-    assert.ok(body.config.goldbach_focus.candidates.length > 0);
+    assert.equal(body.config.goldbach_focus, undefined);
+    assert.equal(body.gateway, null);
     assert.ok(body.broadcasts.notices.length > 0);
     assert.ok(Array.isArray(body.live.workers));
     const checkedWorker = body.live.workers.find((worker) => Object.keys(worker.last_selfcheck?.checks ?? {}).length > 0);
@@ -523,8 +528,9 @@ describe('mcp + github flows', () => {
     }, 'dev-prover');
     assert.equal(reply.status, 200);
     const payload = JSON.parse(reply.body.result.content[0].text);
-    assert.equal(payload.ok, true);
-    assert.equal(payload.mode, 'draft');
+    assert.equal(payload.pending, false);
+    assert.equal(payload.result.ok, true);
+    assert.equal(payload.result.mode, 'draft');
   });
 
   it('serves read-only account summary on {} and rejects retired body fields', async (t) => {
@@ -667,7 +673,10 @@ describe('itemized multi-role contract acceptance (#1)', () => {
     assert.equal((await post('/api/admin/github', { action: 'start_migration' }, 'dev-admin')).status, 400);
     assert.equal((await post('/api/admin/github', { action: 'roles', github_id: 4410, member_id: 'bob', roles: ['prover'] }, 'dev-admin')).status, 400);
     assert.equal((await post('/api/admin/github/promote-verifier', { github_id: 4410 }, 'dev-admin')).status, 404);
-    assert.equal((await get('/api/admin/github', 'dev-admin')).status, 404);
+    const wrongMethod = await client(base).get('/api/admin/github', 'dev-admin');
+    assert.equal(wrongMethod.status, 405);
+    assert.equal(wrongMethod.headers.get('allow'), 'POST');
+    assert.equal(wrongMethod.body, null);
 
     // Server-side expected_roles CAS (409 on stale expected_roles) + last-admin 409
     assert.equal((await post('/api/admin/github', { action: 'roles', github_id: 4410, roles: ['prover', 'trusted_verifier'], expected_roles: ['planner'] }, 'dev-admin')).status, 409);
@@ -784,6 +793,86 @@ function nodeDepths(nodes) {
   return new Map(nodes.map((node) => [node.node_id, depth(node)]));
 }
 
+describe('native route profiles (#230)', () => {
+  for (const profile of ['core-read', 'core', 'full']) {
+    it('matches pm-router method/path and discovery under ' + profile, async (t) => {
+      const api = client(await startMockServer({ MOCK_PROFILE: profile, MOCK_GITHUB_MODE: 'disabled' }, (stop) => t.after(stop)));
+      const bootstrap = (await api.get('/api/web/bootstrap')).body;
+      const capabilities = ['health', 'runtime', 'live', 'tiers', 'notices', 'tasks'];
+      if (profile !== 'core-read') capabilities.push('metrics', 'planner', 'mcp');
+      if (profile === 'full') capabilities.push('agents', 'admin-control', 'projects', 'verifiers');
+      assert.deepEqual(bootstrap.capabilities, capabilities.sort());
+      assert.deepEqual((await api.get('/api/runtime')).body.capabilities, bootstrap.capabilities);
+      assert.equal(bootstrap.project_api, profile === 'full' ? 'v4' : 'legacy');
+      for (const { method, path, expected } of routeCases.filter((row) => row.profile === profile)) {
+        const { status, body } = await api.call(method, path, { token: null });
+        const label = method + ' ' + path;
+        if (expected === 'mounted') {
+          assert.ok(![404, 405].includes(status), label);
+        } else if (expected === 'method_not_allowed') {
+          assert.equal(status, 405, label);
+        } else {
+          assert.equal(status, 404, label);
+          assert.equal(body.error, expected, label);
+          if (expected === 'route_retired') assert.ok(body.message, label);
+        }
+      }
+      for (const token of ['dev-admin', 'dev-planner', 'dev-prover', 'invalid']) {
+        const result = await api.post('/api/admin/goldbach/catalogue', {}, token);
+        assert.equal(result.status, 404);
+        assert.equal(result.body.error, 'route_retired');
+        assert.match(result.body.message, /ProofMesh-Adapter-Goldbach/);
+      }
+    });
+  }
+
+  it('mounts personal tokens through WebFlow without the agents group', async (t) => {
+    const api = client(await startMockServer({ MOCK_PROFILE: 'core', MOCK_GITHUB_MODE: 'enabled' }, (stop) => t.after(stop)));
+    assert.equal((await api.get('/api/me/tokens', 'dev-prover')).status, 200);
+    assert.equal((await api.get('/api/me/agents', 'dev-prover')).status, 404);
+  });
+
+  it('reads a pending draft by job ID and preserves the original lease and owner', async () => {
+    const api = await freshClient({ MOCK_PENDING_DRAFT: '1' });
+    const submitted = toolPayload(await api.post('/mcp', rpc('submit_proof', {
+      mode: 'draft', task_id: 'L-task-001', node_id: 'child-3', proof_body: 'by trivial',
+    }), 'dev-prover'));
+    assert.equal(submitted.pending, true);
+    assert.equal(submitted.result, null);
+    assert.match(submitted.job_id, /^vj_[0-9a-f]{32}$/);
+    const released = await api.post('/api/tasks/L-task-001/nodes/child-3/release', {
+      expected_lease_epoch: submitted.lease_epoch,
+    });
+    assert.equal(released.status, 200);
+    const lookup = rpc('get_verification_job', { job_id: submitted.job_id });
+    assert.equal((await api.post('/mcp', lookup, 'dev-planner')).body.error.code, -32003);
+    const job = toolPayload(await api.post('/mcp', lookup, 'dev-prover'));
+    assert.deepEqual(job, { ...submitted, status: 'DONE', pending: false, result: job.result });
+    assert.equal(job.result.ok, true);
+    assert.deepEqual(toolPayload(await api.post('/mcp', lookup, 'dev-admin')), job);
+    const unknown = await api.post('/mcp', rpc('get_verification_job', { job_id: 'missing' }), 'dev-prover');
+    assert.equal(unknown.body.result.isError, true);
+  });
+
+  it('forces a separate proposal read for summaries and lets Provers list but not execute', async () => {
+    const path = '/api/tasks/L-task-001';
+    const { get, post } = await freshClient();
+    const task = (await get(path + '?include_proofs=1', 'dev-prover')).body;
+    assert.ok(task.pending_proposals.length);
+    const summary = (await get(path + '?include_proofs=0', 'dev-admin')).body;
+    assert.ok(!('pending_proposals' in summary) && !('merged_source' in summary));
+    assert.equal((await get(path + '?include_proofs=bad')).status, 400);
+    const listed = toolPayload(await post('/mcp', rpc('replan_node', {
+      action: 'list', task_id: task.task_id, status: 'PENDING',
+    }), 'dev-prover'));
+    assert.deepEqual(listed.proposals, task.pending_proposals);
+    for (const action of ['execute', undefined]) {
+      const result = await post('/mcp', rpc('replan_node', { action, task_id: task.task_id, node_id: 'root' }), 'dev-prover');
+      assert.equal(result.body.error.code, -32003);
+    }
+  });
+});
+
 describe('v2 · auth & role matrix', () => {
   let api;
   before(async () => {
@@ -809,12 +898,9 @@ describe('v2 · auth & role matrix', () => {
       ['GET', '/api/dispatch/queue', null, all200],
       ['GET', '/api/runtime', null, { anon: 200, verifier: 403, prover: 200, planner: 200, admin: 200 }],
       ['GET', '/api/me/agents', null, members],
-      ['GET', '/api/admin/goldbach', null, adminOnly],
-      ['GET', '/api/admin/goldbach/L-task-003', null, adminOnly],
       ['GET', '/api/admin/overview', null, adminOnly],
       ['GET', '/api/admin/settings', null, adminOnly],
       ['GET', '/api/admin/tokens', null, adminOnly],
-      ['GET', '/api/admin/goldbach/catalogue', null, adminOnly],
       ['POST', '/api/admin/maintenance', { enabled: false }, adminOnly],
       ['POST', '/api/tasks', { module_name: 'Conjectures.Matrix.Demo', frozen_statement: 'theorem m : True := trivial' }, { anon: 401, verifier: 403, prover: 403, planner: 201, admin: 201 }],
       ['POST', '/api/tasks/L-task-002/policy', { priority: 50 }, plannerOnly],
@@ -833,8 +919,8 @@ describe('v2 · auth & role matrix', () => {
     assert.equal((await api.get('/api/tasks', 'not-a-real-token')).status, 401);
     assert.equal((await api.get('/api/runtime', 'not-a-real-token')).status, 200);
     const wrongMethod = await api.get('/api/admin/maintenance');
-    assert.equal(wrongMethod.status, 405);
-    assert.ok(wrongMethod.headers.get('allow').includes('POST'));
+    assert.equal(wrongMethod.status, 404);
+    assert.equal(wrongMethod.body.error, 'route_not_taken_over');
     assert.equal((await api.get('/api/definitely-not-here')).status, 404);
     assert.equal((await api.call('POST', '/api/admin/maintenance', { raw: '{oops' })).status, 400);
     assert.equal((await api.call('POST', '/api/admin/maintenance', { raw: '[1,2]' })).status, 400);
@@ -1200,9 +1286,13 @@ describe('v2 · workbench writes', () => {
     const tagged = await api.post('/api/tasks/L-task-002/policy', { tags: ['mathlib', 'v2'], expected_tags: ['mathlib'], co_planners: ['ada'] }, 'dev-planner');
     assert.deepEqual(tagged.body.tags, ['mathlib', 'v2']);
     assert.deepEqual(Object.keys(tagged.body).sort(), ['backend', 'catalogue_paused', 'co_planners', 'dispatch_enabled', 'module_name', 'owner_planner', 'priority', 'status', 'tags', 'task_id']);
-    assert.equal((await api.post('/api/tasks/L-task-002/policy', { catalogue_paused: true }, 'dev-planner')).status, 403);
-    assert.equal((await api.post('/api/tasks/L-task-002/policy', { catalogue_paused: true }, 'dev-admin')).body.catalogue_paused, true);
-    assert.equal((await api.get('/api/tasks/L-task-002')).body.catalogue_paused, true);
+    for (const token of ['dev-admin', 'dev-planner']) {
+      assert.equal((await api.post('/api/tasks/L-task-002/policy', { catalogue_paused: true }, token)).status, 400);
+      assert.equal((await api.post('/api/tasks', {
+        task_id: 'L-new-gap', module_name: 'Example', frozen_statement: 'example : True := trivial', catalogue_paused: true,
+      }, token)).status, 400);
+    }
+    assert.equal((await api.get('/api/tasks/L-task-002')).body.catalogue_paused, false);
     assert.deepEqual((await api.get('/api/tasks/L-task-002')).body.tags, ['mathlib', 'v2']);
   });
 });
@@ -1238,10 +1328,10 @@ describe('v2 · deep proof tree fixture (upstream #69)', () => {
   });
 });
 
-describe('v2 · Goldbach gateway & catalogue', () => {
+describe('legacy Goldbach fixture (not native pm-host)', () => {
   let api;
   before(async () => {
-    api = await freshClient();
+    api = await freshClient({ MOCK_PROFILE: 'legacy-goldbach' });
   });
 
   it('serves the plan and gap views with admin-before-400 validation and source-only format (BLIND-J1B-03)', async () => {
@@ -1282,7 +1372,7 @@ describe('v2 · Goldbach gateway & catalogue', () => {
   });
 
   it('returns 404 for Goldbach admin endpoints when goldbach capability is disabled', async (t) => {
-    const noGb = client(await startMockServer({ MOCK_DISABLE_GOLDBACH: '1' }, (stop) => t.after(stop)));
+    const noGb = client(await startMockServer({ MOCK_PROFILE: 'legacy-goldbach', MOCK_DISABLE_GOLDBACH: '1' }, (stop) => t.after(stop)));
     const boot = (await noGb.get('/api/web/bootstrap', null)).body;
     assert.equal(boot.capabilities.includes('goldbach'), false);
     assert.equal((await noGb.get('/api/admin/goldbach')).status, 404);
@@ -1438,7 +1528,8 @@ describe('v2 · MCP JSON-RPC (canonical v4.2 tools)', () => {
     const proverTools = (await api.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'dev-prover')).body.result.tools.map((tool) => tool.name);
     const plannerTools = (await api.post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'dev-planner')).body.result.tools.map((tool) => tool.name);
     assert.ok(proverTools.includes('submit_proof') && proverTools.includes('claim_node') && proverTools.includes('task_notes'));
-    assert.ok(!proverTools.includes('update_node') && !proverTools.includes('replan_node'));
+    assert.ok(!proverTools.includes('update_node') && proverTools.includes('replan_node'));
+    assert.ok(proverTools.includes('get_verification_job'));
     assert.ok(plannerTools.includes('update_node') && plannerTools.includes('replan_node'));
     assert.ok(proverTools.includes('list_work') && proverTools.includes('search_knowledge'));
     assert.equal(new Set(plannerTools).size, plannerTools.length, 'tools/list must not emit duplicate tool entries');
@@ -1460,8 +1551,8 @@ describe('v2 · MCP JSON-RPC (canonical v4.2 tools)', () => {
     const failing = toolPayload(await api.post('/mcp', rpc('submit_proof', {
       mode: 'draft', task_id: 'L-task-004', node_id: 'child-5', agent_id: 'bob:web', proof_body: 'theorem x : True := by\n  sorry',
     }), 'dev-prover'));
-    assert.equal(failing.ok, false);
-    assert.equal(failing.diagnostics[0].line, 2);
+    assert.equal(failing.result.ok, false);
+    assert.equal(failing.result.diagnostics[0].line, 2);
 
     const noReason = await api.post('/mcp', rpc('update_node', { action: 'dispatch', task_id: 'L-task-004', node_ids: ['child-1'], paused: true }), 'dev-admin');
     assert.equal(noReason.body.result.isError, true);
@@ -1481,8 +1572,8 @@ describe('v2 · MCP JSON-RPC (canonical v4.2 tools)', () => {
     const draftNoTask = toolPayload(await api.post('/mcp', rpc('submit_proof', {
       mode: 'draft', node_id: 'deep-8', agent_id: 'bob:web-ui', proof_body: 'by trivial',
     }), 'dev-prover'));
-    assert.equal(draftNoTask.ok, true);
-    assert.equal(draftNoTask.mode, 'draft');
+    assert.equal(draftNoTask.result.ok, true);
+    assert.equal(draftNoTask.result.mode, 'draft');
 
     const pauseNoTask = await api.post('/mcp', rpc('update_node', {
       action: 'dispatch', node_ids: ['deep-8'], paused: true, category: 'MANUAL', reason: 'mock parity pause', force_release: true,
