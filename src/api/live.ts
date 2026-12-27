@@ -43,11 +43,37 @@ export interface LiveVerifiers {
   quorum_conflicts?: number;
 }
 
+export type LiveProverState = 'working' | 'connected';
+
+/** Named Prover presence row emitted by `/api/cluster/live` (Host #1117).
+ *  Privacy rule: only render member rows for authenticated viewers (`connected`),
+ *  never in anonymous/public views. */
+export interface LiveProverMember {
+  member: string;
+  state?: LiveProverState | string;
+  active_leased_nodes?: number;
+  leased_nodes?: number;
+  model_id?: string;
+  model_tier?: string;
+  harness?: string;
+  last_action?: string;
+  last_seen_at?: number | null;
+}
+
+export interface LiveProvers {
+  count?: number;
+  working_count?: number;
+  connected_count?: number;
+  active_leased_nodes?: number;
+  /** Member rows (authenticated/member views only; never render anonymously). */
+  members?: LiveProverMember[];
+}
+
 export interface LiveOnline {
   total_nodes?: number;
   window_seconds?: number;
   role_counts?: LiveRoleCounts;
-  provers?: { count?: number; active_leased_nodes?: number };
+  provers?: LiveProvers;
   verifiers?: LiveVerifiers;
 }
 

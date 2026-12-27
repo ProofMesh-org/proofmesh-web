@@ -3,10 +3,12 @@
 import { useBeforeUnload, useBlocker } from 'react-router-dom';
 import { useState, type FormEvent } from 'react';
 import { errorMessage } from '@/api/client';
+import { hasMcpCapability } from '@/api/config';
 import { commands, mcpToolResult } from '@/api/endpoints';
 import type { TaskDetail } from '@/api/types';
 import { Badge, Modal, useToast } from '@/components/ui';
 import { MarkdownBody, MarkdownEditor } from '@/components/MarkdownPreview';
+import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
 import type { QueryResult } from '@/core/hooks';
 import { isVerifierOnlyRoles } from '@/core/roles';
 import { useSession } from '@/core/session';
@@ -47,13 +49,14 @@ function UnsavedNoteGuard() {
 }
 
 export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProps) {
-  const { client, connected, isPlanner, isAdmin, roles, rolesReady } = useSession();
+  const { client, connected, isPlanner, isAdmin, roles, rolesReady, bootstrap } = useSession();
   const toast = useToast();
 
   const { data, error, loading, refresh } = query;
   const notes = data?.notes ?? task.recent_notes ?? [];
   const delimiter = data ? data.untrusted_data_delimiter : task.untrusted_data_delimiter;
-  const canPost = connected && rolesReady && !isVerifierOnlyRoles(roles);
+  const hasMcp = hasMcpCapability(bootstrap);
+  const canPost = connected && rolesReady && !isVerifierOnlyRoles(roles) && hasMcp;
   const canBroadcast = isPlanner || isAdmin;
 
   const [kind, setKind] = useState('proof_idea');
@@ -64,6 +67,7 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProp
   const [formError, setFormError] = useState('');
 
   const dirty = Boolean(content || nodeId || kind !== 'proof_idea');
+  useUnsavedDraftGuard(dirty);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -160,7 +164,11 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProp
           <h2>发布新笔记</h2>
         </div>
 
-        {!canPost ? (
+        {!hasMcp ? (
+          <p className="hint" role="status">
+            当前 Host 未启用 MCP 写通道（mcp 能力组），笔记区当前为只读模式，仍可浏览已有时间线。
+          </p>
+        ) : !canPost ? (
           <p className="hint">登录后（且非仅 Verifier 身份）可向当前任务发布思路、阻塞反馈或提问。</p>
         ) : (
           <form className="stack" onSubmit={(event) => void submit(event)}>

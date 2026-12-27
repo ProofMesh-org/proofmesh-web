@@ -931,14 +931,14 @@ function VersionedSettingCardBody({
       <div className="admin-setting-head">
         <label htmlFor={inputId}>{meta?.label ?? settingKey}</label>
         <div className="cluster">
-          {typeof entry.version === 'number' ? <Badge tone="muted">v{entry.version}</Badge> : null}
+          {typeof current.version === 'number' ? <Badge tone="muted">v{current.version}</Badge> : null}
           {entry.overridden ? <Badge tone="skin">已覆盖</Badge> : null}
         </div>
       </div>
       <span className="admin-setting-key">{settingKey}</span>
       {meta?.help ? <p className="field-hint">{meta.help}</p> : null}
       <div className="admin-setting-meta">
-        <span>当前：{formatSettingValue(entry.value)}</span>
+        <span>当前：{formatSettingValue(current.value)}</span>
         <span className="dot-sep" aria-hidden="true">·</span>
         <span>启动值：{formatSettingValue(entry.startup)}</span>
       </div>

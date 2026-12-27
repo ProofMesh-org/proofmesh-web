@@ -14,7 +14,7 @@ import '@/styles/monitor-join.css';
 
 export function JoinPage() {
   const { bootstrap, bootstrapReady } = useSession();
-  const channel = installerChannel(bootstrap.installer_origin, bootstrap.github_device_pat);
+  const channel = installerChannel(bootstrap.installer_origin, bootstrap.github_device_pat, bootstrap.installer_channel);
   const v3 = bootstrapReady;
   const canInstallVerifier = v3 && bootstrap.remote_verifier !== false && channel.scripts.startsWith('https://');
 

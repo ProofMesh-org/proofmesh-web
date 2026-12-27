@@ -15,7 +15,8 @@ import { errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { ProjectDeliveryReviewDecision, SubmitProjectDeliveryResult } from '@/api/types';
 import { Badge, CopyButton } from '@/components/ui';
-import { SITE } from '@/config/site';
+import { apiBase } from '@/api/config';
+import { safeInstallerOrigin } from '@/core/base';
 import { formatClock } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { isVerifierOnlyRoles } from '@/core/roles';
@@ -1096,11 +1097,8 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
 /* --------------------- Parity-Lab Runner Quickstart --------------------- */
 
 export function ParityLabCliGuide({ projectId }: { projectId: string }) {
-  const origin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : SITE.fallbackInstallerOrigin;
-  const snippet = buildParityLabCliSnippet(origin, projectId);
+  const origin = safeInstallerOrigin(apiBase() || (typeof window !== 'undefined' ? window.location.origin : null));
+  const snippet = origin ? buildParityLabCliSnippet(origin, projectId) : null;
   return (
     <section className="card" aria-label="725 算力机接入速查">
       <details>
@@ -1111,10 +1109,14 @@ export function ParityLabCliGuide({ projectId }: { projectId: string }) {
           <p className="hint">
             725 计算在独立算力机上离线执行，仅通过具名成员 <code>pmt_</code> 令牌与本平台 HTTP 接口交换工单与交付，绝不直连数据库。
           </p>
-          <div className="cluster">
-            <CopyButton text={snippet} label="725 算力机接入命令" />
-          </div>
-          <pre className="project-json">{snippet}</pre>
+          {snippet ? (
+            <>
+              <div className="cluster">
+                <CopyButton text={snippet} label="725 算力机接入命令" />
+              </div>
+              <pre className="project-json">{snippet}</pre>
+            </>
+          ) : <p role="status">站点未提供有效 Host 地址，请联系维护者。</p>}
         </div>
       </details>
     </section>

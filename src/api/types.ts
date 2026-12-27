@@ -19,6 +19,9 @@ export type UnixSeconds = number;
 
 /* ------------------------------- deployment -------------------------------- */
 
+/** Official installer channel advertised by the Host, independent of its domain. */
+export type InstallerChannel = 'dev' | 'stable';
+
 /** `GET /api/runtime` — public deployment facts. */
 export interface HostRuntime {
   service?: string;
@@ -32,6 +35,8 @@ export interface HostRuntime {
   auth_required?: boolean;
   github_login?: boolean;
   client_artifacts_hosted?: boolean;
+  installer_origin?: string | null;
+  installer_channel?: InstallerChannel | null;
   metacognition?: boolean;
   maintenance?: boolean;
   endpoints?: Record<string, string>;
@@ -82,6 +87,8 @@ export interface BootstrapResponse {
   github_bound: boolean;
   /** Origin that serves `/install.sh`, `/install.ps1` and `/client.pyz`, if any. */
   installer_origin: string | null;
+  /** Absent or null on older/custom Hosts without an explicit channel. */
+  installer_channel?: InstallerChannel | null;
   version?: string;
   remote_verifier?: boolean;
   /** Anonymous visitors may open the task workbench read-only. */

@@ -21,7 +21,14 @@ import {
   type ReactNode,
 } from 'react';
 import { ApiClient, ApiError } from '@/api/client';
-import { TOKEN_LIFETIME_MS, POLL_INTERVAL_MS, apiBase, injectedConfig, tokenStorageKey } from '@/api/config';
+import {
+  TOKEN_LIFETIME_MS,
+  POLL_INTERVAL_MS,
+  apiBase,
+  hasPlannerCapability,
+  injectedConfig,
+  tokenStorageKey,
+} from '@/api/config';
 import { commands, isAdminPath, isGithubAccountPath, isSessionProbePath, reads, type Reader } from '@/api/endpoints';
 import type { BootstrapResponse, HostHealth } from '@/api/types';
 import { withBase } from './base';
@@ -191,6 +198,14 @@ function isBootstrapPayload(value: unknown): value is Partial<BootstrapResponse>
   ) {
     return false;
   }
+  if (
+    'installer_channel' in record
+    && record.installer_channel !== null
+    && record.installer_channel !== 'dev'
+    && record.installer_channel !== 'stable'
+  ) {
+    return false;
+  }
   for (const field of ['tokenless_workbench', 'remote_verifier', 'metacognition'] as const) {
     if (field in record && typeof record[field] !== 'boolean') return false;
   }
@@ -227,9 +242,12 @@ export async function resolveBootstrap(client: ApiClient, useInjected = true): P
   /* Skip /auth/github/session when /api/runtime explicitly reports GitHub login disabled. */
   const session =
     runtime?.github_login === false ? null : await reads.githubSession(fresh).catch(() => null);
-  const installerOrigin = runtime?.client_artifacts_hosted
-    ? apiBase() || (typeof location !== 'undefined' ? location.origin : null)
-    : null;
+  const installerOrigin = typeof runtime?.installer_origin === 'string'
+    ? runtime.installer_origin
+    : runtime?.client_artifacts_hosted
+      ? apiBase() || (typeof location !== 'undefined' ? location.origin : null)
+      : null;
+  const installerChannel = runtime?.installer_channel;
   const caps = isCapabilityList(runtime?.capabilities) ? runtime.capabilities : undefined;
   const githubEnabled = runtime ? Boolean(runtime.github_login) : session !== null;
   return {
@@ -239,6 +257,9 @@ export async function resolveBootstrap(client: ApiClient, useInjected = true): P
     github_username: session?.login ?? null,
     github_bound: Boolean(session?.bound),
     installer_origin: installerOrigin,
+    ...(installerChannel === 'dev' || installerChannel === 'stable' || installerChannel === null
+      ? { installer_channel: installerChannel }
+      : {}),
     version: runtime?.version,
     ...(caps ? { capabilities: caps } : {}),
     ...(caps?.includes('projects') ? { project_api: 'v4' as const } : {}),
@@ -578,7 +599,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const hostCredential = currentHealth?.member_id === null;
   const verifierOnly = connected && isVerifierOnlyRoles(roles);
   const isProver = roles.includes('prover');
-  const canCreateTask = isAdmin || (isPlanner && currentHealth?.planner_can_create_tasks !== false);
+  const canCreateTask =
+    hasPlannerCapability(bootstrap) && (isAdmin || (isPlanner && currentHealth?.planner_can_create_tasks !== false));
   const healthFailed = Boolean(currentHealthError);
   const access = useMemo<SessionAccess>(() => ({
     bootstrap, bootstrapReady, connected, authEpoch, client, rolesReady,

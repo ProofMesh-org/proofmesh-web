@@ -7,7 +7,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { hasVerifierPool } from '@/api/config';
+import { hasMcpCapability, hasVerifierPool } from '@/api/config';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, mcpToolResult, reads } from '@/api/endpoints';
 import type { ProposalRow, TaskDetail, TaskListItem } from '@/api/types';
@@ -94,11 +94,12 @@ export function WorkbenchPage() {
   const session = useSessionAccess();
 
   const showVerification = hasVerifierPool(session.bootstrap);
+  const hasMcp = hasMcpCapability(session.bootstrap);
   const selectedTab = parseWorkbenchTab(searchParams.get('tab'));
   const { verifierOnly, canCreateTask } = session;
   const canLoadWorkbench =
     session.bootstrapReady && session.canOpenWorkbench && session.rolesReady && !verifierOnly;
-  const canVerifyDraft = showVerification && session.connected && session.rolesReady && !verifierOnly;
+  const canVerifyDraft = showVerification && hasMcp && session.connected && session.rolesReady && !verifierOnly;
 
   const [createOpen, setCreateOpen] = useState(false);
   const editorKey = JSON.stringify([taskId, session.memberId, session.authEpoch]);
@@ -168,10 +169,11 @@ export function WorkbenchPage() {
   // Some Hosts omit the pending queue from the task overview.
   const canListProposals = session.connected && (session.isPlanner || session.isProver);
   const hasNativeProposalsRest = session.bootstrap.capabilities?.includes('planner') ?? false;
-  const hasMcpFallback = session.bootstrap.capabilities === undefined || session.bootstrap.capabilities.includes('mcp');
+  const hasMcpFallback = hasMcp;
+  const hasProposalsChannel = hasNativeProposalsRest || hasMcpFallback;
   const proposalsQuery = useQuery({
-    key: listKey && canListProposals && !task?.pending_proposals ? `wb-proposals:${listKey}` : null,
-    enabled: activeTab === 'proposals',
+    key: listKey && canListProposals && hasProposalsChannel && !task?.pending_proposals ? `wb-proposals:${listKey}` : null,
+    enabled: activeTab === 'proposals' && hasProposalsChannel,
     fetcher: async (signal) => {
       if (hasNativeProposalsRest) {
         try {
@@ -182,6 +184,9 @@ export function WorkbenchPage() {
             throw caught;
           }
         }
+      }
+      if (!hasMcpFallback) {
+        throw new Error('当前 Host 未启用提案查询能力（planner / mcp）');
       }
       const reply = await commands.callMcpTool(
         session.client,
@@ -445,6 +450,7 @@ export function WorkbenchPage() {
                         task={task}
                         proposals={pendingProposals}
                         query={proposalsQuery}
+                        hasProposalsChannel={hasProposalsChannel}
                         canManage={canManage}
                         onJumpNode={jumpToNode}
                         onPolicySaveStarted={onPolicySaveStarted}

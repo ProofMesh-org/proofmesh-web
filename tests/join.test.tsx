@@ -121,7 +121,8 @@ describe('join page — quick start (v3+ installer without legacy client-bundle 
 
 describe('join page — Verifier node onboarding', () => {
   it('uses v3-dist only for the coordinated production build', async () => {
-    const production = 'https://proofmesh.goldbach.tech';
+    const production = 'https://prod-fixture.example';
+    vi.stubEnv('VITE_PRODUCTION_ORIGIN', production);
     vi.stubEnv('VITE_API_BASE', production);
     vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', '');
     expect(installerChannel(null)).toEqual({ scripts: production, dev: false, external: false });
@@ -132,7 +133,7 @@ describe('join page — Verifier node onboarding', () => {
       dev: false,
       external: false,
     });
-    expect(installerChannel('https://proofmesh.dwknowledge.cloud').dev).toBe(true);
+    expect(installerChannel('https://unconfigured-stage.example').dev).toBe(false);
     const { calls } = mockHost(
       defaultHost({
         'GET /api/web/bootstrap': { body: { github_enabled: true, github_device_pat: true, installer_origin: production } },
@@ -143,7 +144,7 @@ describe('join page — Verifier node onboarding', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Linux / WSL' }));
     await waitFor(() =>
       expect(document.querySelector('.install-command')).toHaveTextContent(
-        'curl -fsSL https://proofmesh.goldbach.tech/client/v3/install.sh | sh',
+        `curl -fsSL ${production}/client/v3/install.sh | sh`,
       ),
     );
     expect(calls.some((call) => call.path === '/client-bundle.json')).toBe(false);
@@ -156,6 +157,7 @@ describe('join page — Verifier node onboarding', () => {
     'https://self-host.example',
   ])('uses the configured v3 channel for %s without probing /client-bundle.json', async (origin) => {
     vi.stubEnv('VITE_API_BASE', 'https://self-host.example');
+    vi.stubEnv('VITE_PRODUCTION_ORIGIN', 'https://proofmesh.goldbach.tech');
     vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', 'v3-dist');
     const { calls } = mockHost(
       defaultHost({
@@ -191,6 +193,7 @@ describe('join page — Verifier node onboarding', () => {
 
   it('shows safe shared verifier guidance sourcing toolchain and memory from SITE config', async () => {
     vi.stubEnv('VITE_API_BASE', 'https://proofmesh.goldbach.tech');
+    vi.stubEnv('VITE_PRODUCTION_ORIGIN', 'https://proofmesh.goldbach.tech');
     vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', 'v3-dist');
     mockHost(
       defaultHost({
@@ -236,7 +239,8 @@ describe('join page — Verifier node onboarding', () => {
   });
 
   it('defaults Verifier auto-upgrade ON and toggles command, security notice, and AI prompt on stable v3 channels', async () => {
-    const production = 'https://proofmesh.goldbach.tech';
+    const production = 'https://prod-fixture.example';
+    vi.stubEnv('VITE_PRODUCTION_ORIGIN', production);
     vi.stubEnv('VITE_API_BASE', production);
     vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', 'v3-dist');
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -258,9 +262,9 @@ describe('join page — Verifier node onboarding', () => {
 
     // Prover-only default stays free of --auto-upgrade so Prover installs never fail CLI role validation.
     fireEvent.click(within(wizard).getByRole('tab', { name: 'Linux / WSL' }));
-    const posixBase = 'curl -fsSL https://proofmesh.goldbach.tech/client/v3/install.sh | sh';
-    const posixAuto = 'curl -fsSL https://proofmesh.goldbach.tech/client/v3/install.sh | sh -s -- --auto-upgrade';
-    const posixNoAuto = 'curl -fsSL https://proofmesh.goldbach.tech/client/v3/install.sh | sh -s -- --no-auto-upgrade';
+    const posixBase = `curl -fsSL ${production}/client/v3/install.sh | sh`;
+    const posixAuto = `curl -fsSL ${production}/client/v3/install.sh | sh -s -- --auto-upgrade`;
+    const posixNoAuto = `curl -fsSL ${production}/client/v3/install.sh | sh -s -- --no-auto-upgrade`;
     expect(document.querySelector('.install-command')).toHaveTextContent(posixBase);
     await act(async () => {
       fireEvent.click(within(wizard).getByRole('button', { name: '复制开工提示词' }));
@@ -279,8 +283,8 @@ describe('join page — Verifier node onboarding', () => {
 
     // Windows + Verifier attaches -AutoUpgrade by default.
     fireEvent.click(within(wizard).getByRole('tab', { name: 'Windows' }));
-    const winAuto = '& ([scriptblock]::Create((irm https://proofmesh.goldbach.tech/client/v3/install.ps1))) -AutoUpgrade';
-    const winNoAuto = '& ([scriptblock]::Create((irm https://proofmesh.goldbach.tech/client/v3/install.ps1))) -NoAutoUpgrade';
+    const winAuto = `& ([scriptblock]::Create((irm ${production}/client/v3/install.ps1))) -AutoUpgrade`;
+    const winNoAuto = `& ([scriptblock]::Create((irm ${production}/client/v3/install.ps1))) -NoAutoUpgrade`;
     expect(document.querySelector('.install-command')).toHaveTextContent(winAuto);
     expect(within(wizard).getByText(/我已确认开启 Verifier 自动更新/)).toHaveTextContent(winAuto);
     await act(async () => {
@@ -306,7 +310,8 @@ describe('join page — Verifier node onboarding', () => {
           body: {
             github_enabled: true,
             github_device_pat: true,
-            installer_origin: 'https://proofmesh.dwknowledge.cloud',
+            installer_origin: 'https://stage-new.example',
+            installer_channel: 'dev',
             remote_verifier: true,
           },
         },
@@ -338,6 +343,57 @@ describe('join page — community & static feedback links', () => {
 });
 
 describe('join pure helpers', () => {
+  it('takes the announced installer channel and origin ahead of legacy deployment configuration', () => {
+    vi.stubEnv('VITE_API_BASE', 'https://stage-fixture.example');
+    vi.stubEnv('VITE_STAGING_ORIGIN', 'https://stage-fixture.example');
+
+    expect(installerChannel('https://stage-new.example', true, 'dev')).toEqual({
+      scripts: 'https://stage-new.example/client/v3', dev: true, external: true,
+    });
+    expect(installerChannel('https://stage-new.example', false, 'dev')).toEqual({
+      scripts: 'https://raw.githubusercontent.com/ProofMesh-org/ProofMesh/v3-dev-dist',
+      dev: true, external: true,
+    });
+    expect(installerChannel('https://stage-fixture.example', true, 'stable')).toEqual({
+      scripts: 'https://stage-fixture.example/client/v3', dev: false, external: true,
+    });
+    // Omitted or null channel is the sole compatibility window for older Hosts.
+    expect(installerChannel(null, true)).toEqual({
+      scripts: 'https://stage-fixture.example/client/v3', dev: true, external: true,
+    });
+    expect(installerChannel(null, true, null).dev).toBe(true);
+    vi.stubEnv('VITE_STAGING_ORIGIN', '');
+    expect(installerChannel(null, true).dev).toBe(false);
+  });
+
+  it('selects the explicit production origin without routing other Hosts to it', () => {
+    vi.stubEnv('VITE_PRODUCTION_ORIGIN', 'https://production-fixture.example');
+    vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', 'v3-dist');
+    vi.stubEnv('VITE_API_BASE', 'https://production-fixture.example');
+    expect(installerChannel(null, true, 'stable')).toEqual({ scripts: 'https://production-fixture.example/client/v3', dev: false, external: true });
+    expect(installerChannel(null, false)).toEqual({ scripts: 'https://production-fixture.example/client/v3', dev: false, external: true });
+    expect(installerChannel(null, false, 'dev').dev).toBe(true);
+    vi.stubEnv('VITE_API_BASE', 'https://self-host.example');
+    expect(installerChannel(null, false)).toEqual({ scripts: 'https://self-host.example', dev: false, external: false });
+    expect(installerChannel(null, false, 'stable')).toEqual({ scripts: 'https://self-host.example/client/v3', dev: false, external: true });
+    vi.stubEnv('VITE_PRODUCTION_ORIGIN', '');
+    expect(installerChannel('https://new-explicit-production.example', true, 'stable')).toEqual({ scripts: 'https://new-explicit-production.example/client/v3', dev: false, external: true });
+    vi.stubEnv('VITE_API_BASE', 'https://proofmesh.goldbach.tech');
+    expect(installerChannel(null, false)).toEqual({ scripts: 'https://proofmesh.goldbach.tech', dev: false, external: false });
+    vi.stubEnv('VITE_API_BASE', 'http://insecure.example');
+    expect(installerChannel(null, false, 'stable').scripts).toBe('');
+    vi.stubEnv('VITE_FALLBACK_INSTALLER_ORIGIN', 'https://self-host.example');
+    expect(installerChannel(null, false).scripts).toBe('https://self-host.example');
+    expect(installerChannel(null, false, 'stable').scripts).toBe('');
+  });
+
+  it('does not fall back to the production host for invalid DEV installer origins', () => {
+    vi.stubEnv('VITE_API_BASE', 'javascript:alert(1)');
+    expect(installerChannel('http://insecure.example', true, 'dev')).toEqual({
+      scripts: '', dev: true, external: true,
+    });
+  });
+
   it('validates installer origin and platform commands', () => {
     expect(safeInstallerOrigin('https://proofmesh.goldbach.tech/')).toBe('https://proofmesh.goldbach.tech');
     expect(safeInstallerOrigin('http://localhost:4173')).toBe('http://localhost:4173');
@@ -364,7 +420,8 @@ describe('join pure helpers', () => {
 });
 
 it('uses the local staging device installer without probing retired invitations', async () => {
-  vi.stubEnv('VITE_API_BASE', 'https://proofmesh.dwknowledge.cloud');
+  vi.stubEnv('VITE_API_BASE', 'https://stage-fixture.example');
+  vi.stubEnv('VITE_STAGING_ORIGIN', 'https://stage-fixture.example');
   const { calls } = mockHost(
     defaultHost({
       'GET /api/web/bootstrap': {
@@ -376,7 +433,7 @@ it('uses the local staging device installer without probing retired invitations'
   await screen.findByText(/无需复制个人令牌/);
   fireEvent.click(screen.getByRole('tab', { name: 'Linux / WSL' }));
   expect(document.querySelector('.install-command')).toHaveTextContent(
-    'curl -fsSL https://proofmesh.dwknowledge.cloud/client/v3/install.sh | sh',
+    'curl -fsSL https://stage-fixture.example/client/v3/install.sh | sh',
   );
   expect(screen.queryByText('邀请码兑换')).not.toBeInTheDocument();
   expect(calls.some(({ path }) => path === '/api/github/join')).toBe(false);

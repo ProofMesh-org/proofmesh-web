@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
+import { hasPersonalTokensCapability } from '@/api/config';
 import { commands, reads } from '@/api/endpoints';
 import type { CreateMemberPatBody, CreatedMemberPat, MemberPatRecord } from '@/api/types';
 import { Badge, CopyButton, DataTable, useConfirm, useToast, type DataColumn } from '@/components/ui';
@@ -57,7 +58,8 @@ export function PersonalTokensSection({
   availableRoles,
   autoFocusSection = false,
 }: PersonalTokensSectionProps) {
-  const { client } = useSession();
+  const { client, bootstrap } = useSession();
+  const patEnabled = hasPersonalTokensCapability(bootstrap);
   const confirm = useConfirm();
   const toast = useToast();
   const labelInputId = useId();
@@ -76,7 +78,8 @@ export function PersonalTokensSection({
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
   const tokensQuery = useQuery<MemberPatRecord[]>({
-    key: `account-pats:${identityKey}`,
+    key: patEnabled ? `account-pats:${identityKey}` : null,
+    enabled: patEnabled,
     fetcher: (signal) => reads.meTokens(client, signal),
   });
 
@@ -287,6 +290,29 @@ export function PersonalTokensSection({
 
   const endpointUnavailable = tokensQuery.error instanceof ApiError && tokensQuery.error.status === 404;
   const endpointForbidden = tokensQuery.error instanceof ApiError && tokensQuery.error.status === 403;
+
+  if (!patEnabled) {
+    return (
+      <section
+        ref={sectionRef}
+        id="personal-tokens"
+        className="card account-section"
+        aria-label="个人访问令牌"
+      >
+        <div className="account-section-head">
+          <div className="account-section-title">
+            <h2>个人访问令牌（PAT）</h2>
+            <Badge tone="muted">未启用</Badge>
+          </div>
+        </div>
+        <div className="empty-state" role="status">
+          <p className="muted">
+            当前自托管 Host 未启用 agents 能力组或 GitHub Web 登录，未挂载个人访问令牌自签发接口。
+          </p>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section

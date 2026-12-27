@@ -89,7 +89,7 @@ describe('route resilience during a deployment window', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('页面加载失败：');
     expect(alert).toHaveTextContent('发布窗口内旧代码分块已失效');
-    expect(screen.getByRole('button', { name: '刷新页面' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '刷新以获取最新版' })).toBeInTheDocument();
     await waitFor(() => expect(document.title).toBe('页面加载失败 · ProofMesh'));
   });
 });

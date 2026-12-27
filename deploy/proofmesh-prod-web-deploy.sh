@@ -3,18 +3,25 @@
 # Installed at /usr/local/libexec/proofmesh-prod-web-deploy (root:root, 0755) and invoked
 # via a locked-down sudoers wrapper from ~proofmesh-release/.ssh/authorized_keys.
 #
-# Expected stdin: tar.gz archive of Vite dist/ contents.
+# Expected stdin: tar.gz archive of Vite dist/ contents, including the
+# published joint release receipt as .proofmesh-client-release.json.
 set -euo pipefail
 
 PROD_DIR="/opt/proofmesh/production"
 RELEASES_DIR="${PROD_DIR}/web-releases"
 WEB_LINK="${PROD_DIR}/web"
 WEB_PREV_LINK="${PROD_DIR}/web-previous"
+GLOBAL_LOCK_FILE="${PROD_DIR}/lock"
 LOCK_FILE="${PROD_DIR}/.deploy-web.lock"
 KEEP_RELEASES=5
 MIN_FREE_KB=$((4 * 1024 * 1024))
 
-sha="${1:-${SSH_ORIGINAL_COMMAND:-}}"
+command="${1:-${SSH_ORIGINAL_COMMAND:-}}"
+if [ "$command" = 'stable-parity-v1' ]; then
+  printf '%s\n' stable-parity-v1
+  exit 0
+fi
+sha="$command"
 sha="$(printf '%s' "$sha" | tr -d ' \t\r\n' | tr '[:upper:]' '[:lower:]')"
 if [[ ! "$sha" =~ ^[0-9a-f]{7,40}$ ]]; then
   echo "Rejected deploy: invalid release SHA '${sha}'" >&2
@@ -22,6 +29,10 @@ if [[ ! "$sha" =~ ^[0-9a-f]{7,40}$ ]]; then
 fi
 short_sha="${sha:0:12}"
 
+# Match the joint receiver's lock order. Holding only the Web component lock
+# would allow an older standalone archive to replace a newly deployed Client.
+exec 8>"$GLOBAL_LOCK_FILE"
+flock -w 60 8
 mkdir -p "$RELEASES_DIR"
 exec 9>"$LOCK_FILE"
 flock -w 60 9
@@ -64,6 +75,39 @@ if [ -z "$entry_css" ] || [ ! -f "${stage}${entry_css}" ] || [ ! -s "${stage}${e
   echo "Rejected archive: missing CSS entry '${entry_css}'" >&2
   exit 1
 fi
+
+# The runner's public receipt check cannot close the race with a joint release.
+# Under both locks, require the candidate receipt to match the active Host and
+# assets receipts, then compare the actual stable Client bytes. Do not switch
+# or prune anything if the joint release is between its two cutovers.
+python3 - "${stage}/.proofmesh-client-release.json" "${PROD_DIR}/host/release.json" "${PROD_DIR}/assets/release.json" <<'PY_RECEIPT'
+import json
+import re
+import sys
+
+try:
+    receipts = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:]]
+    candidate = receipts[0]
+    for field in ("engine", "client"):
+        if not isinstance(candidate.get(field), str) or not re.fullmatch(r"[0-9a-f]{40}", candidate[field]):
+            raise ValueError(f"invalid {field} commit in candidate receipt")
+    for field in ("version", "production_origin"):
+        if not isinstance(candidate.get(field), str) or not candidate[field]:
+            raise ValueError(f"missing {field} in candidate receipt")
+    fields = ("engine", "client", "version", "production_origin")
+    if "client_version" in candidate:
+        fields += ("client_version",)
+    for receipt in receipts[1:]:
+        if any(receipt.get(key) != candidate[key] for key in fields):
+            raise ValueError("candidate receipt differs from active Host or assets release")
+except (OSError, ValueError, TypeError, AttributeError) as exc:
+    raise SystemExit(f"Rejected deploy: {exc}")
+PY_RECEIPT
+if ! cmp -s -- "${stage}/client/v3/client.pyz" "${PROD_DIR}/assets/client/client.pyz"; then
+  echo "Rejected deploy: hosted Client differs from the active joint release" >&2
+  exit 1
+fi
+rm -- "${stage}/.proofmesh-client-release.json"
 
 printf '%s\n' "$sha" > "${stage}/release.txt"
 chmod -R u=rwX,go=rX "$stage"

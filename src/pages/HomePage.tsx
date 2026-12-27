@@ -86,7 +86,7 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const baseId = useId();
 
-  const { scripts: origin, dev } = installerChannel(bootstrap.installer_origin, bootstrap.github_device_pat);
+  const { scripts: origin, dev } = installerChannel(bootstrap.installer_origin, bootstrap.github_device_pat, bootstrap.installer_channel);
   const command = bootstrapReady && origin ? installCommand(platform, origin) : null;
   const current = PLATFORMS.find((item) => item.id === platform) ?? PLATFORMS[0];
 
@@ -147,6 +147,8 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
               <InstallCommand command={command} />
               <CopyButton text={command} label="安装命令" />
             </>
+          ) : bootstrapReady ? (
+            <span role="status">站点未提供有效安装地址，请联系维护者。</span>
           ) : (
             <span className="skeleton-line" role="status">
               <span className="sr-only">正在读取安装地址</span>
