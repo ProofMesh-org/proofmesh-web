@@ -191,6 +191,7 @@ export function NotesTab({
               </label>
               <select
                 id="wb-note-kind"
+                disabled={busy}
                 className="select"
                 value={kind}
                 onChange={(event) => setKind(event.target.value)}
@@ -209,6 +210,7 @@ export function NotesTab({
               </label>
               <select
                 id="wb-note-node"
+                disabled={busy}
                 className="select"
                 value={nodeId}
                 onChange={(event) => setNodeId(event.target.value)}
@@ -231,6 +233,7 @@ export function NotesTab({
                 idPrefix="wb-note"
                 ariaLabel="笔记 Markdown 编辑"
                 textareaId="wb-note-content"
+                readOnly={busy}
                 rows={5}
                 required
                 invalid={Boolean(formError)}

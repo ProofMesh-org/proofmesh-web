@@ -1418,11 +1418,17 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     fireEvent.click(screen.getByRole('button', { name: '返回最新记录' }));
     expect(await screen.findByText('发布前的最新记录')).toBeVisible();
     expect(screen.getByLabelText(/内容/)).toHaveValue('延迟发布的笔记');
+    expect(screen.getByLabelText(/内容/)).toHaveAttribute('readonly');
+    expect(screen.getByLabelText('笔记类型')).toBeDisabled();
+    expect(screen.getByLabelText(/关联节点/)).toBeDisabled();
 
     notes.push({ ...template, note_id: 3, content: '延迟发布的笔记' });
     await act(async () => finishPost());
     expect(await screen.findByText('时间线（2）')).toBeVisible();
     expect(screen.getByText('延迟发布的笔记')).toBeVisible();
+    expect(screen.getByLabelText(/内容/)).not.toHaveAttribute('readonly');
+    expect(screen.getByLabelText('笔记类型')).toBeEnabled();
+    expect(screen.getByLabelText(/关联节点/)).toBeEnabled();
     expect(screen.getByLabelText(/内容/)).toHaveValue('');
     expect(calls.filter(({ path }) => path.endsWith('/notes?limit=50'))).toHaveLength(3);
   });
