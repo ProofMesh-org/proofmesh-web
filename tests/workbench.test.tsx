@@ -1222,6 +1222,76 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
   });
 });
 
+describe('WorkbenchPage · community relay', () => {
+  it('copies only a clean workbench link and current node metadata without loading other tabs', async () => {
+    writeStoredToken('tok-prover');
+    const { calls } = mockHost(authRoutes('prover'));
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
+    renderWorkbench('/workbench/L-deep-tree-069?node=deep-1&private=hide#private');
+    fireEvent.click(await screen.findByText('交接节点'));
+    fireEvent.click(screen.getByRole('button', { name: '复制接手信息' }));
+    expect(writeText).toHaveBeenCalledWith([
+      window.location.origin + '/workbench/L-deep-tree-069?node=deep-1',
+      '任务 L-deep-tree-069 · 节点 deep-1 · v1 · DECOMPOSED',
+      '直接依赖　无',
+      '接手前请核对当前版本、租约和节点笔记。',
+    ].join('\n'));
+    expect(calls.some(({ path }) => /\/notes|\/mcp/.test(path))).toBe(false);
+  });
+
+  it('loads only the current node notes on demand and rejects a mismatched response', async () => {
+    writeStoredToken('tok-prover');
+    const task_id = 'L-deep-tree-069';
+    const path = '/api/tasks/L-deep-tree-069/notes?node_id=deep-1&limit=5';
+    const note = { task_id, node_id: 'deep-1', note_id: 3, content: '仅对正整数成立', author_member: 'Ada' };
+    const { calls } = mockHost(authRoutes('prover', {
+      ['GET ' + path]: () => ({ body: { task_id, notes: [note] } }),
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069?node=deep-1');
+    fireEvent.click(await screen.findByText('交接节点'));
+    fireEvent.click(screen.getByRole('button', { name: /查看节点笔记/ }));
+    expect(await screen.findByText('仅对正整数成立')).toBeVisible();
+    expect(calls.filter((call) => call.path.includes('/notes')).map((call) => call.path)).toEqual([path]);
+    note.node_id = 'deep-2';
+    fireEvent.click(screen.getByRole('button', { name: '刷新节点笔记' }));
+    expect(await screen.findByText(/笔记与当前节点不匹配/)).toBeVisible();
+    expect(screen.queryByText('仅对正整数成立')).toBeNull();
+  });
+
+  it('offers a versioned template only in an empty node note and preserves edits', async () => {
+    writeStoredToken('tok-prover');
+    const { calls } = mockHost(authRoutes('prover'));
+    renderWorkbench('/workbench/L-deep-tree-069?tab=notes');
+    const select = await screen.findByLabelText(/关联节点/);
+    expect(screen.queryByText('填写交接模板')).toBeNull();
+    fireEvent.change(select, { target: { value: 'deep-1' } });
+    const template = screen.getByRole('button', { name: '填写交接模板' });
+    fireEvent.click(template);
+    const editor = screen.getByLabelText(/内容/);
+    expect((editor as HTMLTextAreaElement).value).toContain('deep-1 v1');
+    expect(template).toBeDisabled();
+    fireEvent.change(editor, { target: { value: '进行中的工作' } });
+    fireEvent.click(template);
+    expect(editor).toHaveValue('进行中的工作');
+    expect(calls.some(({ path }) => path === '/mcp')).toBe(false);
+  });
+
+  it('asks a different member to review even when the author has admin privileges', async () => {
+    writeStoredToken('tok-admin');
+    const task = makeDeepTaskDetail();
+    task.pending_proposals![0].proposer_member = 'ADA';
+    mockHost(authRoutes('admin', {
+      'GET /api/tasks/L-deep-tree-069?include_proofs=0': { body: task },
+    }));
+    renderWorkbench('/workbench/L-deep-tree-069');
+    fireEvent.click(await screen.findByRole('tab', { name: /提案与策略/ }));
+    expect(await screen.findByText(/你提交的提案需由其他/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: '批准提案' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '驳回提案' })).toBeNull();
+  });
+});
+
 describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, explorations, verifications, draft, toolkit)', () => {
   it('loads planner source only when opening the proof tab on an overview-only Host', async () => {
     writeStoredToken('tok-admin');
@@ -1467,7 +1537,7 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
           proposals: [
             {
               proposal_id: 'prop_deep_1',
-              proposer_member: 'lin',
+              proposer_member: 'chen',
               target_node_id: 'deep-1',
               target_version: 1,
               rationale: '按奇偶拆分',

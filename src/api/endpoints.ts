@@ -289,6 +289,10 @@ export const reads = {
     api.get<TaskDetail>(withQuery(paths.task(taskId), { include_proofs: 0 }), { signal }),
   taskCredits: (api: Reader, taskId: string, signal?: Signal) =>
     api.get<TaskCredits>(paths.taskCredits(taskId), { signal }),
+  nodeNotes: (api: Reader, taskId: string, nodeId: string, signal?: Signal) =>
+    api.get<TaskNotesResponse & { task_id: string }>(
+      withQuery(paths.taskNotes(taskId), { node_id: nodeId, limit: 5 }), { signal, noCache: true },
+    ),
   taskNotes: (api: Reader, taskId: string, signal?: Signal) =>
     api.get<TaskNotesResponse>(paths.taskNotes(taskId), { signal }),
   taskProposals: (api: Reader, taskId: string, status?: string, signal?: Signal) =>

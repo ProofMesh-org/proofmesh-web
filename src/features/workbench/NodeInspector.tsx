@@ -28,6 +28,7 @@ import {
   nodeStatusMeta,
   pauseCategoryLabel,
   releaseEpoch,
+  stripUntrustedDelimiter,
   type FlatTreeNode,
 } from './utils';
 
@@ -36,6 +37,38 @@ const HYPOTHESIS_LABELS: Record<string, string> = {
   removed: '移除父级条件',
   weakened: '弱化父级条件',
 };
+
+function HandoffNotes({ taskId, nodeId }: { taskId: string; nodeId: string }) {
+  const { client, authEpoch } = useSessionAccess();
+  const [requested, setRequested] = useState(false);
+  const { data, error, loading, refresh } = useQuery({
+    key: requested ? JSON.stringify([authEpoch, taskId, nodeId]) : null,
+    fetcher: async (signal) => {
+      const page = await reads.nodeNotes(client, taskId, nodeId, signal);
+      if (page.task_id !== taskId || !Array.isArray(page.notes) || page.notes.length > 5 ||
+          !page.notes.every((n) => n?.task_id === taskId && n.node_id === nodeId && typeof n.content === 'string')) {
+        throw new Error('笔记与当前节点不匹配，请刷新。');
+      }
+      return page;
+    },
+  });
+  return (
+    <div className="stack" data-gap="sm">
+      <button type="button" className="button button-small" disabled={loading}
+        onClick={() => requested ? refresh() : setRequested(true)}>
+        {requested ? '刷新节点笔记' : '查看节点笔记（最多 5 条）'}
+      </button>
+      {error ? <p role="alert">{errorMessage(error)}</p> : data ? (
+        data.notes.length ? data.notes.map((note) => (
+          <div key={note.note_id} style={{ overflowWrap: 'anywhere' }}>
+            <span className="hint">成员笔记 #{note.note_id} · {note.author_member}</span>
+            <div style={{ whiteSpace: 'pre-wrap' }}>{stripUntrustedDelimiter(note.content, data.untrusted_data_delimiter)}</div>
+          </div>
+        )) : <p className="hint">该节点还没有笔记。</p>
+      ) : null}
+    </div>
+  );
+}
 
 export interface NodeInspectorProps {
   taskId: string;
@@ -138,6 +171,13 @@ export function NodeInspector({
     pause_category: current.pause_category,
   } : item.node;
   const status = nodeStatusMeta(node.status);
+  // Build a clean link without copying private query parameters or proof text.
+  const handoff = current && Array.isArray(node.depends_on) ? [
+    new URL(`/workbench/${encodeURIComponent(taskId)}?node=${encodeURIComponent(node.node_id)}`, window.location.origin).href,
+    `任务 ${taskId} · 节点 ${node.node_id} · v${current.version} · ${current.status}`,
+    `直接依赖　${node.depends_on.join('、') || '无'}`,
+    '接手前请核对当前版本、租约和节点笔记。',
+  ].join('\n') : null;
   const cache = currentFailureRecords(node, node.negative_cache);
   const counterexamples = currentFailureRecords(node, node.count_counterexamples);
   const verified = node.status === 'VERIFIED' && current?.status === 'VERIFIED' ? current : null;
@@ -221,6 +261,19 @@ export function NodeInspector({
             </button>
           ) : null}
         </div>
+
+        {handoff ? (
+          <details key={JSON.stringify([authEpoch, taskId, node.node_id, node.version])}>
+            <summary>交接节点</summary>
+            <div className="cluster">
+              <strong>接手信息</strong>
+              <CopyButton text={handoff} label="接手信息" />
+            </div>
+            <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{handoff}</div>
+            <p>复制不会释放租约。要补充进展，请在「笔记与公告」中关联该节点，填写交接模板。</p>
+            <HandoffNotes taskId={taskId} nodeId={node.node_id} />
+          </details>
+        ) : null}
 
         {/* Pause banner */}
         {node.dispatch_paused ? (
