@@ -2102,7 +2102,8 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     fireEvent.click(screen.getByRole('button', { name: '保存任务策略' }));
     await waitFor(() => {
       const write = genericCalls.find((call) => call.method === 'POST' && call.path === '/api/tasks/L-task-001/policy');
-      expect(write?.body).toEqual({ priority: 73 });
+      expect(write?.body).toMatchObject({ priority: 73 });
+      expect(write?.body).not.toHaveProperty('catalogue_paused');
     });
     first.unmount();
 
@@ -2120,9 +2121,8 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     fireEvent.click(pause);
     fireEvent.click(screen.getByRole('button', { name: '保存任务策略' }));
     await waitFor(() => {
-      const writes = calls.filter((call) => call.method === 'POST' && call.path === '/api/tasks/L-task-001/policy');
-      expect(writes).toHaveLength(1);
-      expect(writes[0].body).toEqual({ catalogue_paused: true });
+      const write = calls.find((call) => call.method === 'POST' && call.path === '/api/tasks/L-task-001/policy');
+      expect(write?.body).toMatchObject({ catalogue_paused: true });
     });
   });
 

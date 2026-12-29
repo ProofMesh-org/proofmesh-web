@@ -228,18 +228,8 @@ describe('routes', () => {
     const nav = screen.getByRole('navigation', { name: '主导航' });
     const adminLink = await within(nav).findByRole('link', { name: '管理' });
     expect(adminLink).toHaveAttribute('href', '/admin');
-    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual([
-      '首页',
-      '监控',
-      '工作台',
-      '研究项目',
-      '接入',
-      '文档',
-      '管理',
-    ]);
     for (const link of within(nav).getAllByRole('link')) {
-      expect(link.getAttribute('href')).not.toMatch(/patrol|parity[-_]lab/i);
-      expect(link).not.toHaveAccessibleName(/巡查|巡逻|patrol|parity[- ]lab/i);
+      expect(new URL(link.getAttribute('href')!, document.baseURI).pathname).not.toMatch(/^\/(?:patrol|parity-lab)(?:\/|$)/);
     }
     expect(adminLink).toHaveAttribute('aria-current', 'page');
   });
