@@ -379,7 +379,7 @@ describe('v4.0.0 compatibility fixes', () => {
     expect(screen.getByText('草稿可用槽位').parentElement).toHaveTextContent('36草稿排队 0');
     expect(screen.getByText('正式可用 0 · 草稿可用 3')).toBeInTheDocument();
     expect(screen.getByText(/正式作业正在排队，当前没有可用的正式槽位/)).toBeInTheDocument();
-    expect(screen.getByText(/可用数不能相加/)).toBeInTheDocument();
+    expect(screen.getByText(/可用数不能相加/)).toHaveTextContent(/优先留给正式作业/);
     expect(calls.some((call) => call.path.includes('health-events'))).toBe(false);
 
     routes['/api/verifiers'] = { body: { verifier_mode: 'remote', jobs: { QUEUED: 7 }, workers: [] } };

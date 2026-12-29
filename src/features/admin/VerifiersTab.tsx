@@ -451,7 +451,7 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
             {waitingForSlots.map(({ name }) => (
               <strong key={name}>{name}作业正在排队，当前没有可用的{name}槽位。 </strong>
             ))}
-            正式与草稿可能共用槽位，可用数不能相加。正式作业只能由符合条件的可信节点领取。
+            正式与草稿可能共用槽位，可用数不能相加。正式作业只能由符合条件的可信节点领取，草稿可用数包含可能优先留给正式作业的槽位。
           </p>
         )}
 
