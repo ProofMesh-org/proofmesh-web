@@ -46,6 +46,10 @@ export const PARITY_LAB_MANIFEST: BenchManifest = {
   },
 };
 
+const BASELINE_FIXTURE = 'rust/crates/pm-parity-lab/tests/fixtures/reflection_small.v02.json';
+
+// Omitting runner_verification would enqueue a legacy job with no frozen
+// Runner input. The explorer only needs an excerpt and independent review.
 export const PARITY_LAB_DEFAULT_WORK: CreateProjectWorkBody = {
   work_id: 'probe-reflection-001',
   bench_id: PARITY_LAB_BENCH_ID,
@@ -53,12 +57,32 @@ export const PARITY_LAB_DEFAULT_WORK: CreateProjectWorkBody = {
   kind: 'hypothesis_probe',
   title: '基线探针：reflection_small explore（N ≤ 1006）',
   spec: {
-    candidate_fixture: 'rust/crates/pm-parity-lab/tests/fixtures/reflection_small.v02.json',
+    runner_verification: 'manual',
+    candidate_fixture: BASELINE_FIXTURE,
     max_n: 1006,
     split: 'explore',
     timeout_secs: 10,
-    note: 'Parity-Lab 1218 启动基线验证工单；产物保持 numerical / unverified，需由非作者规划者复核后才允许下游引用。',
+    note: '探索基线只做人工复核。报告保持 numerical / unverified，需由非作者规划者复核后才允许下游引用。',
   },
+};
+
+// Bench-725 contracts/runner-v1/examples/parity725-job.json. Host assigns
+// the job identity. The Worker uses a repo-relative path, never a Web URL.
+export const PARITY_LAB_AUTO_SPEC = {
+  runner_verification: 'automatic',
+  runner_v1: {
+    runner_kind: 'parity_725',
+    timeout_secs: 10,
+    resource_limits: { max_memory_mb: 256, max_cpus: 1, max_output_bytes: 65_536, network: 'none' },
+    params: {
+      track: 'B',
+      compute_tier: 'lite',
+      candidate_path: BASELINE_FIXTURE,
+      max_n: 1006,
+      split: 'explore',
+    },
+  },
+  note: '按冻结参数独立复算探索基线。请非作者规划者比对报告，复算成功仍保留 numerical / unverified。',
 };
 
 export function isParityLabProject(projectId: string | undefined): boolean {

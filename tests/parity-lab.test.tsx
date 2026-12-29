@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import App from '../src/App';
+import { ParityLabCliGuide } from '../src/features/research/ProjectWorkbenchControls';
 import {
   PARITY_LAB_BENCH_ID,
   PARITY_LAB_DEFAULT_WORK,
@@ -40,6 +41,16 @@ afterEach(() => {
   delete window.__PROOFMESH_CONFIG__;
   localStorage.clear();
   sessionStorage.clear();
+});
+
+describe('Parity-Lab CLI guide host origin', () => {
+  it('uses the configured API Host rather than the browser or a fixed domain', () => {
+    window.__PROOFMESH_CONFIG__ = { api_base: 'https://stage-new.example/team' };
+    render(<ParityLabCliGuide projectId={PARITY_LAB_PROJECT_ID} />);
+    expect(screen.getByRole('region', { name: '725 算力机接入速查' })).toHaveTextContent(
+      'https://stage-new.example/team/api/v4/projects/' + PARITY_LAB_PROJECT_ID + '/work?claimable=true',
+    );
+  });
 });
 
 describe('Parity-Lab 1218 workbench (#162)', () => {
@@ -199,6 +210,7 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
     renderAt(`/projects/${PARITY_LAB_PROJECT_ID}`);
 
     const launchBtn = await screen.findByRole('button', { name: '启动 Parity-Lab 1218 项目' });
+    expect(screen.getByRole('checkbox', { name: /此工单只做人工复核/ })).toBeChecked();
     fireEvent.change(screen.getByLabelText(/初始协作成员 ID/), { target: { value: 'bob, carol' } });
     fireEvent.click(launchBtn);
 
@@ -221,6 +233,15 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
       enabled: true,
       manifest: PARITY_LAB_MANIFEST,
     });
+    expect(PARITY_LAB_MANIFEST.delivery_kinds.probe_report).toMatchObject({
+      auto_verify_capability: 'lab725:holdout-check', auto_accept_on_verify_pass: false,
+    });
+    const work = calls.find((call) => call.method === 'POST' && call.path === `/api/v4/projects/${PARITY_LAB_PROJECT_ID}/work`);
+    expect(work?.body).toMatchObject({
+      work_id: 'probe-reflection-001',
+      spec: { runner_verification: 'manual', split: 'explore', max_n: 1006 },
+    });
+    expect(work?.body).not.toHaveProperty('spec.runner_v1');
 
     // Pause parity-725 bench as project owner.
     fireEvent.click(screen.getByRole('button', { name: `暂停 ${PARITY_LAB_BENCH_ID}` }));
@@ -234,6 +255,44 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
     fireEvent.change(within(knowledgeSection).getByLabelText('正文'), { target: { value: '记录 reflection_small 负面结果边界。' } });
     fireEvent.click(within(knowledgeSection).getByRole('button', { name: '保存知识条目' }));
     expect(await within(knowledgeSection).findByText('奇偶墙基线说明')).toBeInTheDocument();
+  });
+
+  it.each(['project_exists', 'binding_revision_changed'])('stops before seeding on %s', async (conflict) => {
+    window.__PROOFMESH_CONFIG__ = { bootstrap: boundBootstrap('ada') };
+    const base = `/api/v4/projects/${PARITY_LAB_PROJECT_ID}`;
+    const rejected = { status: 409, body: { error: conflict } };
+    const { calls } = mockHost({
+      '/api/health': { body: { ok: true, role: 'planner', roles: ['planner'], member_id: 'ada' } },
+      [`GET ${base}`]: { status: 404, body: { error: 'project_resource_not_found' } },
+      'POST /api/v4/projects': conflict === 'project_exists' ? rejected : { body: { project_id: PARITY_LAB_PROJECT_ID } },
+      [`PUT ${base}/benches/parity-725`]: rejected,
+    });
+    renderAt(`/projects/${PARITY_LAB_PROJECT_ID}`);
+    fireEvent.click(await screen.findByRole('button', { name: '启动 Parity-Lab 1218 项目' }));
+    expect(await screen.findByText(/已停止后续操作/)).toHaveTextContent(conflict);
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(conflict === 'project_exists' ? 0 : 1);
+    expect(calls.some((c) => c.method === 'POST' && c.path === `${base}/work`)).toBe(false);
+  });
+
+  it('reports an existing legacy starter without rewriting it or claiming launch success', async () => {
+    window.__PROOFMESH_CONFIG__ = { bootstrap: boundBootstrap('ada') };
+    const base = `/api/v4/projects/${PARITY_LAB_PROJECT_ID}`;
+    const { calls } = mockHost({
+      '/api/health': { body: { ok: true, role: 'planner', roles: ['planner'], member_id: 'ada' } },
+      [`GET ${base}`]: { status: 404, body: { error: 'project_resource_not_found' } },
+      'POST /api/v4/projects': { body: { project_id: PARITY_LAB_PROJECT_ID, owner_id: 'ada' } },
+      [`PUT ${base}/benches/parity-725`]: { body: { revision: 1 } },
+      [`POST ${base}/work`]: { status: 409, body: { error: 'work_id_conflict' } },
+    });
+    renderAt(`/projects/${PARITY_LAB_PROJECT_ID}`);
+    fireEvent.click(await screen.findByRole('button', { name: '启动 Parity-Lab 1218 项目' }));
+    expect(await screen.findByText(/同名基线工单已存在/)).toBeVisible();
+    expect(calls.filter((c) => c.method === 'POST' && c.path === `${base}/work`)).toHaveLength(1);
+    expect(screen.getByText(/取消勾选可直接进入工作台/)).toBeVisible();
+    fireEvent.click(screen.getByRole('checkbox', { name: /此工单只做人工复核/ }));
+    fireEvent.click(screen.getByRole('button', { name: '启动 Parity-Lab 1218 项目' }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'GET' && c.path === base).length).toBeGreaterThan(1));
+    expect(calls.filter((c) => c.method === 'POST' || c.method === 'PUT')).toHaveLength(3);
   });
 
   it('supports claiming open work, submitting a 725 probe report, and non-author planner review', async () => {
@@ -380,6 +439,7 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
           delivery_id: 'deliv-725-1',
           version: 1,
           author_id: 'bob',
+          runner_verification: 'manual',
           request_id: 'req-1',
           lease_epoch: 1,
           kind: 'probe_report',
@@ -409,6 +469,7 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
     });
 
     renderAt(`/projects/${PARITY_LAB_PROJECT_ID}/deliveries/deliv-725-1`);
+    expect(await screen.findByText('仅人工复核')).toBeVisible();
     fireEvent.change(await screen.findByLabelText('复核说明'), { target: { value: '核对无误' } });
     fireEvent.click(screen.getByRole('checkbox', { name: /我已查看上方报告原文/ }));
     fireEvent.click(screen.getByRole('button', { name: '通过（accepted）' }));

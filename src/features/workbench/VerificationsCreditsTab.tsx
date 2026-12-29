@@ -2,6 +2,7 @@
 
 import { useMemo } from 'react';
 import { errorMessage } from '@/api/client';
+import { hasPlannerCapability } from '@/api/config';
 import { reads } from '@/api/endpoints';
 import type { CreditMember, TaskContributor, TaskCredits, TaskDetail } from '@/api/types';
 import { CopyButton, DataTable, type DataColumn } from '@/components/ui';
@@ -50,10 +51,12 @@ export interface VerificationsCreditsTabProps {
 }
 
 export function VerificationsCreditsTab({ task }: VerificationsCreditsTabProps) {
-  const { client, authEpoch } = useSession();
+  const { client, authEpoch, bootstrap } = useSession();
+  const hasPlanner = hasPlannerCapability(bootstrap);
 
   const creditsQuery = useQuery<TaskCredits>({
-    key: `wb-credits:${task.task_id}:${authEpoch}`,
+    key: hasPlanner ? `wb-credits:${task.task_id}:${authEpoch}` : null,
+    enabled: hasPlanner,
     fetcher: (signal) => reads.taskCredits(client, task.task_id, signal),
   });
 
@@ -138,17 +141,25 @@ export function VerificationsCreditsTab({ task }: VerificationsCreditsTabProps) 
       <section className="card stack" aria-label={title}>
         <div className="section-head">
           <h2>{title}</h2>
-          <button
-            type="button"
-            className="button button-small button-quiet"
-            onClick={creditsQuery.refresh}
-            disabled={creditsQuery.loading}
-          >
-            {creditsQuery.loading ? '刷新中…' : '刷新'}
-          </button>
+          {hasPlanner ? (
+            <button
+              type="button"
+              className="button button-small button-quiet"
+              onClick={creditsQuery.refresh}
+              disabled={creditsQuery.loading}
+            >
+              {creditsQuery.loading ? '刷新中…' : '刷新'}
+            </button>
+          ) : null}
         </div>
 
-        {creditsQuery.error && !creditsQuery.data ? (
+        {!hasPlanner ? (
+          <div className="empty-state" role="status">
+            <p className="muted">
+              当前 Host 未启用 planner 能力组，暂不可查询任务贡献明细。
+            </p>
+          </div>
+        ) : creditsQuery.error && !creditsQuery.data ? (
           <div className="empty-state" role="alert">
             <p>读取贡献明细失败：{errorMessage(creditsQuery.error)}</p>
             <button type="button" className="button button-small" onClick={creditsQuery.refresh}>

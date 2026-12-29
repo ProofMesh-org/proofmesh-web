@@ -94,6 +94,7 @@ export function ParityLabLauncher({
   const [stepMessage, setStepMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [createdLocally, setCreatedLocally] = useState(false);
+  const [boundLocally, setBoundLocally] = useState(false);
 
   const boundMember = session.connected && session.memberId !== null && !isVerifierOnlyRoles(session.roles);
   const canLaunch =
@@ -111,43 +112,40 @@ export function ParityLabLauncher({
       if (mode === 'not-created' && !createdLocally) {
         setStepMessage(`1/3 正在创建项目 ${PARITY_LAB_PROJECT_ID}…`);
         const members = parseMemberList(membersText);
-        try {
-          await commands.createMemberProject(session.client, {
-            project_id: PARITY_LAB_PROJECT_ID,
-            title: PARITY_LAB_TITLE,
-            visibility,
-            ...(members.length > 0 ? { members } : {}),
-          });
-        } catch (cause) {
-          if (!(cause instanceof ApiError && cause.status === 409)) throw cause;
-        }
+        await commands.createMemberProject(session.client, {
+          project_id: PARITY_LAB_PROJECT_ID,
+          title: PARITY_LAB_TITLE,
+          visibility,
+          ...(members.length > 0 ? { members } : {}),
+        });
         setCreatedLocally(true);
       }
 
-      setStepMessage(`2/3 正在绑定研究台清单 ${PARITY_LAB_BENCH_ID} v${PARITY_LAB_MANIFEST_VERSION}…`);
-      try {
+      if (!boundLocally) {
+        setStepMessage(`2/3 正在绑定研究台清单 ${PARITY_LAB_BENCH_ID} v${PARITY_LAB_MANIFEST_VERSION}…`);
         await commands.bindProjectBench(session.client, PARITY_LAB_PROJECT_ID, PARITY_LAB_BENCH_ID, {
           expected_revision: 0,
           enabled: true,
           manifest: PARITY_LAB_MANIFEST,
         });
-      } catch (cause) {
-        if (!(cause instanceof ApiError && cause.status === 409)) throw cause;
+        setBoundLocally(true);
       }
 
       if (seedWork) {
         setStepMessage(`3/3 正在发布首条基线探针工单 ${PARITY_LAB_DEFAULT_WORK.work_id}…`);
-        try {
-          await commands.createProjectWork(session.client, PARITY_LAB_PROJECT_ID, PARITY_LAB_DEFAULT_WORK);
-        } catch (cause) {
-          if (!(cause instanceof ApiError && cause.status === 409)) throw cause;
-        }
+        await commands.createProjectWork(session.client, PARITY_LAB_PROJECT_ID, PARITY_LAB_DEFAULT_WORK);
       }
 
       setStepMessage('Parity-Lab 1218 已启动，正在载入工作台…');
       onLaunched();
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (cause instanceof ApiError && cause.status === 409) {
+        setError(cause.message === 'work_id_conflict'
+          ? '同名基线工单已存在，原规格保持不变。请重新检查项目，用新工单 ID 发布探针。'
+          : `启动遇到冲突（${cause.message}），已停止后续操作。请重新检查项目状态。`);
+      } else {
+        setError(errorMessage(cause));
+      }
       setStepMessage(null);
     } finally {
       setBusy(false);
@@ -166,9 +164,11 @@ export function ParityLabLauncher({
                 : `绑定 ${PARITY_LAB_BENCH_ID} 研究台清单`}
             </h2>
             <p className="hint">
-              {mode === 'not-created'
-                ? `当前 Host 尚未初始化正式项目 ${PARITY_LAB_PROJECT_ID}。启动后将创建项目并绑定固定版 ${PARITY_LAB_BENCH_ID} v${PARITY_LAB_MANIFEST_VERSION} 清单。`
-                : `项目 ${PARITY_LAB_PROJECT_ID} 已创建，尚未绑定 ${PARITY_LAB_BENCH_ID} v${PARITY_LAB_MANIFEST_VERSION} 研究台清单。`}
+              {boundLocally
+                ? '已绑定研究台。重试仅发布选中的基线工单，取消勾选可直接进入工作台。'
+                : mode === 'not-created' && !createdLocally
+                  ? `当前 Host 尚未初始化正式项目 ${PARITY_LAB_PROJECT_ID}。启动后将创建项目并绑定固定版 ${PARITY_LAB_BENCH_ID} v${PARITY_LAB_MANIFEST_VERSION} 清单。`
+                  : `项目 ${PARITY_LAB_PROJECT_ID} 已创建，尚未绑定 ${PARITY_LAB_BENCH_ID} v${PARITY_LAB_MANIFEST_VERSION} 研究台清单。`}
             </p>
           </div>
           {onRecheck ? (
@@ -195,7 +195,7 @@ export function ParityLabLauncher({
               </dd>
             </dl>
 
-            {mode === 'not-created' ? (
+            {mode === 'not-created' && !createdLocally ? (
               <>
                 <fieldset className="field project-visibility-field">
                   <legend className="field-label">项目可见性</legend>
@@ -243,10 +243,12 @@ export function ParityLabLauncher({
               <input
                 type="checkbox"
                 checked={seedWork}
+                disabled={busy}
                 onChange={(event) => setSeedWork(event.target.checked)}
               />
               <span>
-                同步发布首条基线探针工单（<code>{PARITY_LAB_DEFAULT_WORK.work_id}</code>：reflection_small explore N ≤ 1006）
+                同步发布首条基线探针工单（<code>{PARITY_LAB_DEFAULT_WORK.work_id}</code>，reflection_small explore N ≤ 1006）。
+                此工单只做人工复核。需要自动复算时，请取消勾选，进入工作台后选用自动复算模板。
               </span>
             </label>
 

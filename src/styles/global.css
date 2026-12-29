@@ -847,15 +847,24 @@ main:focus {
 
 .online-badge {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 14px;
+  justify-content: center;
+  gap: 4px 10px;
+  min-height: 32px;
+  max-width: 100%;
+  padding: 4px 14px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--surface);
   color: var(--muted);
   font-size: var(--fs-sm);
+}
+
+.online-badge-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .online-badge strong {
@@ -865,8 +874,54 @@ main:focus {
   font-variant-numeric: tabular-nums;
 }
 
+.online-badge-breakdown {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.presence-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.presence-chip[data-presence='working'] {
+  color: var(--accent-text);
+  font-weight: 500;
+}
+
+.presence-chip[data-presence='connected'] {
+  color: var(--muted);
+}
+
+.presence-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--subtle);
+}
+
+.presence-chip[data-presence='working'] .presence-dot {
+  background: var(--accent-text);
+}
+
+.presence-chip[data-presence='connected'] .presence-dot {
+  background: var(--muted);
+  opacity: 0.7;
+}
+
 .online-badge small {
-  padding-left: 8px;
+  padding-left: 10px;
   border-left: 1px solid var(--line);
   color: var(--subtle);
   font-size: var(--fs-xs);
@@ -882,13 +937,16 @@ main:focus {
   background: var(--subtle);
 }
 
-[data-state='live'] > .pulse {
+[data-state='live'] > .pulse,
+[data-state='live'] > .online-badge-main > .pulse {
   background: var(--accent-text);
   animation: breathe 3.2s ease-in-out infinite;
 }
 
 [data-state='error'] > .pulse,
-[data-state='stale'] > .pulse {
+[data-state='stale'] > .pulse,
+[data-state='error'] > .online-badge-main > .pulse,
+[data-state='stale'] > .online-badge-main > .pulse {
   background: var(--pit);
 }
 
@@ -1422,6 +1480,17 @@ main:focus {
 }
 
 @media (max-width: 560px) {
+  .online-badge {
+    border-radius: var(--radius-md);
+    padding: 8px 12px;
+  }
+
+  .online-badge-breakdown,
+  .online-badge small {
+    padding-left: 0;
+    border-left: 0;
+  }
+
   .capacity th,
   .capacity td {
     padding-inline: 3px;

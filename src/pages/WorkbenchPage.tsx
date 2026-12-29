@@ -7,25 +7,29 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { hasVerifierPool } from '@/api/config';
+import { hasMcpCapability, hasVerifierPool } from '@/api/config';
 import { ApiError, errorMessage } from '@/api/client';
-import { commands, mcpToolResult, reads } from '@/api/endpoints';
-import type { ProposalRow, TaskDetail, TaskListItem } from '@/api/types';
+import { commands, mcpToolResult, NOTE_PAGE_SIZE, reads } from '@/api/endpoints';
+import type { ProposalRow, TaskDetail, TaskListItem, TaskNote } from '@/api/types';
+import type { TreeOverview } from '@/api/taskTree';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { HealthRecoveryCard } from '@/components/HealthRecoveryCard';
 import { MemberAuthGate } from '@/components/MemberAuthGate';
-import { Badge, CopyButton, LeanCode, SubTabs, TabFallback, subTabPanelProps, type SubTab } from '@/components/ui';
+import { Badge, CopyButton, SubTabs, TabFallback, subTabPanelProps, type SubTab } from '@/components/ui';
 import { formatClock, formatInteger } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { useSessionAccess } from '@/core/session';
 import { CreateTaskModal } from '@/features/workbench/CreateTaskModal';
 import type { PolicySaveToken } from '@/features/workbench/ProposalsPolicyTab';
+import { TaskContext } from '@/features/workbench/TaskContext';
 import { TaskDirectory } from '@/features/workbench/TaskDirectory';
+import { useWorkbenchReads } from '@/features/workbench/useWorkbenchReads';
 import {
   canManageTask,
   taskNodeCounts,
   taskProgress,
   taskStatusMeta,
+  stripUntrustedDelimiter,
   unwrapNotesEnvelope,
 } from '@/features/workbench/utils';
 import '@/styles/workbench.css';
@@ -94,11 +98,12 @@ export function WorkbenchPage() {
   const session = useSessionAccess();
 
   const showVerification = hasVerifierPool(session.bootstrap);
+  const hasMcp = hasMcpCapability(session.bootstrap);
   const selectedTab = parseWorkbenchTab(searchParams.get('tab'));
   const { verifierOnly, canCreateTask } = session;
   const canLoadWorkbench =
     session.bootstrapReady && session.canOpenWorkbench && session.rolesReady && !verifierOnly;
-  const canVerifyDraft = showVerification && session.connected && session.rolesReady && !verifierOnly;
+  const canVerifyDraft = showVerification && hasMcp && session.connected && session.rolesReady && !verifierOnly;
 
   const [createOpen, setCreateOpen] = useState(false);
   const editorKey = JSON.stringify([taskId, session.memberId, session.authEpoch]);
@@ -123,19 +128,11 @@ export function WorkbenchPage() {
     }
   }, [selectedTab, editorKey]);
 
-  const tasksQuery = useQuery<TaskListItem[]>({
-    key: canLoadWorkbench ? `wb-tasks:${session.authEpoch}` : null,
-    enabled: canLoadWorkbench,
-    fetcher: (signal) => reads.tasks(session.client, signal),
-  });
-
-  const taskQuery = useQuery<TaskDetail>({
-    key: canLoadWorkbench && taskId ? `wb-task:${taskId}:${session.authEpoch}` : null,
-    enabled: canLoadWorkbench && Boolean(taskId),
-    fetcher: (signal) => reads.taskSummary(session.client, taskId!, signal),
-  });
-
-  const tasks = tasksQuery.data ?? [];
+  const needsNodes = activeTab === 'notes' || activeTab === 'proposals' || activeTab === 'draft';
+  const {
+    tasksQuery, taskQuery, waitingForNodes, nodeListError, showDirectory, openSwitcher, treeRevision, refreshOverview,
+  } = useWorkbenchReads(taskId, canLoadWorkbench, needsNodes);
+  const tasks: TaskListItem[] = tasksQuery.data ?? [];
   const task = taskQuery.data?.task_id === taskId ? taskQuery.data : null;
   const policySaveSequenceRef = useRef(0);
   const latestPolicySaveRef = useRef<PolicySaveToken | null>(null);
@@ -160,18 +157,41 @@ export function WorkbenchPage() {
 
   // Keep the last loaded counts when switching tabs, but only fetch the visible list.
   const listKey = canLoadWorkbench && task ? `${task.task_id}:${session.authEpoch}` : null;
+  // Keep only completed pages here. Retrying or refreshing replaces the current page.
+  const [history, setHistory] = useState<{ since: number; rows: TaskNote[] } | null>(null);
+  useEffect(() => { setHistory(null); }, [editorKey, activeTab]);
   const notesQuery = useQuery({
-    key: listKey && `wb-notes:${listKey}`,
+    key: listKey && `wb-notes:${listKey}:${history?.since ?? 'latest'}`,
     enabled: activeTab === 'notes',
-    fetcher: async (signal) => unwrapNotesEnvelope(await reads.taskNotes(session.client, taskId!, signal)),
+    fetcher: async (signal) => unwrapNotesEnvelope(await reads.taskNotes(session.client, taskId!, signal, history?.since)),
   });
+  const notesPage = notesQuery.data;
+  const historyRows = useMemo(() => {
+    if (!history || !notesPage) return history?.rows;
+    // The Host generates a fresh delimiter per response. Unwrap once before appending.
+    const byId = new Map(history.rows.map((note) => [String(note.note_id), note]));
+    for (const note of notesPage.notes) {
+      byId.set(String(note.note_id), {
+        ...note, content: stripUntrustedDelimiter(note.content, notesPage.untrusted_data_delimiter),
+      });
+    }
+    return [...byId.values()];
+  }, [history, notesPage]);
+  const notesCount = notesPage ? (historyRows ?? notesPage.notes).length : historyRows?.length || undefined;
+  const lastNoteId = Number(historyRows?.at(-1)?.note_id);
+  const loadMoreHistory = history && historyRows && notesPage && notesPage.notes.length === NOTE_PAGE_SIZE
+    && Number.isSafeInteger(lastNoteId) && lastNoteId > history.since
+    ? () => setHistory({ since: lastNoteId, rows: historyRows })
+    : undefined;
+
   // Some Hosts omit the pending queue from the task overview.
   const canListProposals = session.connected && (session.isPlanner || session.isProver);
   const hasNativeProposalsRest = session.bootstrap.capabilities?.includes('planner') ?? false;
-  const hasMcpFallback = session.bootstrap.capabilities === undefined || session.bootstrap.capabilities.includes('mcp');
+  const hasMcpFallback = hasMcp;
+  const hasProposalsChannel = hasNativeProposalsRest || hasMcpFallback;
   const proposalsQuery = useQuery({
-    key: listKey && canListProposals && !task?.pending_proposals ? `wb-proposals:${listKey}` : null,
-    enabled: activeTab === 'proposals',
+    key: listKey && canListProposals && hasProposalsChannel && !task?.pending_proposals ? `wb-proposals:${listKey}` : null,
+    enabled: activeTab === 'proposals' && hasProposalsChannel,
     fetcher: async (signal) => {
       if (hasNativeProposalsRest) {
         try {
@@ -182,6 +202,9 @@ export function WorkbenchPage() {
             throw caught;
           }
         }
+      }
+      if (!hasMcpFallback) {
+        throw new Error('当前 Host 未启用提案查询能力（planner / mcp）');
       }
       const reply = await commands.callMcpTool(
         session.client,
@@ -240,15 +263,15 @@ export function WorkbenchPage() {
 
   const refreshAll = () => {
     taskQuery.refresh();
-    tasksQuery.refresh();
+    if (showDirectory) tasksQuery.refresh();
     if (activeTab === 'notes') notesQuery.refresh();
     if (activeTab === 'proposals') proposalsQuery.refresh();
   };
 
   const subTabs: Array<SubTab<WorkbenchTabId>> = [
-    { id: 'tree', label: '证明树', count: task?.nodes?.length ?? 0 },
+    { id: 'tree', label: '证明树', count: task?.tree?.counts.ALL ?? task?.nodes?.length ?? 0 },
     { id: 'merged', label: '合并证明' },
-    { id: 'notes', label: '笔记与公告', count: notesQuery.data?.notes.length },
+    { id: 'notes', label: '笔记与公告', count: notesCount },
     { id: 'proposals', label: '提案与策略', count: pendingProposals?.length },
     { id: 'verifications', label: '任务贡献' },
   ];
@@ -322,7 +345,13 @@ export function WorkbenchPage() {
               <button type="button" className="button button-small button-quiet" onClick={backToDirectory}>
                 ← 返回目录
               </button>
-              {tasks.length > 0 ? (
+              {!showDirectory ? (
+                <button type="button" className="button button-small button-quiet" onClick={openSwitcher}>快速切换任务</button>
+              ) : tasksQuery.error && !tasks.length ? (
+                <button type="button" className="button button-small" onClick={tasksQuery.refresh}>重试读取目录</button>
+              ) : tasksQuery.loading && !tasks.length ? (
+                <span className="hint" role="status">正在读取目录…</span>
+              ) : tasks.length > 0 ? (
                 <label className="wb-switcher">
                   <span className="sr-only">快速切换任务</span>
                   <select
@@ -404,11 +433,23 @@ export function WorkbenchPage() {
               </div>
 
               <div {...subTabPanelProps('wb-task', activeTab)}>
-                <Suspense fallback={<TabFallback label="正在加载工作台页签…" />}>
+                <WorkbenchPanel waiting={waitingForNodes} error={nodeListError} retry={taskQuery.refresh}>
                   {(activeTab === 'notes' || visitedTabs.has('notes')) && (
                     <div hidden={activeTab !== 'notes'}>
                       <ErrorBoundary key={editorKey} label="任务笔记">
-                        <NotesTab task={task} query={notesQuery} onJumpNode={jumpToNode} onNotePosted={refreshAll} />
+                        <NotesTab
+                          task={task}
+                          query={notesQuery}
+                          onJumpNode={jumpToNode}
+                          onNotePosted={() => {
+                            // The user may already have returned to latest while the POST was in flight.
+                            setHistory(null);
+                            refreshAll();
+                          }}
+                          historyRows={historyRows}
+                          onToggleHistory={() => setHistory(history ? null : { since: 0, rows: [] })}
+                          onLoadMoreHistory={loadMoreHistory}
+                        />
                       </ErrorBoundary>
                     </div>
                   )}
@@ -428,8 +469,9 @@ export function WorkbenchPage() {
                     {activeTab === 'tree' && (
                       <ProofTreeTab
                         key={session.authEpoch}
-                        taskUpdatedAt={taskQuery.updatedAt}
-                        task={task}
+                        taskUpdatedAt={task.tree ? treeRevision : taskQuery.updatedAt}
+                        refreshOverview={refreshOverview}
+                        task={task.tree ?? task}
                         selectedNodeId={selectedNodeId}
                         onSelectNode={selectNode}
                         canManage={canManage}
@@ -445,6 +487,7 @@ export function WorkbenchPage() {
                         task={task}
                         proposals={pendingProposals}
                         query={proposalsQuery}
+                        hasProposalsChannel={hasProposalsChannel}
                         canManage={canManage}
                         onJumpNode={jumpToNode}
                         onPolicySaveStarted={onPolicySaveStarted}
@@ -469,7 +512,7 @@ export function WorkbenchPage() {
                     )}
                     {activeTab === 'verifications' && <VerificationsCreditsTab task={task} onJumpNode={jumpToNode} />}
                   </ErrorBoundary>
-                </Suspense>
+                </WorkbenchPanel>
               </div>
             </>
           )}
@@ -488,7 +531,30 @@ export function WorkbenchPage() {
   );
 }
 
-function TaskHeroCard({ task }: { task: TaskDetail }) {
+function WorkbenchPanel({ waiting, error, retry, children }: {
+  waiting: boolean;
+  error: Error | null;
+  retry: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <>
+      {error && (
+        <div className="notice" role="alert">
+          读取编辑器节点列表失败：{errorMessage(error)}
+          <button type="button" className="button button-small" onClick={retry}>重试</button>
+        </div>
+      )}
+      {waiting
+        ? !error && <TabFallback label="正在加载编辑器节点列表…" />
+        : <Suspense fallback={<TabFallback label="正在加载工作台页签…" />}>{children}</Suspense>}
+    </>
+  );
+}
+
+function TaskHeroCard({ task }: { task: TaskDetail & { tree?: TreeOverview } }) {
+  const verifying = task.tree ? task.tree.counts.VERIFYING :
+    (task.nodes?.filter(node => node.status === 'VERIFYING').length || undefined);
   const status = taskStatusMeta(task.status);
   const progress = taskProgress(task);
   const counts = taskNodeCounts(task);
@@ -524,6 +590,8 @@ function TaskHeroCard({ task }: { task: TaskDetail }) {
             <div className="wb-task-metrics">
               <span>待认领 {formatInteger(counts.open)}</span>
               <span>证明中 {formatInteger(counts.leased)}</span>
+              {verifying !== undefined && Number.isSafeInteger(verifying) && verifying >= 0 &&
+                <span>核验中 {formatInteger(verifying)}</span>}
               <span>待重规划 {formatInteger(counts.needsReplan)}</span>
               {pausedCount > 0 ? <span className="wb-metric-warn">暂停 {formatInteger(pausedCount)}</span> : null}
             </div>
@@ -544,19 +612,7 @@ function TaskHeroCard({ task }: { task: TaskDetail }) {
           ))}
         </div>
 
-        {(task.frozen_statement || task.shared_prelude) ? (
-          <details className="wb-disclosure">
-            <summary>查看根冻结命题与共享前置代码</summary>
-            <div className="stack" style={{ marginTop: 12 }}>
-              {task.frozen_statement ? (
-                <LeanCode code={task.frozen_statement} title="frozen_statement" maxHeight={200} />
-              ) : null}
-              {task.shared_prelude ? (
-                <LeanCode code={task.shared_prelude} title="shared_prelude" maxHeight={200} />
-              ) : null}
-            </div>
-          </details>
-        ) : null}
+        <TaskContext key={task.task_id} task={task} />
       </div>
     </section>
   );

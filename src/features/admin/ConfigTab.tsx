@@ -23,6 +23,7 @@ import type {
   SiteNoticesResponse,
 } from '@/api/types';
 import { Badge, DataTable, useConfirm, useToast, type DataColumn } from '@/components/ui';
+import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import {
@@ -391,6 +392,8 @@ function NoticesSection({
   const [formError, setFormError] = useState('');
   const [revokingId, setRevokingId] = useState<number | null>(null);
   const requestKeyRef = useRef('');
+
+  useUnsavedDraftGuard(Boolean(body.trim()));
 
   const scheduling = action !== 'inform';
 
@@ -809,6 +812,7 @@ function VersionedSettingCardBody({
   // Keep the original value and version together, even if a refetch observes
   // the same value at a newer version. Only an explicit reapply changes the base.
   const [edit, setEdit] = useState<{ base: RuntimeSettingValue; draft: string | boolean } | null>(null);
+  useUnsavedDraftGuard(edit !== null);
   // A read started before the write may return a fresh copy of the old version.
   const baseline = entry.version ?? entry;
   const [saved, setSaved] = useState<{ previous: typeof baseline; next: RuntimeSettingValue } | null>(null);
@@ -1033,6 +1037,7 @@ function ControlSettingCard({
   const [expected, setExpected] = useState<unknown>(expectedToken);
   const [draft, setDraft] = useState<string | boolean>(() => formatDraft(control.value));
   const [dirty, setDirty] = useState(false);
+  useUnsavedDraftGuard(dirty);
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);

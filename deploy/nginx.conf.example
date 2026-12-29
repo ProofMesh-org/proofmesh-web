@@ -108,9 +108,12 @@ server {
   # the internal listener). Nested regex inside `location ^~ /v1/` prevents top-level
   # SPA regex capture and returns 404 for all internal /v1/* paths (/v1/enqueue*,
   # /v1/status, /v1/stats, /v1/workers/unquarantine).
+  # Apply all 13 Worker paths together. Exact locations from an older
+  # site configuration can shadow the allowlist. After nginx -t and reload,
+  # run ProofMesh-Verifier's deploy/check-worker-ingress.sh against the origin.
   location = /v1 { return 404; }
   location ^~ /v1/ {
-    location ~ ^/v1/(capacity|resource-claim|start|decline|claim|payload|runner-payload|renew|complete|enroll|draft/enroll|draft/plan)$ {
+    location ~ ^/v1/(capacity|resource-claim|dispatch-ack|start|decline|claim|payload|runner-payload|renew|complete|enroll|draft/enroll|draft/plan)$ {
       if ($request_method != POST) {
         add_header Allow "POST" always;
         add_header X-Content-Type-Options "nosniff" always;
@@ -121,6 +124,12 @@ server {
         return 405;
       }
       client_max_body_size 64k;
+      # Preserve Authorization and X-PM-* (including X-PM-Dispatch-Id).
+      # Only the Worker knows when a dispatch operation can be replayed.
+      proxy_pass_request_headers on;
+      proxy_cache off;
+      proxy_intercept_errors off;
+      proxy_next_upstream off;
       include snippets/proofmesh-verifier-worker.conf;
     }
     return 404;

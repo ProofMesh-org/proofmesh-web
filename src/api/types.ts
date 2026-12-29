@@ -19,6 +19,9 @@ export type UnixSeconds = number;
 
 /* ------------------------------- deployment -------------------------------- */
 
+/** Official installer channel advertised by the Host, independent of its domain. */
+export type InstallerChannel = 'dev' | 'stable';
+
 /** `GET /api/runtime` — public deployment facts. */
 export interface HostRuntime {
   service?: string;
@@ -32,6 +35,8 @@ export interface HostRuntime {
   auth_required?: boolean;
   github_login?: boolean;
   client_artifacts_hosted?: boolean;
+  installer_origin?: string | null;
+  installer_channel?: InstallerChannel | null;
   metacognition?: boolean;
   maintenance?: boolean;
   endpoints?: Record<string, string>;
@@ -86,10 +91,14 @@ export interface BootstrapResponse {
   github_bound: boolean;
   /** Origin that serves `/install.sh`, `/install.ps1` and `/client.pyz`, if any. */
   installer_origin: string | null;
+  /** Absent or null on older/custom Hosts without an explicit channel. */
+  installer_channel?: InstallerChannel | null;
   version?: string;
   remote_verifier?: boolean;
   /** Anonymous visitors may open the task workbench read-only. */
   tokenless_workbench?: boolean;
+  /** Only an explicit true enables paged task reads. */
+  task_tree_pages?: boolean;
   metacognition?: boolean;
   /** True when the Host is actively rejecting reads with 503 `host_maintenance`. */
   maintenance?: boolean;
@@ -406,6 +415,9 @@ export type ModelTier = 'S' | 'A' | 'B' | 'C' | string;
 export type DispatchPauseCategory = 'MANUAL' | 'HARD_WALL' | 'DUPLICATE_LEMMA' | 'COMPUTE_WALL' | 'MISSING_IMPORT' | string;
 
 export interface NodeDetail {
+  /** Full fields provided by Hosts with paged trees. */
+  statement?: string;
+  depends_on?: string[];
   task_id: string;
   node_id: string;
   version: number;
@@ -705,6 +717,16 @@ export interface WorkerHardwareFields {
   hardware_at?: UnixSeconds | null;
 }
 
+export type WorkerHealthStatus =
+  | 'HEALTHY'
+  | 'STARTING'
+  | 'DEGRADED'
+  | 'COOLDOWN'
+  | 'PROBING'
+  | 'QUARANTINED'
+  | 'OFFLINE'
+  | string;
+
 /** One verifier worker. Carries the raw `worker_id`: member/admin views only. */
 export interface PoolWorker extends WorkerHardwareFields {
   worker_id: string;
@@ -714,11 +736,23 @@ export interface PoolWorker extends WorkerHardwareFields {
   member_id?: string | null;
   active_jobs: number;
   max_concurrency: number;
+  available_slots?: number;
+  available_trusted_slots?: number;
+  available_draft_slots?: number;
   jobs_completed: number;
   jobs_failed: number;
   total_compile_ms?: number;
+  ready?: boolean;
   trusted?: boolean;
   trusted_dispatch?: boolean;
+  health_status?: WorkerHealthStatus | null;
+  probe_pending?: boolean | null;
+  cooldown_until?: UnixSeconds | null;
+  cooldown_reason?: string | null;
+  last_selfcheck?: WorkerSelfcheck | null;
+  capacity_reason?: string | null;
+  capacity_expires_at?: UnixSeconds | null;
+  degraded_reason?: string | null;
   verification_checks?: number;
   environment_faults?: number;
   canary_passed?: number;
@@ -866,6 +900,7 @@ export interface WorkerSelfcheck {
 
 /** Workers listed by `/api/admin/overview`; deliberately without hardware fields. */
 export interface AdminWorker {
+  ready?: boolean | null;
   trusted_dispatch?: boolean;
   verification_checks?: number;
   environment_faults?: number;
@@ -879,12 +914,18 @@ export interface AdminWorker {
   trusted?: boolean | null;
   active_jobs?: number | null;
   max_concurrency?: number | null;
+  available_slots?: number | null;
+  available_trusted_slots?: number | null;
+  available_draft_slots?: number | null;
   worker_version?: string | null;
-  health_status?: string | null;
+  health_status?: WorkerHealthStatus | null;
   last_selfcheck?: WorkerSelfcheck | null;
   probe_pending?: boolean | null;
   cooldown_until?: UnixSeconds | null;
   cooldown_reason?: string | null;
+  capacity_reason?: string | null;
+  capacity_expires_at?: UnixSeconds | null;
+  degraded_reason?: string | null;
   member_id?: string | null;
   display_name?: string | null;
   advanced_admitted?: boolean | null;

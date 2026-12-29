@@ -1,0 +1,126 @@
+/* --------------------- home current-line backdrop ------------------------- */
+
+.home {
+  --home-flow-rail: color-mix(in srgb, var(--accent-text) 14%, transparent);
+  --home-flow-light: color-mix(in srgb, var(--accent-text) 46%, transparent);
+  --home-flow-glow: color-mix(in srgb, var(--accent-text) 24%, transparent);
+  position: relative;
+  isolation: isolate;
+}
+
+:root[data-theme='dark'] .home {
+  --home-flow-rail: color-mix(in srgb, var(--accent-text) 14%, transparent);
+  --home-flow-light: color-mix(in srgb, var(--accent-text) 60%, transparent);
+  --home-flow-glow: color-mix(in srgb, var(--accent-text) 30%, transparent);
+}
+
+/* The current lives in the page's side gutters only. The layer is pinned to the
+   viewport and masked open outside the 1040px content column (main / header /
+   footer all share that width), so no text sits on it and no card covers it. */
+.home-flow {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 calc(50% - 560px),
+    transparent calc(50% - 520px),
+    transparent calc(50% + 520px),
+    #000 calc(50% + 560px)
+  );
+  mask-image: linear-gradient(
+    to right,
+    #000 calc(50% - 560px),
+    transparent calc(50% - 520px),
+    transparent calc(50% + 520px),
+    #000 calc(50% + 560px)
+  );
+}
+
+.home-flow svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.home-flow path {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.home-flow-rail {
+  stroke: var(--home-flow-rail);
+  stroke-width: 1px;
+}
+
+.home-flow-traces {
+  filter: drop-shadow(0 0 4px var(--home-flow-glow));
+}
+
+.home-flow-trace {
+  stroke: var(--home-flow-light);
+  stroke-width: 1.5px;
+  stroke-linecap: round;
+  stroke-dasharray: 126 874;
+  stroke-dashoffset: 250;
+  animation: home-flow-drift var(--flow-duration, 30s) linear infinite;
+  animation-delay: var(--flow-delay, 0s);
+}
+
+.home-flow-trace-1 {
+  --flow-duration: 31s;
+  --flow-delay: -7s;
+}
+
+.home-flow-trace-2 {
+  --flow-duration: 37s;
+  --flow-delay: -21s;
+  stroke-width: 1.25px;
+}
+
+.home-flow-trace-3 {
+  --flow-duration: 29s;
+  --flow-delay: -14s;
+  stroke-dasharray: 98 902;
+}
+
+.home-flow-trace-4 {
+  --flow-duration: 35s;
+  --flow-delay: -3s;
+  stroke-width: 1.7px;
+}
+
+.home-flow-trace-5 {
+  --flow-duration: 28s;
+  --flow-delay: -18s;
+  stroke-dasharray: 84 916;
+}
+
+@keyframes home-flow-drift {
+  from {
+    stroke-dashoffset: 250;
+  }
+  to {
+    stroke-dashoffset: -750;
+  }
+}
+
+@media (max-width: 640px) {
+  .home-flow {
+    opacity: 0.86;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-flow-trace {
+    animation: none !important;
+  }
+}
+
+@media print {
+  .home-flow {
+    display: none;
+  }
+}

@@ -9,6 +9,21 @@ function visit(path: string) {
   render(<App />);
 }
 
+function stubScrollIntoView() {
+  const scrollIntoView = vi.fn();
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+  Object.defineProperty(Element.prototype, 'scrollIntoView', {
+    configurable: true,
+    writable: true,
+    value: scrollIntoView,
+  });
+  const restore = () => {
+    if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original);
+    else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  };
+  return { scrollIntoView, restore };
+}
+
 afterEach(() => {
   cleanup();
   history.replaceState(null, '', '/');
@@ -75,6 +90,55 @@ describe('新手指南', () => {
       expect(link).toHaveAttribute('href', `https://github.com/ProofMesh-org/ProofMesh/blob/main/${path}`);
       expect(link).toHaveAttribute('target', '_blank');
       expect(link).toHaveAttribute('rel', 'noreferrer');
+    }
+  });
+
+  it('点击「先看三步流程」平滑滚动到步骤标题，并保留锚点地址', async () => {
+    const { scrollIntoView, restore } = stubScrollIntoView();
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));
+    try {
+      visit('/welcome');
+      const steps = await screen.findByRole('heading', { level: 2, name: '三步加入证明' });
+      fireEvent.click(screen.getByRole('link', { name: '先看三步流程' }));
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+      expect(steps).toHaveFocus();
+      expect(window.location.hash).toBe('#welcome-steps');
+    } finally {
+      restore();
+    }
+  });
+
+  it('系统要求减少动态效果时直接定位到步骤，不执行平滑滚动', async () => {
+    const { scrollIntoView, restore } = stubScrollIntoView();
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }));
+    try {
+      visit('/welcome');
+      await screen.findByRole('heading', { level: 2, name: '三步加入证明' });
+      fireEvent.click(screen.getByRole('link', { name: '先看三步流程' }));
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto', block: 'start' });
+    } finally {
+      restore();
+    }
+  });
+
+  it.each([{ ctrlKey: true }, { metaKey: true }])('修饰键点击保留浏览器默认行为（%o）', async (modifier) => {
+    const { scrollIntoView, restore } = stubScrollIntoView();
+    const preventDefaultSeen: boolean[] = [];
+    const stopJsdomNavigation = (event: MouseEvent) => {
+      preventDefaultSeen.push(event.defaultPrevented);
+      event.preventDefault();
+    };
+    document.addEventListener('click', stopJsdomNavigation);
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));
+    try {
+      visit('/welcome');
+      await screen.findByRole('heading', { level: 2, name: '三步加入证明' });
+      fireEvent.click(screen.getByRole('link', { name: '先看三步流程' }), modifier);
+      expect(preventDefaultSeen).toEqual([false]);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('click', stopJsdomNavigation);
+      restore();
     }
   });
 

@@ -318,7 +318,21 @@ function SessionLayout() {
 function createAppRouter() {
   return createBrowserRouter(createRoutesFromElements(
       <>
-        <Route path="welcome" element={<Suspense fallback={<PageFallback />}><WelcomePage /></Suspense>} />
+        <Route
+          path="welcome"
+          element={
+            <ErrorBoundary
+              label="页面"
+              heading="页面加载失败"
+              hint="可能是发布窗口内旧代码分块已失效或网络中断。请刷新页面重新加载；若仍失败，请稍后重试。"
+              errorTitle="页面加载失败 · ProofMesh"
+            >
+              <Suspense fallback={<PageFallback />}>
+                <WelcomePage />
+              </Suspense>
+            </ErrorBoundary>
+          }
+        />
         <Route element={<SessionLayout />}>
           <Route index element={<Home />} />
           <Route path="monitor" element={<MonitorPage />} />

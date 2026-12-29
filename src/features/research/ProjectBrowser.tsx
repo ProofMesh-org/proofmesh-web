@@ -503,6 +503,33 @@ export function DeliveryDetailView({ projectId, deliveryId }: { projectId: strin
         <dd>{fieldText(data.reviewer_id)}</dd>
         <dt>复核说明</dt>
         <dd>{fieldText(data.review_note)}</dd>
+        {data.runner && (
+          <>
+            <dt>实验复核方式</dt>
+            <dd>
+              {data.runner.mode === 'manual' ? '仅人工复核' : (
+                <>
+                  自动复算 · 派发状态 <code>{data.runner.state}</code>
+                  {data.runner.outcome && <> · 结果 <code>{data.runner.outcome}</code></>}
+                  {data.runner.state === 'pending_dispatch' || data.runner.state === 'dispatched' ? (
+                    <p className="hint">
+                      等待复算结果，请稍后刷新。{' '}
+                      <button type="button" className="button button-small" disabled={loading} onClick={refresh}>
+                        刷新复算状态
+                      </button>
+                    </p>
+                  ) : (
+                    <p className="hint">
+                      {data.runner.state === 'completed'
+                        ? '请核对复算结果与报告。复算成功仍需独立复核。'
+                        : '复算未完成，请联系规划者核对工单规格和通道。'}
+                    </p>
+                  )}
+                </>
+              )}
+            </dd>
+          </>
+        )}
         <dt>验证状态</dt>
         <dd>{verificationLabel(data.verification_status)}</dd>
         <dt>租约轮次</dt>

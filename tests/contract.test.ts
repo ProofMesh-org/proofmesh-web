@@ -353,7 +353,7 @@ describe('nginx upstream, body limits, and /v1/* verifier worker proxy contract'
     expect(nginx).toMatch(/location = \/mcp \{\s*client_max_body_size 4m;\s*include snippets\/proofmesh-host\.conf;\s*\}/);
   });
 
-  it('proxies exactly the 12 worker POST routes on /v1/* with 64k body cap and blocks internal routes', () => {
+  it('proxies exactly the 13 worker POST routes on /v1/* with 64k body cap and blocks internal routes', () => {
     expect(nginx).toContain('location = /metrics { return 404; }');
     expect(nginx).toContain('location = /internal { return 404; }');
     expect(nginx).toContain('location ^~ /internal/ { return 404; }');
@@ -369,6 +369,7 @@ describe('nginx upstream, body limits, and /v1/* verifier worker proxy contract'
     const expectedWorkerRoutes = [
       '/v1/capacity',
       '/v1/resource-claim',
+      '/v1/dispatch-ack',
       '/v1/start',
       '/v1/decline',
       '/v1/claim',
@@ -380,7 +381,7 @@ describe('nginx upstream, body limits, and /v1/* verifier worker proxy contract'
       '/v1/draft/enroll',
       '/v1/draft/plan',
     ];
-    expect(declaredAlternates).toHaveLength(12);
+    expect(declaredAlternates).toHaveLength(expectedWorkerRoutes.length);
     expect(new Set(declaredAlternates)).toEqual(
       new Set(expectedWorkerRoutes.map((route) => route.replace(/^\/v1\//, ''))),
     );
@@ -399,6 +400,8 @@ describe('nginx upstream, body limits, and /v1/* verifier worker proxy contract'
       '/v1/stats',
       '/v1/workers/unquarantine',
       '/v1/capacity/extra',
+      '/v1/dispatch-ack/',
+      '/v1/dispatch-ack/extra',
       '/v1/runner-payload/extra',
     ]) {
       expect(workerRegex.test(blocked), `expected ${blocked} NOT to match worker proxy regex`).toBe(false);
@@ -409,6 +412,10 @@ describe('nginx upstream, body limits, and /v1/* verifier worker proxy contract'
     expect(innerBody).toContain('add_header Allow "POST" always;');
     expect(innerBody).toContain('return 405;');
     expect(innerBody).toContain('client_max_body_size 64k;');
+    expect(innerBody).toContain('proxy_pass_request_headers on;');
+    expect(innerBody).toContain('proxy_cache off;');
+    expect(innerBody).toContain('proxy_intercept_errors off;');
+    expect(innerBody).toContain('proxy_next_upstream off;');
     expect(innerBody).toContain('include snippets/proofmesh-verifier-worker.conf;');
   });
 });

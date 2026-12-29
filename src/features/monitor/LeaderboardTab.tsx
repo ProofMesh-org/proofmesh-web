@@ -10,11 +10,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { paths, reads } from '@/api/endpoints';
-import type { LiveEfficiencyRow, LiveSnapshot } from '@/api/live';
+import type { LiveEfficiencyRow, LiveProverState, LiveSnapshot } from '@/api/live';
 import type { CreditMember, Leaderboard } from '@/api/types';
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { StatusId } from '@/components/StatusId';
 import { formatClock, formatCompact, formatInteger, formatMillis, formatPercent } from '@/core/format';
+import { normalizeProverState, PROVER_STATE_META } from '@/core/proverPresence';
 import { githubBindingState, useSession } from '@/core/session';
 import { QueryTime } from './QueryTime';
 import { tierTone } from './types';
@@ -23,9 +24,15 @@ import { useMonitorQuery } from './useMonitorQuery';
 interface RankedMember extends CreditMember {
   rank: number;
   online?: boolean;
+  proverState?: LiveProverState;
 }
 
-export function LeaderboardTab({ snapshot, active }: { snapshot: LiveSnapshot | null; active: boolean }) {
+export function LeaderboardTab({ snapshot, active, failed, retry }: {
+  snapshot: LiveSnapshot | null;
+  active: boolean;
+  failed: boolean;
+  retry: () => void;
+}) {
   const { client, authEpoch, bootstrap, bootstrapReady, canOpenWorkbench } = useSession();
   const canReadBoard = bootstrapReady && canOpenWorkbench;
   const githubUnbound = githubBindingState(bootstrap) === 'unbound';
@@ -60,14 +67,29 @@ export function LeaderboardTab({ snapshot, active }: { snapshot: LiveSnapshot | 
     return presence;
   }, [snapshot]);
 
+  const proverStateByMember = useMemo(() => {
+    const states = new Map<string, LiveProverState>();
+    if (!canReadBoard) return states;
+    for (const member of snapshot?.online?.provers?.members ?? []) {
+      const state = normalizeProverState(member.state);
+      if (member.member && state) states.set(member.member, state);
+    }
+    return states;
+  }, [snapshot, canReadBoard]);
+
   const rankedMembers = useMemo<RankedMember[]>(
     () =>
-      (leaderboardQuery.data?.members ?? []).map((item, index) => ({
-        ...item,
-        rank: index + 1,
-        online: presenceByMember.get(item.member),
-      })),
-    [leaderboardQuery.data, presenceByMember],
+      (leaderboardQuery.data?.members ?? []).map((item, index) => {
+        const online = presenceByMember.get(item.member);
+        const proverState = online !== false ? proverStateByMember.get(item.member) : undefined;
+        return {
+          ...item,
+          rank: index + 1,
+          online,
+          proverState,
+        };
+      }),
+    [leaderboardQuery.data, presenceByMember, proverStateByMember],
   );
 
   const hasOnlinePresence = useMemo(
@@ -105,12 +127,24 @@ export function LeaderboardTab({ snapshot, active }: { snapshot: LiveSnapshot | 
         header: '成员',
         mono: true,
         sortValue: (row) => row.member,
-        render: (row) =>
-          typeof row.online === 'boolean' ? (
-            <StatusId id={row.member} online={row.online} />
-          ) : (
-            row.member
-          ),
+        render: (row) => {
+          const handle =
+            typeof row.online === 'boolean' ? (
+              <StatusId id={row.member} online={row.online} />
+            ) : (
+              row.member
+            );
+          if (!row.proverState) return handle;
+          const meta = PROVER_STATE_META[row.proverState];
+          return (
+            <span className="member-status-cell">
+              {handle}
+              <Badge tone={meta.tone} title={meta.hint}>
+                {meta.label}
+              </Badge>
+            </span>
+          );
+        },
       },
       {
         key: 'score',
@@ -409,6 +443,7 @@ export function LeaderboardTab({ snapshot, active }: { snapshot: LiveSnapshot | 
               label="贡献者排行榜"
               searchable
               searchPlaceholder="搜索成员…"
+              searchText={(row) => row.member}
               loading={leaderboardLoading}
               pageSize={10}
               filterKey={onlineFilterActive ? 'online' : 'all'}
@@ -442,7 +477,14 @@ export function LeaderboardTab({ snapshot, active }: { snapshot: LiveSnapshot | 
         )}
       </section>
 
-      {snapshot && (
+      {!snapshot ? (
+        failed ? (
+          <div className="card empty-state" role="alert">
+            <p>模型和客户端效率、近期活动读取失败。</p>
+            <button type="button" className="button button-small" onClick={retry}>重试读取模型与近期活动</button>
+          </div>
+        ) : <p role="status">正在读取模型和客户端效率、近期活动…</p>
+      ) : (
         <>
           {/* 3. Model & Harness efficiency */}
           <section className="card" aria-labelledby="model-efficiency-heading">

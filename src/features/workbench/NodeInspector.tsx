@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
+import { hasMcpCapability, hasPlannerCapability } from '@/api/config';
 import { useQuery } from '@/core/hooks';
 import { commands, reads } from '@/api/endpoints';
 import type { CountCounterexample, NodeRow, Solvability } from '@/api/types';
@@ -65,7 +66,9 @@ export function NodeInspector({
   onOpenDraft,
   onMutated,
 }: NodeInspectorProps) {
-  const { client, authEpoch } = useSessionAccess();
+  const { client, authEpoch, bootstrap } = useSessionAccess();
+  const hasPlanner = hasPlannerCapability(bootstrap);
+  const hasMcp = hasMcpCapability(bootstrap);
   const selected = item?.node;
   const detail = useQuery({
     key: selected ? JSON.stringify([authEpoch, taskId, taskUpdatedAt, selected.node_id, selected.version, selected.status]) : null,
@@ -73,6 +76,9 @@ export function NodeInspector({
       const current = await reads.taskNode(client, taskId, selected!.node_id, signal);
       if (current.task_id !== taskId || current.node_id !== selected!.node_id ||
           current.version !== selected!.version || !Number.isInteger(current.version) ||
+          current.status === 'PRUNED' ||
+          (bootstrap.task_tree_pages === true && (typeof current.statement !== 'string' ||
+            !Array.isArray(current.depends_on) || !current.depends_on.every((id) => typeof id === 'string'))) ||
           typeof current.planner_guidance !== 'string' ||
           !Array.isArray(current.imports) || !current.imports.every((name) => typeof name === 'string') ||
           (current.verified_body != null && typeof current.verified_body !== 'string') ||
@@ -124,7 +130,15 @@ export function NodeInspector({
 
   const { depth, overflowDepth, hasFailures } = item;
   const current = detail.error ? null : detail.data;
-  const node = current ? { ...item.node, pause_reason: current.pause_reason, pause_category: current.pause_category } : item.node;
+  const node = current ? {
+    ...item.node,
+    // A formal submission can arrive between the path and detail reads.
+    status: current.status === 'VERIFYING' ? current.status : item.node.status,
+    statement: current.statement ?? item.node.statement,
+    depends_on: current.depends_on ?? item.node.depends_on,
+    pause_reason: current.pause_reason,
+    pause_category: current.pause_category,
+  } : item.node;
   const status = nodeStatusMeta(node.status);
   const cache = currentFailureRecords(node, node.negative_cache);
   const counterexamples = currentFailureRecords(node, node.count_counterexamples);
@@ -192,14 +206,14 @@ export function NodeInspector({
                 </Badge>
               ) : null}
               <Badge tone="muted">
-                L{depth}
-                {overflowDepth > 0 ? ` (+${overflowDepth})` : ''}
+                L{item.depthLowerBound ? '≥' : ''}{depth}
+                {!item.depthLowerBound && overflowDepth > 0 ? ` (+${overflowDepth})` : ''}
               </Badge>
               {typeof node.version === 'number' ? <Badge tone="muted">v{node.version}</Badge> : null}
             </div>
           </div>
 
-          {canVerifyDraft ? (
+          {canVerifyDraft && node.status !== 'VERIFYING' ? (
             <button
               type="button"
               className="button button-small button-quiet"
@@ -244,7 +258,9 @@ export function NodeInspector({
 
           <dt>租约信息</dt>
           <dd>
-            {node.claimed_by ? (
+            {node.status === 'VERIFYING' ? (
+              <span className="hint">原题保持锁定，核验结束前不可认领。名额占用以个人视图为准。</span>
+            ) : node.claimed_by ? (
               <div className="stack" data-gap="sm">
                 <span className="wb-mono">{node.claimed_by}</span>
                 <span className="hint">
@@ -267,7 +283,8 @@ export function NodeInspector({
           <dt>核验状态</dt>
           <dd>
             {[
-              node.leaf_check ? `叶子：${checkLabel(node.leaf_check)}` : null,
+              node.status === 'VERIFYING' ? '正式提交核验中' :
+                node.leaf_check ? `叶子：${checkLabel(node.leaf_check)}` : null,
               node.glue_check ? `胶水：${checkLabel(node.glue_check)}` : null,
               node.contributor ? `贡献者：${node.contributor}` : null,
             ]
@@ -333,34 +350,79 @@ export function NodeInspector({
           <section className="wb-section" aria-label="Planner 管理操作">
             <div className="wb-section-bar">
               <h3>Planner 管理操作</h3>
+              {!hasPlanner && !hasMcp ? <Badge tone="muted">只读</Badge> : null}
             </div>
-            <div className="cluster">
-              <button type="button" className="button button-small" disabled={!current || detail.loading} onClick={() => setEditing(current)}>
-                {!current ? '编辑数学指引' : current.planner_guidance ? '编辑/清除指引' : '设置数学指引'}
-              </button>
-              <button type="button" className="button button-small" onClick={() => setRoutingOpen(true)}>
-                调整路由档位
-              </button>
-              <button type="button" className="button button-small" onClick={() => setDispatchTarget({ taskId, node: { ...node } })}>
-                {node.dispatch_paused ? '恢复派发' : '暂停派发'}
-              </button>
-              {node.status === 'LEASED' ? (
-                <button
-                  type="button"
-                  className="button button-small button-danger"
-                  disabled={releasing || epoch === null}
-                  onClick={() => void handleRelease()}
-                >
-                  {releasing ? '释放中…' : '强制释放租约'}
-                </button>
-              ) : null}
-              {node.status === 'LEASED' && epoch === null ? <span className="hint">{MISSING_LEASE_EPOCH}</span> : null}
-              {canReplanStatus ? (
-                <button type="button" className="button button-small button-quiet" onClick={() => setReplanOpen(true)}>
-                  重规划节点
-                </button>
-              ) : null}
-            </div>
+            {!hasPlanner && !hasMcp ? (
+              <p className="hint" role="status">
+                当前 Host 未启用 planner / mcp 写能力组，节点管理操作暂不可用（仅保留只读查看）。
+              </p>
+            ) : (
+              <>
+                <div className="cluster">
+                  <button
+                    type="button"
+                    className="button button-small"
+                    disabled={!hasPlanner || !current || detail.loading}
+                    title={!hasPlanner ? '当前 Host 未启用 planner 能力组' : undefined}
+                    onClick={() => setEditing(current)}
+                  >
+                    {!current ? '编辑数学指引' : current.planner_guidance ? '编辑/清除指引' : '设置数学指引'}
+                  </button>
+                  <button
+                    type="button"
+                    className="button button-small"
+                    disabled={!hasPlanner}
+                    title={!hasPlanner ? '当前 Host 未启用 planner 能力组' : undefined}
+                    onClick={() => setRoutingOpen(true)}
+                  >
+                    调整路由档位
+                  </button>
+                  <button
+                    type="button"
+                    className="button button-small"
+                    disabled={!hasMcp}
+                    title={!hasMcp ? '当前 Host 未启用 mcp 能力组' : undefined}
+                    onClick={() => setDispatchTarget({ taskId, node: { ...node } })}
+                  >
+                    {node.dispatch_paused ? '恢复派发' : '暂停派发'}
+                  </button>
+                  {node.status === 'LEASED' ? (
+                    <button
+                      type="button"
+                      className="button button-small button-danger"
+                      disabled={!hasPlanner || releasing || epoch === null}
+                      title={!hasPlanner ? '当前 Host 未启用 planner 能力组' : undefined}
+                      onClick={() => void handleRelease()}
+                    >
+                      {releasing ? '释放中…' : '强制释放租约'}
+                    </button>
+                  ) : null}
+                  {hasPlanner && node.status === 'LEASED' && epoch === null ? (
+                    <span className="hint">{MISSING_LEASE_EPOCH}</span>
+                  ) : null}
+                  {canReplanStatus ? (
+                    <button
+                      type="button"
+                      className="button button-small button-quiet"
+                      disabled={!hasMcp}
+                      title={!hasMcp ? '当前 Host 未启用 mcp 能力组' : undefined}
+                      onClick={() => setReplanOpen(true)}
+                    >
+                      重规划节点
+                    </button>
+                  ) : null}
+                </div>
+                {!hasPlanner ? (
+                  <p className="hint" role="status">
+                    当前 Host 未启用 planner 能力组，指引、路由、租约释放与反例复核不可写。
+                  </p>
+                ) : !hasMcp ? (
+                  <p className="hint" role="status">
+                    当前 Host 未启用 mcp 能力组，暂停派发与重规划操作不可写。
+                  </p>
+                ) : null}
+              </>
+            )}
           </section>
         ) : isPlannerNonOwner ? (
           <p className="hint">仅任务负责 Planner、协作者或管理员可执行节点管理操作。</p>
@@ -368,7 +430,11 @@ export function NodeInspector({
 
         {/* Frozen statement */}
         <section className="wb-section" aria-label="节点命题">
-          <LeanCode code={node.statement || ''} title={`${node.node_id} · 冻结命题`} maxHeight={260} />
+          {bootstrap.task_tree_pages === true && !current ? (
+            <p className="hint">{detail.error ? '未读取完整命题' : '正在读取完整命题…'}</p>
+          ) : (
+            <LeanCode code={node.statement || ''} title={`${node.node_id} · 冻结命题`} maxHeight={260} />
+          )}
         </section>
 
         {verified && (fragment ? (
@@ -454,7 +520,7 @@ export function NodeInspector({
                           {ce.review_note}
                         </p>
                       ) : null}
-                      {canManage && ce.disposition === 'PENDING' && node.status !== 'PRUNED' ? (
+                      {canManage && hasPlanner && ce.disposition === 'PENDING' && node.status !== 'PRUNED' ? (
                         <div>
                           <button
                             type="button"

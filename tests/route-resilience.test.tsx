@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
 import { mockHost, sampleSnapshot } from './helpers';
@@ -63,7 +63,8 @@ describe('route resilience during a deployment window', () => {
     await waitFor(() => expect(document.title).toBe('集群监控 · ProofMesh'));
 
     const nav = screen.getByRole('navigation', { name: '主导航' });
-    fireEvent.click(within(nav).getByRole('link', { name: '公告' }));
+    expect(nav.querySelector('a[href="/notices"]')).toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: '公告' }));
 
     expect(await screen.findByText('正在加载页面…')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: '集群监控' })).not.toBeInTheDocument();
@@ -76,9 +77,7 @@ describe('route resilience during a deployment window', () => {
     expect(await screen.findByRole('heading', { name: '站点公告' })).toBeInTheDocument();
     await waitFor(() => expect(document.title).toBe('站点公告 · ProofMesh'));
     expect(screen.queryByRole('heading', { name: '集群监控' })).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('navigation', { name: '主导航' }).querySelector('[aria-current="page"]'),
-    ).toHaveTextContent('公告');
+    expect(screen.getByRole('link', { name: '公告' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('renders a recoverable card when a lazy route chunk cannot be loaded', async () => {
@@ -89,7 +88,7 @@ describe('route resilience during a deployment window', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('页面加载失败：');
     expect(alert).toHaveTextContent('发布窗口内旧代码分块已失效');
-    expect(screen.getByRole('button', { name: '刷新页面' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '刷新以获取最新版' })).toBeInTheDocument();
     await waitFor(() => expect(document.title).toBe('页面加载失败 · ProofMesh'));
   });
 });

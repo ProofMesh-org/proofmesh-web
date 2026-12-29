@@ -348,6 +348,7 @@ export type DeliveryDetail = {
   reviewer_id: string | null;
   review_note: string | null;
   verification_status: string;
+  runner?: { mode: 'manual' } | { mode: 'automatic'; state: string; outcome: string | null };
 };
 
 function parseDeliverySummary(value: unknown, projectId: string): DeliverySummary | null {
@@ -427,6 +428,19 @@ export async function readDeliveryDetail(
   ) throw bad;
   const nullableText = (value: unknown) => value === null || value === undefined || text(value);
   if (!nullableText(data.reviewer_id) || !nullableText(data.review_note)) throw bad;
+  // Legacy deliveries omit the Runner fields. Never infer a mode from the
+  // manifest, the report body or the verification status.
+  let runner: DeliveryDetail['runner'];
+  if (data.runner_verification === 'manual') {
+    runner = { mode: 'manual' };
+  } else if (data.runner_verification === 'automatic') {
+    if (!text(data.runner_dispatch_state) || !nullableText(data.runner_outcome)) throw bad;
+    runner = {
+      mode: 'automatic',
+      state: data.runner_dispatch_state,
+      outcome: text(data.runner_outcome) ? data.runner_outcome : null,
+    };
+  }
   return {
     project_id: data.project_id,
     delivery_id: data.delivery_id,
@@ -447,6 +461,7 @@ export async function readDeliveryDetail(
     reviewer_id: (data.reviewer_id ?? null) as string | null,
     review_note: (data.review_note ?? null) as string | null,
     verification_status: data.verification_status,
+    runner,
   };
 }
 

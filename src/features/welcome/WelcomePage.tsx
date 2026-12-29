@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useRef, type MouseEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ArrowIcon, ProofMeshMark } from '@/components/icons';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { withBase } from '@/core/base';
@@ -34,10 +35,28 @@ const questions = [
 ];
 
 export function WelcomePage() {
+  const stepsRef = useRef<HTMLHeadingElement>(null);
+  const navigate = useNavigate();
+
   useEffect(() => {
     document.title = '新手指南 · ProofMesh';
     markSeen();
   }, []);
+
+  const goToSteps = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    const steps = stepsRef.current;
+    if (!steps) return;
+    event.preventDefault();
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    steps.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+    if (window.location.hash !== '#welcome-steps') {
+      navigate('#welcome-steps');
+    }
+    steps.focus({ preventScroll: true });
+  };
 
   return (
     <div className="welcome-page">
@@ -68,7 +87,9 @@ export function WelcomePage() {
               <a className="button button-primary welcome-cta" href={withBase('/join')}>
                 开始接入 <ArrowIcon />
               </a>
-              <a className="button button-quiet" href="#welcome-steps">先看三步流程</a>
+              <a className="button button-quiet" href="#welcome-steps" onClick={goToSteps}>
+                先看三步流程
+              </a>
             </div>
             <dl className="welcome-facts">
               <div>
@@ -126,7 +147,9 @@ export function WelcomePage() {
           <section className="welcome-panel welcome-steps" aria-labelledby="welcome-steps">
             <div className="welcome-panel-head">
               <p className="welcome-kicker">FROM ZERO TO FIRST LEMMA</p>
-              <h2 id="welcome-steps">三步加入证明</h2>
+              <h2 id="welcome-steps" ref={stepsRef} tabIndex={-1}>
+                三步加入证明
+              </h2>
             </div>
             <ol>
               <li>

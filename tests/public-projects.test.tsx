@@ -164,6 +164,7 @@ describe('public read-only project browsing (#878)', () => {
     const articleEl = await screen.findByLabelText('交付详情');
     const article = within(articleEl);
     expect(article.getByRole('heading', { name: '交付 delivery-01' })).toBeInTheDocument();
+    expect(article.queryByText('实验复核方式')).toBeNull();
     expect(article.getByRole('link', { name: 'probe-02' })).toHaveAttribute(
       'href',
       '/projects/sample/work/probe-02',
@@ -175,6 +176,32 @@ describe('public read-only project browsing (#878)', () => {
     expect(articleEl).toHaveTextContent('样本间距复查报告');
     expect(screen.queryByRole('button', { name: /提交|复核|认领/ })).not.toBeInTheDocument();
     expect(calls.some((call) => call.path === '/api/v4/projects/sample/deliveries/delivery-01')).toBe(true);
+  });
+
+  it('refreshes a Runner receipt without inferring verification or human acceptance', async () => {
+    window.__PROOFMESH_CONFIG__ = { bootstrap: anonymousBootstrap };
+    let done = false;
+    const { calls } = mockHost(projectsRoutes({
+      'GET /api/v4/projects/sample/deliveries/delivery-01': () => ({
+        body: {
+          ...deliveryDetail,
+          runner_verification: 'automatic',
+          runner_dispatch_state: done ? 'completed' : 'pending_dispatch',
+          runner_outcome: done ? 'passed' : null,
+        },
+      }),
+    }));
+    renderAt('/projects/sample/deliveries/delivery-01');
+    expect(await screen.findByText('pending_dispatch')).toBeVisible();
+    expect(screen.queryByText('passed')).toBeNull();
+    done = true;
+    fireEvent.click(screen.getByRole('button', { name: '刷新复算状态' }));
+    expect(await screen.findByText('completed')).toBeVisible();
+    expect(screen.getByText('passed')).toBeVisible();
+    expect(screen.getByText('未获可信确认')).toBeVisible();
+    expect(screen.getAllByText('待复核').length).toBeGreaterThan(0);
+    expect(screen.queryByText('刷新复算状态')).toBeNull();
+    expect(calls.some((c) => c.method !== 'GET')).toBe(false);
   });
 
   it('explains a trusted delivery verdict independently of pending human review', async () => {
@@ -358,6 +385,50 @@ describe('public read-only project browsing (#878)', () => {
 });
 
 describe('research workbench refresh and delivery provenance', () => {
+  it('requires an explicit 725 mode and preserves automatic inputs when a lane is unavailable', async () => {
+    window.__PROOFMESH_CONFIG__ = { bootstrap: boundBootstrap('lin') };
+    const path = '/api/v4/projects/sample/work';
+    const { calls } = mockHost(projectsRoutes({
+      '/api/health': { body: plannerHealth },
+      ['POST ' + path]: { status: 409, body: { error: 'runner_route_missing' } },
+    }));
+    renderAt('/projects/sample');
+    fireEvent.click(await screen.findByText('发布实验工单'));
+    fireEvent.click(screen.getByText(/填入 725 基线探针模板/));
+    const spec = screen.getByLabelText(/工单规格/) as HTMLTextAreaElement;
+    expect(JSON.parse(spec.value)).toMatchObject({ runner_verification: 'manual' });
+    const submit = screen.getByText('提交工单');
+    const posts = () => calls.filter((c) => c.method === 'POST' && c.path === path);
+    fireEvent.change(spec, { target: { value: '{}' } });
+    fireEvent.click(submit);
+    expect(screen.getByText(/请在规格中明确指定/)).toBeVisible();
+    fireEvent.change(spec, { target: { value: '{"runner_verification":"automatic"}' } });
+    fireEvent.click(submit);
+    expect(screen.getByText(/自动复算需要冻结/)).toBeVisible();
+    fireEvent.change(spec, { target: { value: '{"runner_verification":"manual","runner_v1":{}}' } });
+    fireEvent.click(submit);
+    expect(screen.getByText(/人工复核不会执行/)).toBeVisible();
+    expect(posts()).toHaveLength(0);
+    fireEvent.click(screen.getByText('填入 725 自动复算模板'));
+    const original = spec.value;
+    fireEvent.click(submit);
+    expect(await screen.findByText(/自动复算暂不可用（runner_route_missing）/)).toBeVisible();
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0].body).toMatchObject({
+      bench_id: 'parity-725', manifest_version: '0.1.0',
+      spec: {
+        runner_verification: 'automatic',
+        runner_v1: {
+          runner_kind: 'parity_725', timeout_secs: 10,
+          params: { split: 'explore', max_n: 1006, candidate_path: 'rust/crates/pm-parity-lab/tests/fixtures/reflection_small.v02.json' },
+          resource_limits: { network: 'none', max_cpus: 1, max_memory_mb: 256, max_output_bytes: 65536 },
+        },
+      },
+    });
+    expect(spec).toHaveValue(original);
+    expect(submit).toBeEnabled();
+  });
+
   it('isolates work and knowledge drafts when a cookie changes member during a project outage', async () => {
     window.__PROOFMESH_CONFIG__ = { bootstrap: boundBootstrap('lin') };
     const id = 'parity-lab-1218';

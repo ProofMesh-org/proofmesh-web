@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { hasVerifierPool, POLL_INTERVAL_MS } from '@/api/config';
 import { paths, reads } from '@/api/endpoints';
@@ -16,6 +16,7 @@ import type { DispatchQueue, ModelCatalog, PoolWorker, QueueItem, VerifierPool }
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { formatInteger, formatMillis, formatSolvabilityTag } from '@/core/format';
 import { EMPTY_VERIFIER_POOL_HINT, verifierPoolStats } from '@/core/verifierPool';
+import { isWorkerOnline, isWorkerQuarantined, resolveMonitorWorkerStatusBadges } from '@/core/verifierStatus';
 import { githubBindingState, useSession } from '@/core/session';
 import { QueryTime } from './QueryTime';
 import { hardwareSummary, solvabilityTagTone, tierTone } from './types';
@@ -284,9 +285,19 @@ function ModelTiersSection({ snapshot, active, revision }: { snapshot: LiveSnaps
 function DispatchQueueSection({ active, revision }: { active: boolean; revision: number }) {
   const { client, connected, authEpoch, bootstrap } = useSession();
   const navigate = useNavigate();
-  const [draftModel, setDraftModel] = useState('');
-  const [appliedModel, setAppliedModel] = useState('');
-  const [readyOnly, setReadyOnly] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const appliedModel = params.get('queue_model') ?? '';
+  const readyOnly = params.get('queue_ready') === '1';
+  const [draftModel, setDraftModel] = useState(appliedModel);
+  useEffect(() => {
+    setDraftModel(appliedModel);
+  }, [appliedModel]);
+  const updateFilter = (name: string, value: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(name, value);
+    else next.delete(name);
+    setParams(next, { replace: true });
+  };
   const githubUnbound = githubBindingState(bootstrap) === 'unbound';
 
   const canQuery = connected || Boolean(bootstrap.tokenless_workbench);
@@ -368,7 +379,7 @@ function DispatchQueueSection({ active, revision }: { active: boolean; revision:
   const onApply = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const model = draftModel.trim();
-    if (model !== appliedModel) setAppliedModel(model);
+    if (model !== appliedModel) updateFilter('queue_model', model);
     else if (!queueQuery.loading) queueQuery.refresh();
   };
 
@@ -434,7 +445,7 @@ function DispatchQueueSection({ active, revision }: { active: boolean; revision:
                 role="switch"
                 className="switch"
                 checked={readyOnly}
-                onChange={(event) => setReadyOnly(event.target.checked)}
+                onChange={(event) => updateFilter('queue_ready', event.target.checked ? '1' : '')}
               />
               <span>仅看依赖就绪</span>
             </label>
@@ -495,7 +506,7 @@ function DispatchQueueSection({ active, revision }: { active: boolean; revision:
                 rowKey={(row) => `${row.task_id}:${row.node_id}`}
                 label="调度队列列表"
                 loading={queueQuery.loading && !queueQuery.data}
-                onRowClick={(row) => navigate(`/workbench/${encodeURIComponent(row.task_id)}`)}
+                onRowClick={(row) => navigate(`/workbench/${encodeURIComponent(row.task_id)}?tab=tree&node=${encodeURIComponent(row.node_id)}`)}
                 empty="当前条件下暂无可派发节点"
               />
             </div>
@@ -517,8 +528,7 @@ function orderWorkersByDefault(workers: PoolWorker[]): PoolWorker[] {
   return workers
     .map((worker, index) => ({ worker, index }))
     .sort((a, b) => {
-      const onlineDelta =
-        Number(b.worker.status === 'ONLINE') - Number(a.worker.status === 'ONLINE');
+      const onlineDelta = Number(isWorkerOnline(b.worker)) - Number(isWorkerOnline(a.worker));
       if (onlineDelta !== 0) return onlineDelta;
       const completedDelta = b.worker.jobs_completed - a.worker.jobs_completed;
       if (completedDelta !== 0) return completedDelta;
@@ -558,11 +568,18 @@ function VerifierHealthSection({ snapshot, active }: { snapshot: LiveSnapshot | 
         key: 'status',
         header: '状态',
         sortValue: (row) => row.status,
-        render: (row) => (
-          <Badge tone={row.status === 'ONLINE' ? 'flesh' : row.status === 'STALE' ? 'pit' : 'muted'}>
-            {row.status === 'ONLINE' ? '在线' : row.status === 'STALE' ? '失联' : row.status}
-          </Badge>
-        ),
+        render: (row) => {
+          const badges = resolveMonitorWorkerStatusBadges(row);
+          return (
+            <div className="badge-group">
+              {badges.map((badge) => (
+                <Badge key={badge.label} tone={badge.tone} title={badge.title}>
+                  {badge.label}
+                </Badge>
+              ))}
+            </div>
+          );
+        },
       },
       {
         key: 'backend',
@@ -576,9 +593,10 @@ function VerifierHealthSection({ snapshot, active }: { snapshot: LiveSnapshot | 
         render: (row) => {
           const onlyOwn = row.capabilities?.only_own === true;
           const sharedDrafts = row.capabilities?.participant_shared_drafts === true;
+          const trusted = !isWorkerQuarantined(row) && Boolean(row.trusted);
           return (
             <div className="badge-group">
-              <Badge tone={row.trusted ? 'skin' : 'muted'}>{row.trusted ? '可信算力' : '普通'}</Badge>
+              <Badge tone={trusted ? 'skin' : 'muted'}>{trusted ? '可信算力' : '普通'}</Badge>
               <Badge tone="muted">{onlyOwn ? '仅本人草稿' : sharedDrafts ? '共享草稿' : '共享池'}</Badge>
             </div>
           );
@@ -695,7 +713,7 @@ function VerifierHealthSection({ snapshot, active }: { snapshot: LiveSnapshot | 
                 <dt>在线节点</dt>
                 <dd>
                   <span className="stat-value">
-                    {formatInteger(workerRows.filter((row) => row.status === 'ONLINE').length)}
+                    {formatInteger(workerRows.filter((row) => isWorkerOnline(row)).length)}
                   </span>
                   <small>共 {formatInteger(workerRows.length)} 个</small>
                 </dd>
@@ -704,7 +722,7 @@ function VerifierHealthSection({ snapshot, active }: { snapshot: LiveSnapshot | 
                 <dt>可信算力</dt>
                 <dd>
                   <span className="stat-value">
-                    {formatInteger(workerRows.filter((row) => Boolean(row.trusted)).length)}
+                    {formatInteger(workerRows.filter((row) => !isWorkerQuarantined(row) && Boolean(row.trusted)).length)}
                   </span>
                 </dd>
               </div>

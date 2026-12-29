@@ -26,9 +26,10 @@ export interface FlatTreeNode {
   node: NodeRow;
   hasFailures: boolean | null;
   depth: number;
+  depthLowerBound?: boolean;
   visualDepth: number;
   overflowDepth: number;
-  childCount: number;
+  childCount?: number;
   hasChildren: boolean;
 }
 
@@ -125,6 +126,7 @@ export function taskStatusMeta(status?: string | null): { label: string; tone: B
 const NODE_STATUS_META: Record<string, { label: string; tone: BadgeTone }> = {
   OPEN: { label: '待认领', tone: 'flesh' },
   LEASED: { label: '证明中', tone: 'flesh' },
+  VERIFYING: { label: '核验中', tone: 'muted' },
   VERIFIED: { label: '已验证', tone: 'skin' },
   DECOMPOSED: { label: '已拆解', tone: 'skin' },
   NEEDS_REPLAN: { label: '待重规划', tone: 'pit' },

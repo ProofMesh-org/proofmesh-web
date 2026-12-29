@@ -39,6 +39,35 @@ describe('resolveBootstrap', () => {
     });
   });
 
+  it('preserves explicit installer channel and origin from bootstrap or runtime', async () => {
+    mockHost({ '/api/web/bootstrap': { body: {
+      github_enabled: true, installer_origin: 'https://stage-new.example', installer_channel: 'dev',
+    } } });
+    await expect(resolveBootstrap(client())).resolves.toMatchObject({
+      installer_origin: 'https://stage-new.example', installer_channel: 'dev',
+    });
+    mockHost({
+      '/api/web/bootstrap': { status: 404, body: {} },
+      '/api/runtime': { body: {
+        github_login: false, installer_origin: 'https://stage-new.example', installer_channel: 'dev',
+      } },
+    });
+    await expect(resolveBootstrap(client())).resolves.toMatchObject({
+      installer_origin: 'https://stage-new.example', installer_channel: 'dev',
+    });
+  });
+  it('accepts a stable or null bootstrap installer channel and rejects malformed channels', async () => {
+    for (const installer_channel of ['stable', null]) {
+      mockHost({ '/api/web/bootstrap': { body: { github_enabled: false, installer_channel } } });
+      await expect(resolveBootstrap(client())).resolves.toMatchObject({ installer_channel });
+    }
+    mockHost({
+      '/api/web/bootstrap': { body: { github_enabled: true, installer_channel: 'unknown' } },
+      '/api/runtime': { body: { github_login: false } },
+    });
+    await expect(resolveBootstrap(client())).resolves.not.toHaveProperty('installer_channel');
+  });
+
   it('derives GitHub mode and the installer origin from /api/runtime for anonymous visitors', async () => {
     const { calls } = mockHost({
       '/api/web/bootstrap': { status: 401, body: { error: 'bearer token required' } },

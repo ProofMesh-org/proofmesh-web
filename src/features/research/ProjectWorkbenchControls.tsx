@@ -15,7 +15,8 @@ import { errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { ProjectDeliveryReviewDecision, SubmitProjectDeliveryResult } from '@/api/types';
 import { Badge, CopyButton } from '@/components/ui';
-import { SITE } from '@/config/site';
+import { apiBase } from '@/api/config';
+import { safeInstallerOrigin } from '@/core/base';
 import { formatClock } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { isVerifierOnlyRoles } from '@/core/roles';
@@ -23,6 +24,7 @@ import { useSession, type SessionValue } from '@/core/session';
 import {
   readKnowledgeDetail,
   readKnowledgeList,
+  record,
   type DeliveryDetail,
   type KnowledgeDetail,
   type KnowledgeSummary,
@@ -32,6 +34,7 @@ import {
 } from './memberReads';
 import {
   buildParityLabCliSnippet,
+  PARITY_LAB_AUTO_SPEC,
   PARITY_LAB_BENCH_ID,
   PARITY_LAB_DEFAULT_WORK,
   PARITY_LAB_MANIFEST,
@@ -117,6 +120,9 @@ export function ProjectBenchAndWorkControls({
   // Pin the editor to the chosen bench, even if another one is bound or
   // sorting changes. Never silently redirect a draft when its bench pauses.
   const activeBench = enabledBenches.find((bench) => bench.bench_id === selectedBenchId);
+  const hasBaseline = enabledBenches.some((bench) =>
+    bench.bench_id === PARITY_LAB_BENCH_ID && bench.manifest_version === PARITY_LAB_MANIFEST_VERSION,
+  );
   const kindOptions = activeBench ? manifestWorkKinds(activeBench) : [kind];
   const effectiveKind = kindOptions.includes(kind) ? kind : kindOptions[0];
 
@@ -161,12 +167,13 @@ export function ProjectBenchAndWorkControls({
     }
   };
 
-  const fillStarterTemplate = () => {
+  const fillStarterTemplate = (mode: 'manual' | 'automatic') => {
     setSelectedBenchId(PARITY_LAB_BENCH_ID);
     setWorkId(`probe-${Date.now().toString(36)}`);
     setKind(PARITY_LAB_DEFAULT_WORK.kind);
     setTitle(PARITY_LAB_DEFAULT_WORK.title);
-    setSpecText(JSON.stringify(PARITY_LAB_DEFAULT_WORK.spec, null, 2));
+    const spec = mode === 'manual' ? PARITY_LAB_DEFAULT_WORK.spec : PARITY_LAB_AUTO_SPEC;
+    setSpecText(JSON.stringify(spec, null, 2));
     setWorkError(null);
   };
 
@@ -190,9 +197,24 @@ export function ProjectBenchAndWorkControls({
       setWorkError('规格（spec）必须是合法的 JSON 对象。');
       return;
     }
-    if (typeof parsedSpec !== 'object' || parsedSpec === null || Array.isArray(parsedSpec)) {
+    if (!record(parsedSpec)) {
       setWorkError('规格（spec）顶层必须是 JSON 对象（{ ... }）。');
       return;
+    }
+    if (activeBench.bench_id === PARITY_LAB_BENCH_ID && hasBaseline) {
+      const mode = parsedSpec.runner_verification;
+      if (mode !== 'manual' && mode !== 'automatic') {
+        setWorkError('请在规格中明确指定 runner_verification 为 manual 或 automatic，也可使用上方模板。');
+        return;
+      }
+      if (mode === 'automatic' && !record(parsedSpec.runner_v1)) {
+        setWorkError('自动复算需要冻结的 runner_v1 对象，请补齐参数后再提交。');
+        return;
+      }
+      if (mode === 'manual' && parsedSpec.runner_v1 != null) {
+        setWorkError('人工复核不会执行 runner_v1。请移除该字段，或明确选择 automatic。');
+        return;
+      }
     }
     setCreating(true);
     setWorkError(null);
@@ -204,7 +226,7 @@ export function ProjectBenchAndWorkControls({
         manifest_version: activeBench.manifest_version,
         kind: effectiveKind,
         title: cleanTitle,
-        spec: parsedSpec as Record<string, unknown>,
+        spec: parsedSpec,
       });
       setWorkNotice(`已发布工单 ${created.work_id}（${created.bench_id} v${created.manifest_version}）。`);
       setWorkId('');
@@ -215,7 +237,12 @@ export function ProjectBenchAndWorkControls({
       setCreateOpen(false);
       onMutated();
     } catch (cause) {
-      setWorkError(errorMessage(cause));
+      const message = errorMessage(cause);
+      if (['runner_route_missing', 'runner_background_tasks_disabled', 'runner_auto_capability_missing'].includes(message)) {
+        setWorkError(`自动复算暂不可用（${message}）。草稿已保留，请联系管理员核对项目通道、后台任务和清单能力。`);
+      } else {
+        setWorkError(message);
+      }
     } finally {
       setCreating(false);
     }
@@ -282,10 +309,15 @@ export function ProjectBenchAndWorkControls({
         <form className="stack project-inline-form" data-gap="sm" onSubmit={submitWork}>
           <div className="cluster project-browser-row-head">
             <h3>发布新实验工单</h3>
-            {enabledBenches.some((bench) => bench.bench_id === PARITY_LAB_BENCH_ID) ? (
-              <button type="button" className="button button-small button-quiet" disabled={creating} onClick={fillStarterTemplate}>
-                填入 725 基线探针模板
-              </button>
+            {hasBaseline ? (
+              <div className="cluster">
+                <button type="button" className="button button-small button-quiet" disabled={creating} onClick={() => fillStarterTemplate('manual')}>
+                  填入 725 基线探针模板（人工复核）
+                </button>
+                <button type="button" className="button button-small button-quiet" disabled={creating} onClick={() => fillStarterTemplate('automatic')}>
+                  填入 725 自动复算模板
+                </button>
+              </div>
             ) : null}
           </div>
           {workError ? <p role="alert" className="notice">{workError}</p> : null}
@@ -348,6 +380,12 @@ export function ProjectBenchAndWorkControls({
           </div>
           <div className="field">
             <label className="field-label" htmlFor="work-create-spec">工单规格（JSON 对象）</label>
+            {activeBench?.bench_id === PARITY_LAB_BENCH_ID && hasBaseline ? (
+              <span className="field-hint">
+                在 runner_verification 中选择 manual（仅人工复核）或 automatic（按 runner_v1 复算，需项目通道）。
+                两种模式均需非作者复核。模板会替换当前草稿并生成新 ID。
+              </span>
+            ) : null}
             <textarea
               id="work-create-spec"
               disabled={creating}
@@ -1096,11 +1134,8 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
 /* --------------------- Parity-Lab Runner Quickstart --------------------- */
 
 export function ParityLabCliGuide({ projectId }: { projectId: string }) {
-  const origin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : SITE.fallbackInstallerOrigin;
-  const snippet = buildParityLabCliSnippet(origin, projectId);
+  const origin = safeInstallerOrigin(apiBase() || (typeof window !== 'undefined' ? window.location.origin : null));
+  const snippet = origin ? buildParityLabCliSnippet(origin, projectId) : null;
   return (
     <section className="card" aria-label="725 算力机接入速查">
       <details>
@@ -1111,10 +1146,14 @@ export function ParityLabCliGuide({ projectId }: { projectId: string }) {
           <p className="hint">
             725 计算在独立算力机上离线执行，仅通过具名成员 <code>pmt_</code> 令牌与本平台 HTTP 接口交换工单与交付，绝不直连数据库。
           </p>
-          <div className="cluster">
-            <CopyButton text={snippet} label="725 算力机接入命令" />
-          </div>
-          <pre className="project-json">{snippet}</pre>
+          {snippet ? (
+            <>
+              <div className="cluster">
+                <CopyButton text={snippet} label="725 算力机接入命令" />
+              </div>
+              <pre className="project-json">{snippet}</pre>
+            </>
+          ) : <p role="status">站点未提供有效 Host 地址，请联系维护者。</p>}
         </div>
       </details>
     </section>

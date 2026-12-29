@@ -74,6 +74,21 @@ describe('landing page', () => {
     expect(screen.getByText('近 5 分钟活跃')).toBeInTheDocument();
   });
 
+  it('places a decorative current-line layer behind the landing content', () => {
+    mockHost(anonymousHost());
+    renderAt('/');
+
+    const layer = document.querySelector('.home-flow');
+    expect(layer).toHaveAttribute('aria-hidden', 'true');
+    expect(layer?.querySelector('svg')).toHaveAttribute('focusable', 'false');
+    expect(layer?.querySelectorAll('.home-flow-rail')).toHaveLength(5);
+    expect(layer?.querySelectorAll('.home-flow-trace')).toHaveLength(5);
+    for (const path of layer?.querySelectorAll('.home-flow-trace') ?? []) {
+      expect(path).toHaveAttribute('pathLength', '1000');
+    }
+    expect(document.querySelector('.home-flow')?.parentElement).toHaveClass('home');
+  });
+
   it('builds per-platform install commands from the Host installer origin and copies them', async () => {
     mockHost(anonymousHost());
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -249,12 +264,21 @@ describe('landing page', () => {
 
 describe.each(['/', '/join'])('installer on %s', (path) => {
   it.each([
-    ['https://proofmesh.goldbach.tech', 'https://proofmesh.goldbach.tech/client/v3', false],
-    ['https://proofmesh.dwknowledge.cloud', 'https://proofmesh.dwknowledge.cloud/client/v3', true],
+    ['https://prod-new.example', 'https://prod-new.example/client/v3', false],
+    ['https://stage-new.example', 'https://stage-new.example/client/v3', true],
   ])('shows and copies the selected platform command for %s', async (host, scripts, expectDev) => {
     vi.stubEnv('VITE_API_BASE', host);
+    vi.stubEnv('VITE_PRODUCTION_ORIGIN', 'https://prod-new.example');
     vi.stubEnv('VITE_PROOFMESH_INSTALLER_CHANNEL', 'v3-dist');
-    const { calls } = mockHost(anonymousHost());
+    const { calls } = mockHost({
+      ...anonymousHost(),
+      'GET /api/web/bootstrap': {
+        body: {
+          github_enabled: true, github_device_pat: true, installer_origin: host,
+          installer_channel: expectDev ? 'dev' : 'stable',
+        },
+      },
+    });
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     renderAt(path);

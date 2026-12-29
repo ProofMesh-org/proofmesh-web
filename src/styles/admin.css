@@ -339,7 +339,8 @@
   background: var(--accent-text);
 }
 
-.admin-dot[data-cooldown='true'] {
+.admin-dot[data-cooldown='true'],
+.admin-dot[data-degraded='true'] {
   background: var(--pit);
 }
 
