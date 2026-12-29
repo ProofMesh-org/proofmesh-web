@@ -401,6 +401,17 @@ describe('workbench reads', () => {
     assert.equal((await get(baseUrl + '/work/missing', null)).status, 404);
   });
 
+  it('includes merged source for full planner reads and omits it from summaries', async () => {
+    const path = '/api/tasks/L-task-001';
+    const full = await get(path + '?include_proofs=1', 'dev-planner');
+    const summary = await get(path + '?include_proofs=0', 'dev-planner');
+    assert.equal(full.status, 200);
+    assert.equal(summary.status, 200);
+    assert.match(full.body.merged_source, /\S/);
+    assert.ok(!('merged_source' in summary.body));
+    assert.notEqual(full.headers.get('etag'), summary.headers.get('etag'));
+  });
+
   it('lists tasks and a task detail with server_time, nodes, notes envelope and proposals', async () => {
     const list = await get('/api/tasks');
     assert.equal(list.status, 200);
@@ -1214,7 +1225,8 @@ describe('v2 · deep proof tree fixture (upstream #69)', () => {
   });
 
   it('seeds a task whose tree is >= 6 deep with long statements and every node status', async () => {
-    const overview = (await api.get('/api/tasks/L-deep-tree-069')).body;
+    const fullPath = '/api/tasks/L-deep-tree-069?include_proofs=1';
+    const overview = (await api.get(fullPath)).body;
     const depths = nodeDepths(overview.nodes);
     assert.ok(Math.max(...depths.values()) >= 6);
     assert.equal(depths.get('deep-8'), 8);
@@ -1231,7 +1243,7 @@ describe('v2 · deep proof tree fixture (upstream #69)', () => {
     assert.ok(overview.nodes.every((node) => !node.parent_node_id || ids.has(node.parent_node_id)));
     assert.ok(overview.pending_proposals.length > 0 && ids.has(overview.pending_proposals[0].target_node_id));
     for (const key of ['server_time', 'frozen_statement', 'co_planners', 'catalogue_paused', 'paused_count', 'imports', 'merged_source', 'merge_error']) assert.ok(key in overview, `overview missing ${key}`);
-    assert.equal('merged_source' in (await api.get('/api/tasks/L-deep-tree-069', 'dev-prover')).body, false);
+    assert.equal('merged_source' in (await api.get(fullPath, 'dev-prover')).body, false);
     const row = (await api.get('/api/tasks')).body[0];
     assert.equal(row.task_id, 'L-deep-tree-069');
     assert.equal(row.counts.FAILED, 1);

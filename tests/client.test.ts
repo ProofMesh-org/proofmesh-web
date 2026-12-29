@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClient, ApiError, errorMessage } from '../src/api/client';
+import { reads } from '../src/api/endpoints';
 
 function respond(status: number, body: unknown, headers: Record<string, string> = {}) {
   return {
@@ -37,6 +38,27 @@ describe('ApiClient', () => {
     await expect(api.get('/api/tasks')).resolves.toEqual({ tasks: [] });
     const [, secondInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
     expect((secondInit.headers as Record<string, string>)['If-None-Match']).toBe('W/"v1"');
+  });
+
+  it('keeps full task proofs and summaries in separate ETag cache entries', async () => {
+    const full = { task_id: 'L-1', merged_source: 'example : True := trivial' };
+    const summary = { task_id: 'L-1' };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(respond(200, full, { ETag: 'W/"full"' }))
+      .mockResolvedValueOnce(respond(200, summary, { ETag: 'W/"summary"' }))
+      .mockResolvedValueOnce(respond(304, {}));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new ApiClient(() => '', undefined, () => '');
+
+    await reads.task(api, 'L-1');
+    await expect(reads.taskSummary(api, 'L-1')).resolves.toEqual(summary);
+    await expect(reads.task(api, 'L-1')).resolves.toEqual(full);
+
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init.headers['If-None-Match']])).toEqual([
+      ['/api/tasks/L-1?include_proofs=1', undefined],
+      ['/api/tasks/L-1?include_proofs=0', undefined],
+      ['/api/tasks/L-1?include_proofs=1', 'W/"full"'],
+    ]);
   });
 
   it('rejects a 2xx non-JSON response instead of treating HTML as data', async () => {
