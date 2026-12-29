@@ -769,8 +769,13 @@ export function CounterexampleModal({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!node || !evidence || busy) return;
-    if (!reviewNote.trim()) {
+    const note = reviewNote.trim();
+    if (!note) {
       setError('请填写复核说明（复算结果或驳回依据）');
+      return;
+    }
+    if (new TextEncoder().encode(note).length > 2048) {
+      setError('复核说明不能超过 2048 字节（UTF-8）');
       return;
     }
     setBusy(true);
@@ -779,7 +784,7 @@ export function CounterexampleModal({
       await commands.nodeCommand(client, taskId, node.node_id, 'review-count-counterexample', {
         failure_id: evidence.failure_id,
         decision,
-        review_note: reviewNote.trim(),
+        review_note: note,
       });
       toast.show(
         decision === 'confirm'

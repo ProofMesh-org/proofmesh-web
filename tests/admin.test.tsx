@@ -2498,6 +2498,7 @@ describe('Tab 5: GitHub team management', () => {
 describe('Tab 6: Goldbach sync & catalogue', () => {
   it.each([
     ['generic non-Goldbach core+admin-control Host', ['health', 'runtime', 'live', 'tiers', 'notices', 'tasks', 'metrics', 'mcp', 'planner', 'admin-control']],
+    ['legacy operational signals only', ['admin-control', 'sync-health', 'task-breaker', 'reflux-congestion']],
     ['missing capabilities manifest', undefined],
   ])('hides Goldbach tab and clamps ?tab=goldbach to overview on %s (X02 SEAM-04)', async (_label, capabilities) => {
     const { calls } = mockHost(
@@ -2531,7 +2532,7 @@ describe('Tab 6: Goldbach sync & catalogue', () => {
             github_username: 'ada-lovelace',
             github_bound: true,
             installer_origin: null,
-            capabilities: ['admin-control', 'sync-health'],
+            capabilities: ['admin-control', 'goldbach-admin'],
           },
         },
         '/api/admin/goldbach': {

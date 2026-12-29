@@ -16,7 +16,7 @@ React 19 + TypeScript + Vite，纯静态产物；所有数据来自 ProofMesh Ho
 | `/workbench`、`/workbench/:taskId` | 证明工作台：任务目录与创建、证明树（视觉缩进封顶 4 级，兼容深度 ≥ 8 树）、节点详检（按需读取节点详情与已验证证明片段、带乐观锁的数学指引、路由、派发、释租、重规划、反例复核）、合并证明、笔记与公告（Markdown/LaTeX 预览与未发布离开拦截）、提案与策略（含 `planner` 能力站点支持审批）、任务贡献、MCP 草稿验证（需 `verifiers` 能力，按节点保留草稿并支持 `claim_node` 一键认领） |
 | `/join`、`/join/form` | 接入指南：v3 一键安装向导、通过 v3 安装器和 GitHub 设备授权接入独立草稿 Verifier 节点（正式通道可选 Watchtower 自动更新）、官方社群与静态帮助/反馈入口 |
 | `/auth/github/account`、`/account`、`/account/tokens` | 个人中心（GitHub OAuth 落地 `#welcome` 与成员令牌双模式）：账号摘要、积分来源、个人访问令牌（`pmt_`）签发与吊销（`/account/tokens` 直达聚焦）、并行 Agent 控制与撤销 |
-| `/admin` | 管理员控制台（`?tab=overview\|access\|config\|verifiers\|github\|goldbach\|attribution`，具名管理员和 Host 管理令牌可见）：运维与维护模式、成员令牌治理、公告与乐观锁配置、验证节点运维（受 `verifiers` 能力门禁）、GitHub 团队角色管理与服务端分页搜索、Goldbach 同步目录（受 `goldbach` 能力门禁）、节点贡献归属查询与更正 |
+| `/admin` | 管理员控制台（`?tab=overview\|access\|config\|verifiers\|github\|goldbach\|attribution`，具名管理员和 Host 管理令牌可见）：运维与维护模式、成员令牌治理、公告与乐观锁配置、验证节点运维（受 `verifiers` 能力门禁）、GitHub 团队角色管理与服务端分页搜索、旧部署的 Goldbach 同步目录（需显式 `goldbach` 或 `goldbach-admin` 能力）、节点贡献归属查询与更正 |
 
 旧链接自动兼容：`/live`、`/status`、`/#live…` → `/monitor`；`/tasks`、`/tasks/:taskId`、`/#workbench…` → `/workbench`；`/#invite…` → `/join#invite…`；`/#admin` → `/admin`；其余未知路径回到首页。除首页外各业务页均按 `React.lazy` 分包懒加载。
 
@@ -43,7 +43,7 @@ npm run dev:all
 
 ### Mock Host
 
-`mock/server.mjs` 是有状态的内存实现，覆盖前端全部活跃 v4.2+ 端点（文件头注释列出全部环境开关），并对已退役旧端点返回 `404`/`405`；默认通过 `/api/web/bootstrap.capabilities` 发布当前能力清单（不含已退役的 `patrol` 与 `toolkit`）。
+`mock/server.mjs` 是有状态的内存实现，覆盖前端全部活跃 v4.2+ 端点（文件头注释列出全部环境开关），并对已退役旧端点返回 `404`/`405`；`/api/web/bootstrap` 与 `/api/runtime` 发布同一份能力清单。可用 `MOCK_PROFILE=core-read npm run dev:mock` 或 `MOCK_PROFILE=core npm run dev:mock` 复现精简部署。默认 `full` 同样禁用已退役的 Goldbach 管理接口。参见 [原生路由回归](REPORT.md)。
 
 | 凭据 | 身份 |
 | --- | --- |

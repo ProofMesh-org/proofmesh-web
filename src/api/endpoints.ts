@@ -33,6 +33,7 @@ import type {
   CreateProjectKnowledgeResult,
   CreateProjectWorkBody,
   CreateProjectWorkResult,
+  CreateCatalogueTaskBody,
   CreateTaskBody,
   DispatchQueue,
   GithubAccount,
@@ -373,7 +374,7 @@ export const commands = {
     api.post<{ revoked: number }>(paths.adminNoticesRevoke(), { notice_id: noticeId }),
   updateSetting: (api: Writer, body: UpdateSettingBody) => api.post<CommandResult>(paths.adminSettings(), body),
   githubAdmin: (api: Writer, body: GithubAdminBody) => api.post<CommandResult>(paths.adminGithub(), body),
-  createCatalogueTask: (api: Writer, body: CreateTaskBody) =>
+  createCatalogueTask: (api: Writer, body: CreateCatalogueTaskBody) =>
     api.post<TaskDetail>(paths.adminGoldbachCatalogue(), body),
   updateCataloguePolicy: (api: Writer, taskId: string, body: CataloguePolicyBody) =>
     api.post<TaskPolicyResult>(paths.adminGoldbachCataloguePolicy(taskId), body),
