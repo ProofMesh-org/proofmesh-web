@@ -1,11 +1,11 @@
 /* Node detail inspector panel shown beside (or below on mobile) the proof tree. */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { hasMcpCapability, hasPlannerCapability } from '@/api/config';
 import { useQuery } from '@/core/hooks';
 import { commands, reads } from '@/api/endpoints';
-import type { CountCounterexample, NodeRow, Solvability } from '@/api/types';
+import type { CountCounterexample, NodeDetail, NodeRow, Solvability } from '@/api/types';
 import { MarkdownBody } from '@/components/MarkdownPreview';
 import { Badge, CopyButton, LeanCode, Modal, useConfirm, useToast } from '@/components/ui';
 import { basePath } from '@/core/base';
@@ -115,6 +115,7 @@ export interface NodeInspectorProps {
   isPlannerNonOwner: boolean;
   onSelectNode: (nodeId: string) => void;
   onOpenDraft: (nodeId: string) => void;
+  onObserveNodeDetail?: (detail: NodeDetail) => void;
   onMutated: () => void;
 }
 
@@ -130,14 +131,33 @@ export function NodeInspector({
   isPlannerNonOwner,
   onSelectNode,
   onOpenDraft,
+  onObserveNodeDetail,
   onMutated,
 }: NodeInspectorProps) {
   const { client, authEpoch, bootstrap } = useSessionAccess();
   const hasPlanner = hasPlannerCapability(bootstrap);
   const hasMcp = hasMcpCapability(bootstrap);
   const selected = item?.node;
+  const lastObservedRef = useRef<{
+    taskId: string;
+    taskUpdatedAt: number;
+    nodeId: string;
+    version: number;
+    fromStatus: string;
+    toStatus: string;
+  } | null>(null);
+  const keyStatus =
+    selected &&
+    lastObservedRef.current &&
+    lastObservedRef.current.taskId === taskId &&
+    lastObservedRef.current.taskUpdatedAt === taskUpdatedAt &&
+    lastObservedRef.current.nodeId === selected.node_id &&
+    lastObservedRef.current.version === selected.version &&
+    lastObservedRef.current.toStatus === selected.status
+      ? lastObservedRef.current.fromStatus
+      : selected?.status;
   const detail = useQuery({
-    key: selected ? JSON.stringify([authEpoch, taskId, taskUpdatedAt, selected.node_id, selected.version, selected.status]) : null,
+    key: selected ? JSON.stringify([authEpoch, taskId, taskUpdatedAt, selected.node_id, selected.version, keyStatus]) : null,
     fetcher: async (signal) => {
       const current = await reads.taskNode(client, taskId, selected!.node_id, signal);
       if (current.task_id !== taskId || current.node_id !== selected!.node_id ||
@@ -196,6 +216,36 @@ export function NodeInspector({
     return () => window.clearInterval(timer);
   }, [hasActiveLease, clockOffsetMs, item?.node.node_id, item?.node.lease_expires_at]);
 
+  const current = detail.error ? null : detail.data;
+
+  useEffect(() => {
+    if (!selected || !current || !onObserveNodeDetail) return;
+    if (current.task_id !== taskId || current.node_id !== selected.node_id) return;
+    if (typeof selected.version === 'number' && current.version < selected.version) return;
+    const statusChanged = current.status !== selected.status;
+    const versionAdvanced = typeof selected.version === 'number' && current.version > selected.version;
+    const staleVerifyingLease =
+      current.status === 'VERIFYING' &&
+      Boolean(
+        selected.claimed_by != null ||
+          selected.lease_epoch != null ||
+          selected.lease_expires_at != null ||
+          selected.draft_lease_matches,
+      );
+    if (!statusChanged && !versionAdvanced && !staleVerifyingLease) return;
+    if (statusChanged) {
+      lastObservedRef.current = {
+        taskId,
+        taskUpdatedAt,
+        nodeId: current.node_id,
+        version: current.version,
+        fromStatus: keyStatus ?? selected.status,
+        toStatus: current.status,
+      };
+    }
+    onObserveNodeDetail(current);
+  }, [selected, current, onObserveNodeDetail, taskId, taskUpdatedAt, keyStatus]);
+
   if (!item) {
     return (
       <aside className="card wb-inspector" aria-label="节点详检">
@@ -205,11 +255,10 @@ export function NodeInspector({
   }
 
   const { depth, overflowDepth, hasFailures } = item;
-  const current = detail.error ? null : detail.data;
   const node = current ? {
     ...item.node,
     version: current.version,
-    // A formal submission can arrive between the path and detail reads.
+    // A formal submission or transition can arrive between summary/path and detail reads.
     status: current.status === 'VERIFYING' ? current.status : item.node.status,
     statement: current.statement ?? item.node.statement,
     depends_on: current.depends_on ?? item.node.depends_on,

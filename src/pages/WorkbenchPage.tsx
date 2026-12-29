@@ -130,7 +130,7 @@ export function WorkbenchPage() {
 
   const needsNodes = activeTab === 'notes' || activeTab === 'proposals' || activeTab === 'draft';
   const {
-    tasksQuery, taskQuery, waitingForNodes, nodeListError, showDirectory, openSwitcher, treeRevision, refreshOverview,
+    tasksQuery, taskQuery, waitingForNodes, nodeListError, showDirectory, openSwitcher, treeRevision, refreshOverview, observeNodeDetail,
   } = useWorkbenchReads(taskId, canLoadWorkbench, needsNodes);
   const tasks: TaskListItem[] = tasksQuery.data ?? [];
   const task = taskQuery.data?.task_id === taskId ? taskQuery.data : null;
@@ -482,6 +482,7 @@ export function WorkbenchPage() {
                         canVerifyDraft={canVerifyDraft}
                         isPlannerNonOwner={isPlannerNonOwner}
                         onOpenDraft={openDraftForNode}
+                        onObserveNodeDetail={observeNodeDetail}
                         onMutated={refreshAll}
                       />
                     )}

@@ -7,6 +7,7 @@ import { ConfirmProvider, ToastProvider } from '../src/components/ui';
 import { SessionProvider, writeStoredToken } from '../src/core/session';
 import { normalizeAgentQuotaSummary, verifyingQuotaMeta } from '../src/features/account/format';
 import {
+  applyObservedNodeDetail,
   formatNodeLeaseRemaining,
   isNodeClaimable,
   isNodeVerifying,
@@ -407,5 +408,248 @@ describe('Workbench VERIFYING non-claimability and expiry protection', () => {
       await screen.findByText(/该节点已提交正式证明并进入核验锁定，核验结束前不可认领或运行草稿验证/),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /认领此节点/ })).toBeNull();
+  });
+
+  it('propagates observed VERIFYING detail from NodeInspector to ProofTreeRow and DraftVerifyTab when summary was stale OPEN', async () => {
+    writeStoredToken('dev-planner');
+    const task: TaskDetail = {
+      task_id: 'L-stale-open',
+      module_name: 'Goldbach.StaleOpen',
+      owner_planner: 'octo',
+      status: 'ACTIVE',
+      priority: 10,
+      dispatch_enabled: true,
+      catalogue_paused: false,
+      tags: [],
+      verified_leaves: 0,
+      total_leaves: 1,
+      open_nodes: 1,
+      leased_nodes: 0,
+      verifying_nodes: 0,
+      needs_replan_nodes: 0,
+      paused_count: 0,
+      nodes: [
+        {
+          node_id: 'n-stale-open',
+          parent_node_id: null,
+          status: 'OPEN',
+          statement: 'lemma stale_open_leaf : True := trivial',
+          version: 1,
+          depends_on: [],
+        },
+      ],
+    };
+
+    const { calls } = mockHost({
+      'GET /api/web/bootstrap': {
+        body: {
+          github_enabled: false,
+          github_username: null,
+          github_bound: false,
+          installer_origin: null,
+          remote_verifier: true,
+          capabilities: ['mcp', 'planner'],
+        },
+      },
+      '/api/health': { body: { ok: true, role: 'planner', roles: ['planner', 'prover'], member_id: 'octo' } },
+      '/api/site-notices': { body: { notices: [] } },
+      '/api/tasks': { body: [task] },
+      '/api/tasks/L-stale-open?include_proofs=0': { body: task },
+      '/api/tasks/L-stale-open/nodes/n-stale-open': {
+        body: {
+          task_id: 'L-stale-open',
+          node_id: 'n-stale-open',
+          version: 1,
+          status: 'VERIFYING',
+          statement: 'lemma stale_open_leaf : True := trivial',
+          depends_on: [],
+          planner_guidance: '',
+          pause_reason: '',
+          pause_category: '',
+          imports: [],
+          verified_body: null,
+          verified_helpers: null,
+        },
+      },
+    });
+
+    renderWorkbench('/workbench/L-stale-open?node=n-stale-open');
+
+    const aside = await screen.findByRole('complementary', { name: '节点详检 n-stale-open' });
+    await within(aside).findByText(/原题保持锁定，核验结束前不可认领/);
+
+    // Tree row must reflect the observed VERIFYING state rather than stale OPEN.
+    const rowButton = (await screen.findByText('lemma stale_open_leaf : True := trivial')).closest('button')!;
+    expect(rowButton).toHaveTextContent('核验中');
+    expect(rowButton).not.toHaveTextContent('待认领');
+
+    // Switching to DraftVerifyTab must see the propagated VERIFYING lock and never offer claim_node.
+    fireEvent.click(screen.getByRole('tab', { name: /草稿验证/ }));
+    expect(
+      await screen.findByText(/该节点已提交正式证明并进入核验锁定，核验结束前不可认领或运行草稿验证/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /认领此节点/ })).toBeNull();
+    expect(calls.some((call) => call.path === '/mcp')).toBe(false);
+  });
+
+  it('propagates observed VERIFYING detail when summary had an owned expired LEASED node so DraftVerifyTab shows VERIFYING lock instead of expired lease', async () => {
+    writeStoredToken('dev-planner');
+    const stalePastSec = 1_700_000_000;
+    const task: TaskDetail = {
+      task_id: 'L-stale-leased',
+      module_name: 'Goldbach.StaleLeased',
+      owner_planner: 'octo',
+      status: 'ACTIVE',
+      priority: 10,
+      dispatch_enabled: true,
+      catalogue_paused: false,
+      tags: [],
+      verified_leaves: 0,
+      total_leaves: 1,
+      open_nodes: 0,
+      leased_nodes: 1,
+      verifying_nodes: 0,
+      needs_replan_nodes: 0,
+      paused_count: 0,
+      nodes: [
+        {
+          node_id: 'n-stale-leased',
+          parent_node_id: null,
+          status: 'LEASED',
+          statement: 'lemma stale_leased_leaf : True := trivial',
+          version: 2,
+          claimed_by: 'octo',
+          draft_lease_matches: true,
+          lease_epoch: 5,
+          lease_expires_at: stalePastSec,
+          depends_on: [],
+        },
+      ],
+    };
+
+    mockHost({
+      'GET /api/web/bootstrap': {
+        body: {
+          github_enabled: false,
+          github_username: null,
+          github_bound: false,
+          installer_origin: null,
+          remote_verifier: true,
+          capabilities: ['mcp', 'planner'],
+        },
+      },
+      '/api/health': { body: { ok: true, role: 'planner', roles: ['planner', 'prover'], member_id: 'octo' } },
+      '/api/site-notices': { body: { notices: [] } },
+      '/api/tasks': { body: [task] },
+      '/api/tasks/L-stale-leased?include_proofs=0': { body: task },
+      '/api/tasks/L-stale-leased/nodes/n-stale-leased': {
+        body: {
+          task_id: 'L-stale-leased',
+          node_id: 'n-stale-leased',
+          version: 2,
+          status: 'VERIFYING',
+          statement: 'lemma stale_leased_leaf : True := trivial',
+          depends_on: [],
+          planner_guidance: '',
+          pause_reason: '',
+          pause_category: '',
+          imports: [],
+          verified_body: null,
+          verified_helpers: null,
+        },
+      },
+    });
+
+    renderWorkbench('/workbench/L-stale-leased?node=n-stale-leased');
+
+    const aside = await screen.findByRole('complementary', { name: '节点详检 n-stale-leased' });
+    await within(aside).findByText(/原题保持锁定，核验结束前不可认领/);
+
+    const rowButton = (await screen.findByText('lemma stale_leased_leaf : True := trivial')).closest('button')!;
+    expect(rowButton).toHaveTextContent('核验中');
+    expect(rowButton).not.toHaveTextContent('认领：octo');
+
+    // Switching to DraftVerifyTab must display the VERIFYING lock and never an expired-lease message.
+    fireEvent.click(screen.getByRole('tab', { name: /草稿验证/ }));
+    expect(
+      await screen.findByText(/该节点已提交正式证明并进入核验锁定，核验结束前不可认领或运行草稿验证/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/租约已到期/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /认领此节点/ })).toBeNull();
+  });
+
+  it('applyObservedNodeDetail ignores older versions and preserves reference when unchanged', () => {
+    const base: TaskDetail = {
+      task_id: 'L-unit',
+      module_name: 'Unit',
+      owner_planner: 'octo',
+      status: 'ACTIVE',
+      priority: 10,
+      dispatch_enabled: true,
+      tags: [],
+      open_nodes: 0,
+      leased_nodes: 1,
+      verifying_nodes: 0,
+      nodes: [
+        {
+          node_id: 'n-1',
+          parent_node_id: null,
+          status: 'LEASED',
+          statement: 'theorem t : True := trivial',
+          version: 3,
+          claimed_by: 'octo',
+          lease_epoch: 2,
+          lease_expires_at: 1_700_000_000,
+          depends_on: [],
+        },
+      ],
+    };
+
+    const older = applyObservedNodeDetail(base, {
+      task_id: 'L-unit',
+      node_id: 'n-1',
+      version: 2,
+      status: 'VERIFYING',
+      planner_guidance: '',
+      pause_reason: '',
+      pause_category: '',
+      imports: [],
+      verified_body: null,
+      verified_helpers: null,
+    });
+    expect(older).toBe(base);
+
+    const updated = applyObservedNodeDetail(base, {
+      task_id: 'L-unit',
+      node_id: 'n-1',
+      version: 3,
+      status: 'VERIFYING',
+      planner_guidance: '',
+      pause_reason: '',
+      pause_category: '',
+      imports: [],
+      verified_body: null,
+      verified_helpers: null,
+    });
+    expect(updated).not.toBe(base);
+    expect(updated.nodes[0].status).toBe('VERIFYING');
+    expect(updated.nodes[0].claimed_by).toBeNull();
+    expect(updated.nodes[0].lease_expires_at).toBeNull();
+    expect(updated.leased_nodes).toBe(0);
+    expect(updated.verifying_nodes).toBe(1);
+
+    const idempotent = applyObservedNodeDetail(updated, {
+      task_id: 'L-unit',
+      node_id: 'n-1',
+      version: 3,
+      status: 'VERIFYING',
+      planner_guidance: '',
+      pause_reason: '',
+      pause_category: '',
+      imports: [],
+      verified_body: null,
+      verified_helpers: null,
+    });
+    expect(idempotent).toBe(updated);
   });
 });

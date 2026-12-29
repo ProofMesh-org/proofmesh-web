@@ -1,9 +1,10 @@
-import { useMemo, useReducer, useState } from 'react';
+import { useCallback, useMemo, useReducer, useRef, useState } from 'react';
 import { reads } from '@/api/endpoints';
 import type { TreeOverview } from '@/api/taskTree';
-import type { TaskDetail } from '@/api/types';
+import type { NodeDetail, TaskDetail } from '@/api/types';
 import { useQuery } from '@/core/hooks';
 import { useSessionAccess } from '@/core/session';
+import { applyObservedNodeDetail } from './utils';
 
 /** `nodes` is reserved for the complete editor list, never the current branch page. */
 type WorkbenchTask = TaskDetail & { tree?: TreeOverview };
@@ -67,9 +68,23 @@ export function useWorkbenchReads(taskId: string | undefined, enabled: boolean, 
     });
   }
 
+  const editorRef = useRef(editor);
+  editorRef.current = editor;
+
+  // Propagate a fresher node detail (e.g. a newly acquired VERIFYING lock) into the
+  // cached task summary so ProofTreeRow and DraftVerifyTab stay in sync across tabs.
+  const observeNodeDetail = useCallback((detail: NodeDetail) => {
+    const current = editorRef.current;
+    if (!current || current.task_id !== detail.task_id) return;
+    if (applyObservedNodeDetail(current, detail) === current) return;
+    summary.mutate((latest) =>
+      latest ? applyObservedNodeDetail(latest, detail) : (latest as unknown as TaskDetail),
+    );
+  }, [summary.mutate]);
+
   const taskQuery = { ...(paged ? overview : summary), data, refresh, mutate };
   return {
-    tasksQuery, taskQuery, treeRevision, refreshOverview: overview.refresh,
+    tasksQuery, taskQuery, treeRevision, refreshOverview: overview.refresh, observeNodeDetail,
     showDirectory, openSwitcher: () => setSwitcher(scope),
     waitingForNodes: paged && needsNodes && !editor,
     nodeListError: paged && needsNodes ? summary.error : null,

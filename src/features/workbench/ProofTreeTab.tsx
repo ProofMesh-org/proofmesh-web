@@ -1,7 +1,7 @@
 /* Sub-tab 1: Proof Tree with depth <= 4 visual indentation cap (#69) + side NodeInspector. */
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { TaskDetail } from '@/api/types';
+import type { NodeDetail, TaskDetail } from '@/api/types';
 import type { TreeFilter, TreeOverview } from '@/api/taskTree';
 import { formatInteger } from '@/core/format';
 import { NodeInspector } from './NodeInspector';
@@ -31,6 +31,7 @@ export interface ProofTreeTabProps {
   canVerifyDraft: boolean;
   isPlannerNonOwner: boolean;
   onOpenDraft: (nodeId: string) => void;
+  onObserveNodeDetail?: (detail: NodeDetail) => void;
   onMutated: () => void;
 }
 
@@ -44,6 +45,7 @@ export function ProofTreeTab({
   canVerifyDraft,
   isPlannerNonOwner,
   onOpenDraft,
+  onObserveNodeDetail,
   onMutated,
 }: ProofTreeTabProps) {
   const [requestedFilter, setFilter] = useState<TreeFilter>('ALL');
@@ -171,7 +173,7 @@ export function ProofTreeTab({
   const inspector = {
     taskId: task.task_id, taskUpdatedAt, serverTime: task.server_time,
     solvability: task.solvability, solvabilityTags: task.solvability_tags,
-    canManage, canVerifyDraft, isPlannerNonOwner, onSelectNode: select, onOpenDraft, onMutated,
+    canManage, canVerifyDraft, isPlannerNonOwner, onSelectNode: select, onOpenDraft, onObserveNodeDetail, onMutated,
   };
 
   return (
