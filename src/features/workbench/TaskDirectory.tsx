@@ -6,6 +6,7 @@ import { errorMessage } from '@/api/client';
 import type { TaskListItem } from '@/api/types';
 import { Badge, Pager, usePagination } from '@/components/ui';
 import { formatInteger } from '@/core/format';
+import { RewardQuoteBadge } from '@/components/PointsRewards';
 import { taskProgress, taskStatusMeta } from './utils';
 
 type StatusFilter =
@@ -316,6 +317,7 @@ export function TaskDirectory({
                         </Link>
                       </h2>
                       <div className="wb-task-badges">
+                        <RewardQuoteBadge quote={task.reward_quote} />
                         <Badge tone={meta.tone}>{meta.label}</Badge>
                         {task.catalogue_paused ? <Badge tone="pit">目录暂停</Badge> : null}
                         {dispatchOff ? <Badge tone="muted">已停派</Badge> : null}

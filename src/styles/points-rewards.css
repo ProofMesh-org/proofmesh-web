@@ -1,0 +1,37 @@
+.points-rewards {
+  border-inline-start: 4px solid #bc630d;
+  background: color-mix(in srgb, var(--surface-raised) 92%, #eeb454);
+}
+
+.points-rewards h2 {
+  margin-block: 0 0.8rem;
+}
+
+.points-rewards-rules {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.75rem 1rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.points-rewards-rules p {
+  margin: 0.25rem 0 0;
+}
+
+.points-quote {
+  display: inline-block;
+  border: 1px solid #b67e32;
+  border-radius: 0.4rem;
+  padding: 0.125rem 0.4rem;
+  font-size: 0.8rem;
+  color: #633407;
+  background: #fff0d6;
+}
+
+.points-quote-high {
+  border-color: #bf610c;
+  font-weight: 700;
+  background: #ffdb9f;
+}

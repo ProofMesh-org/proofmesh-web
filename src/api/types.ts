@@ -23,7 +23,32 @@ export type UnixSeconds = number;
 export type InstallerChannel = 'dev' | 'stable';
 
 /** `GET /api/runtime` — public deployment facts. */
+export type ScoringMode = 'legacy' | 'microservice';
+
+export interface RewardHighlight {
+  badge: string;
+  title: string;
+  summary: string;
+}
+
+export interface IncentivePolicy {
+  headline: string;
+  lock_window_hours: number;
+  highlights: RewardHighlight[];
+}
+
+export interface RewardQuote {
+  quoted_score: number;
+  reward_tier: 'HIGH_BOUNTY' | 'BOOSTED' | 'STANDARD';
+  reward_badge?: string;
+  quote_id: string;
+  locked_at: string;
+  expires_at: string;
+}
+
 export interface HostRuntime {
+  scoring_mode?: ScoringMode;
+  reward_highlights?: RewardHighlight[];
   service?: string;
   version?: string;
   api_mode?: string;
@@ -79,6 +104,8 @@ export interface ModelCatalog {
 
 /** Deployment facts, from `GET /api/web/bootstrap` or derived by `resolveBootstrap()`. */
 export interface BootstrapResponse {
+  scoring_mode?: ScoringMode;
+  reward_highlights?: RewardHighlight[];
   project_api?: 'v4' | 'legacy';
   capabilities?: string[];
   github_enabled: boolean;
@@ -348,6 +375,7 @@ export interface Solvability {
 
 /** `GET /api/tasks` row (also the shape of live `tasks_summary`, computed from nodes). */
 export interface TaskListItem {
+  reward_quote?: RewardQuote | null;
   task_id: string;
   module_name: string;
   owner_planner: string | null;
@@ -436,6 +464,7 @@ export type ModelTier = 'S' | 'A' | 'B' | 'C' | string;
 export type DispatchPauseCategory = 'MANUAL' | 'HARD_WALL' | 'DUPLICATE_LEMMA' | 'COMPUTE_WALL' | 'MISSING_IMPORT' | string;
 
 export interface NodeDetail {
+  reward_quote?: RewardQuote | null;
   /** Full fields provided by Hosts with paged trees. */
   statement?: string;
   depends_on?: string[];
@@ -452,6 +481,7 @@ export interface NodeDetail {
 }
 
 export interface NodeRow {
+  reward_quote?: RewardQuote | null;
   has_active_shared_children?: boolean;
   node_id: string;
   parent_node_id: string | null;
@@ -855,7 +885,12 @@ export interface RuntimeSettingValue {
   version?: number;
 }
 
-export type AdminSettingsResponse = Record<string, RuntimeSettingValue>;
+export interface AdminSettingsResponse {
+  [key: string]: unknown;
+  scoring_mode?: ScoringMode;
+  scoring_mode_version?: number;
+  points_service_configured?: boolean;
+}
 
 export interface GoldbachFocusValue {
   enabled: boolean;

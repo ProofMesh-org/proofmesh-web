@@ -44,6 +44,7 @@ import type {
   GoldbachPlan,
   HostHealth,
   HostRuntime,
+  IncentivePolicy,
   Json,
   Leaderboard,
   MaintenanceState,
@@ -101,6 +102,7 @@ export const paths = {
   /* deployment & identity */
   bootstrap: () => '/api/web/bootstrap',
   runtime: () => '/api/runtime',
+  incentivePolicy: () => '/api/rewards/incentive-policy',
   health: () => '/api/health',
 
   /* public & observability */
@@ -233,6 +235,7 @@ export const reads = {
   /* deployment & identity */
   bootstrap: (api: Reader) => api.get<Partial<BootstrapResponse>>(paths.bootstrap()),
   runtime: (api: Reader) => api.get<HostRuntime>(paths.runtime()),
+  incentivePolicy: (api: Reader, signal?: Signal) => api.get<IncentivePolicy>(paths.incentivePolicy(), { signal }),
   health: (api: Reader, signal?: Signal, timeoutMs?: number) =>
     api.get<HostHealth>(paths.health(), { signal, timeoutMs }),
   githubSession: (api: Reader) => api.get<GithubSession>(paths.githubSession(), { omitAuth: true }),

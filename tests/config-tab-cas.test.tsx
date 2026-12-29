@@ -78,6 +78,49 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it('hot-switches scoring with the server version and refreshes bootstrap after save', async () => {
+  let mode = 'legacy';
+  let version = 7;
+  const { calls } = mockHost(baseRoutes({
+    '/api/web/bootstrap': () => ({ body: { github_enabled: false, scoring_mode: mode } }),
+    '/api/admin/settings': () => ({
+      body: { scoring_mode: mode, scoring_mode_version: version, points_service_configured: true },
+    }),
+    'POST /api/admin/settings': (init) => {
+      const payload = JSON.parse(String(init?.body));
+      if (payload.expected !== version) return { status: 409 };
+      mode = payload.value;
+      version += 1;
+      return { body: { value: mode, version, scoring_mode: mode, scoring_mode_version: version } };
+    },
+  }));
+  renderConfigTab();
+  const input = await screen.findByRole('combobox', { name: '计分引擎模式' });
+  const card = within(input.closest('article')!);
+  expect(input).toHaveValue('legacy');
+  fireEvent.change(input, { target: { value: 'microservice' } });
+  fireEvent.click(card.getByRole('button', { name: '保存设置' }));
+  await card.findByText('v8');
+  fireEvent.change(input, { target: { value: 'legacy' } });
+  fireEvent.click(card.getByRole('button', { name: '保存设置' }));
+  await card.findByText('v9');
+  expect(calls.filter((call) => call.method === 'POST').map((call) => call.body)).toEqual([
+    { key: 'scoring_mode', expected: 7, value: 'microservice' },
+    { key: 'scoring_mode', expected: 8, value: 'legacy' },
+  ]);
+  expect(calls.filter((call) => call.path === '/api/web/bootstrap').length).toBeGreaterThan(1);
+  expect(screen.queryByText(/数据格式异常/)).not.toBeInTheDocument();
+});
+
+it('shows the active mode and prevents selecting an unconfigured points service', async () => {
+  mockHost(baseRoutes({
+    '/api/admin/settings': { body: { scoring_mode: 'legacy', scoring_mode_version: 0, points_service_configured: false } },
+  }));
+  renderConfigTab();
+  expect(await screen.findByRole('option', { name: 'Points 微服务动态激励' })).toBeDisabled();
+  expect(screen.getByText('Host 尚未配置积分微服务。')).toBeInTheDocument();
+});
+
 describe('ConfigTab optimistic concurrency (CAS) & reset draft preservation', () => {
   it('freezes expected while dirty across background settings refresh and triggers 409 instead of silently overwriting', async () => {
     let serverSetting = { value: 10, startup: 5, overridden: true, version: 1 };

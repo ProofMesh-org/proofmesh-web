@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { reads } from '@/api/endpoints';
 import type { TreeOverview } from '@/api/taskTree';
 import type { NodeDetail, TaskDetail } from '@/api/types';
@@ -41,6 +41,18 @@ export function useWorkbenchReads(taskId: string | undefined, enabled: boolean, 
   });
   // Re-counting the task after a local replan must not re-fetch sibling pages.
   const [treeRevision, bumpRevision] = useReducer((revision: number) => revision + 1, 0);
+  const scoringMode = bootstrap.scoring_mode ?? 'legacy';
+  const lastScoringMode = useRef(scoringMode);
+  useEffect(() => {
+    if (lastScoringMode.current === scoringMode) return;
+    lastScoringMode.current = scoringMode;
+    tasksQuery.refresh();
+    if (paged) {
+      bumpRevision();
+      overview.refresh();
+    }
+    if (!paged || needsNodes) summary.refresh();
+  }, [scoringMode, paged, needsNodes, tasksQuery.refresh, overview.refresh, summary.refresh]);
   const tree = overview.data;
   const editor = summary.data?.task_id === taskId ? summary.data : null;
   const data = useMemo<WorkbenchTask | null>(() => {

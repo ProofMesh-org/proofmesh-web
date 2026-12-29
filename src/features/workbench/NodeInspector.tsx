@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { hasMcpCapability, hasPlannerCapability } from '@/api/config';
 import { useQuery } from '@/core/hooks';
+import { RewardQuoteBadge } from '@/components/PointsRewards';
 import { commands, reads } from '@/api/endpoints';
 import type { CountCounterexample, NodeDetail, NodeRow, Solvability } from '@/api/types';
 import { MarkdownBody } from '@/components/MarkdownPreview';
@@ -342,6 +343,7 @@ export function NodeInspector({
           <div className="stack" data-gap="sm">
             <div className="cluster">
               <h2 className="wb-inspector-title wb-mono">{node.node_id}</h2>
+              <RewardQuoteBadge quote={current ? current.reward_quote : node.reward_quote} />
               <CopyButton text={node.node_id} label="节点 ID" />
             </div>
             <div className="cluster" style={{ gap: 6 }}>

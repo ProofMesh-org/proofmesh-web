@@ -1,5 +1,6 @@
 import { memo, type CSSProperties } from 'react';
 import { Badge } from '@/components/ui';
+import { RewardQuoteBadge } from '@/components/PointsRewards';
 import { nodeStatusMeta, statementFirstLine, type FlatTreeNode } from './utils';
 
 interface ProofTreeRowProps {
@@ -68,6 +69,7 @@ export const ProofTreeRow = memo(function ProofTreeRow({
               <span className="wb-depth-badge">L{depth}</span>
             ) : null}
             <Badge tone={status.tone}>{status.label}</Badge>
+            <RewardQuoteBadge quote={node.reward_quote} />
             {node.dispatch_paused ? <Badge tone="pit">暂停</Badge> : null}
             {node.min_tier ? <span className="wb-chip wb-mono">≥{node.min_tier}</span> : null}
             {node.preferred_tier ? (

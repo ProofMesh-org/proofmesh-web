@@ -15,6 +15,7 @@ import { LeaderboardTab } from '@/features/monitor/LeaderboardTab';
 import { ModelsTab } from '@/features/monitor/ModelsTab';
 import { OverviewTab, alertLabel, taskStatusCounts } from '@/features/monitor/OverviewTab';
 import { readTime } from '@/features/monitor/QueryTime';
+import { PointsRewardsPanel } from '@/components/PointsRewards';
 import { TasksTab } from '@/features/monitor/TasksTab';
 import { MONITOR_TABS, parseMonitorTab, type MonitorTab } from '@/features/monitor/types';
 import '@/styles/monitor-join.css';
@@ -90,6 +91,7 @@ export function MonitorPage() {
         </p>
       ) : null}
 
+      <PointsRewardsPanel />
       <div className="monitor-tabs">
         <SubTabs
           tabs={tabs}

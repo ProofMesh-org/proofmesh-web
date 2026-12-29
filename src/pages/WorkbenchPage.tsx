@@ -19,6 +19,7 @@ import { Badge, CopyButton, SubTabs, TabFallback, subTabPanelProps, type SubTab 
 import { formatClock, formatInteger } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { useSessionAccess } from '@/core/session';
+import { PointsRewardsPanel, RewardQuoteBadge } from '@/components/PointsRewards';
 import { CreateTaskModal } from '@/features/workbench/CreateTaskModal';
 import type { PolicySaveToken } from '@/features/workbench/ProposalsPolicyTab';
 import { TaskContext } from '@/features/workbench/TaskContext';
@@ -331,6 +332,7 @@ export function WorkbenchPage() {
 
   return (
     <div className="workbench stack">
+      <PointsRewardsPanel />
       {!taskId ? (
         <TaskDirectory
           tasks={tasks}
@@ -578,6 +580,7 @@ function TaskHeroCard({ task }: { task: TaskDetail & { tree?: TreeOverview } }) 
             <span className="wb-mono wb-task-id">{task.task_id}</span>
             <CopyButton text={task.task_id} label="任务 ID" />
             <Badge tone={status.tone}>{status.label}</Badge>
+            <RewardQuoteBadge quote={task.reward_quote ?? task.tree?.root?.reward_quote} />
             {task.catalogue_paused ? <Badge tone="pit">目录暂停</Badge> : null}
             {dispatchOff ? <Badge tone="muted">已停派</Badge> : null}
             <Badge tone="muted">优先级 {task.priority}</Badge>

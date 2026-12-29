@@ -261,6 +261,8 @@ export async function resolveBootstrap(client: ApiClient, useInjected = true): P
       ? { installer_channel: installerChannel }
       : {}),
     version: runtime?.version,
+    scoring_mode: runtime?.scoring_mode,
+    reward_highlights: runtime?.reward_highlights,
     ...(caps ? { capabilities: caps } : {}),
     ...(caps?.includes('projects') ? { project_api: 'v4' as const } : {}),
     remote_verifier: runtime?.verifier_mode === 'remote',
@@ -340,19 +342,30 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const bootstrapSequence = useRef(0);
+  const scoringSequence = useRef(0);
   const previousBootstrap = useRef(bootstrap);
-  const loadBootstrap = useCallback(async (initial: boolean) => {
-    const sequence = ++bootstrapSequence.current;
+  const loadBootstrap = useCallback(async (initial: boolean, scoringOnly = false) => {
+    const sequence = scoringOnly ? bootstrapSequence.current : ++bootstrapSequence.current;
+    const scoringCheck = scoringOnly ? ++scoringSequence.current : 0;
     const invalidationSeq = sessionInvalidationSeqRef.current;
     try {
       const resolved = await resolveBootstrap(client, initial);
-      if (sequence !== bootstrapSequence.current) return;
+      if (sequence !== bootstrapSequence.current || (scoringOnly && scoringCheck !== scoringSequence.current)) return;
       const invalidatedDuringLoad = invalidationSeq !== sessionInvalidationSeqRef.current;
       if (invalidatedDuringLoad && !initial) return;
       const effective = invalidatedDuringLoad
         ? { ...resolved, github_bound: false, github_username: null }
         : resolved;
       const previous = previousBootstrap.current;
+      if (scoringOnly) {
+        const mode = effective.scoring_mode;
+        if ((mode !== 'legacy' && mode !== 'microservice') || mode === previous.scoring_mode) return;
+        const scoring = { ...previous, scoring_mode: mode, reward_highlights: effective.reward_highlights };
+        previousBootstrap.current = scoring;
+        client.invalidate();
+        setBootstrap(scoring);
+        return;
+      }
       previousBootstrap.current = effective;
       const clearsToken = Boolean(effective.github_bound && tokenRef.current);
       const changed = previous.github_username !== effective.github_username
@@ -376,7 +389,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       setBootstrap(effective);
     } finally {
-      if (sequence === bootstrapSequence.current) setBootstrapReady(true);
+      if (!scoringOnly && sequence === bootstrapSequence.current) setBootstrapReady(true);
     }
   }, [client]);
 
@@ -386,6 +399,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [loadBootstrap]);
 
   const refreshBootstrap = useCallback(() => loadBootstrap(false), [loadBootstrap]);
+
+  const supportsScoringMode = bootstrap.scoring_mode === 'legacy' || bootstrap.scoring_mode === 'microservice';
+  useEffect(() => {
+    if (!supportsScoringMode) return;
+    const syncScoringMode = () => {
+      if (!document.hidden) void loadBootstrap(false, true).catch(() => { /* Retry on the next poll. */ });
+    };
+    const interval = window.setInterval(syncScoringMode, POLL_INTERVAL_MS);
+    document.addEventListener('visibilitychange', syncScoringMode);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', syncScoringMode);
+    };
+  }, [loadBootstrap, supportsScoringMode]);
 
   const setToken = useCallback(
     (value: string) => {
