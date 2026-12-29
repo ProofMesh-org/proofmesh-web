@@ -26,9 +26,10 @@ export interface FlatTreeNode {
   node: NodeRow;
   hasFailures: boolean | null;
   depth: number;
+  depthLowerBound?: boolean;
   visualDepth: number;
   overflowDepth: number;
-  childCount: number;
+  childCount?: number;
   hasChildren: boolean;
 }
 

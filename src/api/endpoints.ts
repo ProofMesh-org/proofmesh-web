@@ -8,6 +8,7 @@
 
 import { apiBase } from './config';
 import type { LiveSnapshot } from './live';
+import type { TreeOverview, TreePage, TreePath, TreeScope } from './taskTree';
 import type {
   AdminNodeDetail,
   AdminOverview,
@@ -175,6 +176,11 @@ export const paths = {
   taskCredits: (taskId: string) => `${paths.task(taskId)}/credits`,
   taskNotes: (taskId: string) => `${paths.task(taskId)}/notes`,
   taskNode: (taskId: string, nodeId: string) => `${paths.task(taskId)}/nodes/${enc(nodeId)}`,
+  taskTree: (taskId: string, context?: boolean) =>
+    withQuery(`${paths.task(taskId)}/tree`, { include_context: context ? 1 : undefined }),
+  taskNodes: (taskId: string, scope: TreeScope, after?: string) =>
+    withQuery(`${paths.task(taskId)}/nodes`, { ...scope, limit: 50, after }),
+  taskNodePath: (taskId: string, nodeId: string) => `${paths.taskNode(taskId, nodeId)}/path?limit=50`,
   taskNodeAction: (taskId: string, nodeId: string, action: NodeAction) =>
     `${paths.taskNode(taskId, nodeId)}/${action}`,
   taskProposalReview: (taskId: string, proposalId: string) =>
@@ -287,6 +293,13 @@ export const reads = {
     api.get<TaskNotesResponse>(paths.taskNotes(taskId), { signal }),
   taskProposals: (api: Reader, taskId: string, status?: string, signal?: Signal) =>
     api.get<TaskProposalsResponse>(paths.taskProposals(taskId, status), { signal }),
+
+  taskTree: (api: Reader, taskId: string, signal: Signal, context = false) =>
+    api.get<TreeOverview>(paths.taskTree(taskId, context), { signal, noCache: true }),
+  taskNodes: (api: Reader, taskId: string, scope: TreeScope, after: string | undefined, signal: Signal) =>
+    api.get<TreePage>(paths.taskNodes(taskId, scope, after), { signal, noCache: true }),
+  taskNodePath: (api: Reader, taskId: string, nodeId: string, signal: Signal) =>
+    api.get<TreePath>(paths.taskNodePath(taskId, nodeId), { signal, noCache: true }),
 
   /* admin console */
   githubMembers: (api: Writer, query: string, offset: number, github_id?: number, signal?: Signal) =>

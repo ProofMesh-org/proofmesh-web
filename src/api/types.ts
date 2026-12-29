@@ -93,6 +93,8 @@ export interface BootstrapResponse {
   remote_verifier?: boolean;
   /** Anonymous visitors may open the task workbench read-only. */
   tokenless_workbench?: boolean;
+  /** Only an explicit true enables paged task reads. */
+  task_tree_pages?: boolean;
   metacognition?: boolean;
   /** True when the Host is actively rejecting reads with 503 `host_maintenance`. */
   maintenance?: boolean;
@@ -409,6 +411,9 @@ export type ModelTier = 'S' | 'A' | 'B' | 'C' | string;
 export type DispatchPauseCategory = 'MANUAL' | 'HARD_WALL' | 'DUPLICATE_LEMMA' | 'COMPUTE_WALL' | 'MISSING_IMPORT' | string;
 
 export interface NodeDetail {
+  /** Full fields provided by Hosts with paged trees. */
+  statement?: string;
+  depends_on?: string[];
   task_id: string;
   node_id: string;
   version: number;

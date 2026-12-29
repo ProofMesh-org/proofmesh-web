@@ -76,6 +76,9 @@ export function NodeInspector({
       const current = await reads.taskNode(client, taskId, selected!.node_id, signal);
       if (current.task_id !== taskId || current.node_id !== selected!.node_id ||
           current.version !== selected!.version || !Number.isInteger(current.version) ||
+          current.status === 'PRUNED' ||
+          (bootstrap.task_tree_pages === true && (typeof current.statement !== 'string' ||
+            !Array.isArray(current.depends_on) || !current.depends_on.every((id) => typeof id === 'string'))) ||
           typeof current.planner_guidance !== 'string' ||
           !Array.isArray(current.imports) || !current.imports.every((name) => typeof name === 'string') ||
           (current.verified_body != null && typeof current.verified_body !== 'string') ||
@@ -127,7 +130,13 @@ export function NodeInspector({
 
   const { depth, overflowDepth, hasFailures } = item;
   const current = detail.error ? null : detail.data;
-  const node = current ? { ...item.node, pause_reason: current.pause_reason, pause_category: current.pause_category } : item.node;
+  const node = current ? {
+    ...item.node,
+    statement: current.statement ?? item.node.statement,
+    depends_on: current.depends_on ?? item.node.depends_on,
+    pause_reason: current.pause_reason,
+    pause_category: current.pause_category,
+  } : item.node;
   const status = nodeStatusMeta(node.status);
   const cache = currentFailureRecords(node, node.negative_cache);
   const counterexamples = currentFailureRecords(node, node.count_counterexamples);
@@ -195,8 +204,8 @@ export function NodeInspector({
                 </Badge>
               ) : null}
               <Badge tone="muted">
-                L{depth}
-                {overflowDepth > 0 ? ` (+${overflowDepth})` : ''}
+                L{item.depthLowerBound ? '≥' : ''}{depth}
+                {!item.depthLowerBound && overflowDepth > 0 ? ` (+${overflowDepth})` : ''}
               </Badge>
               {typeof node.version === 'number' ? <Badge tone="muted">v{node.version}</Badge> : null}
             </div>
@@ -416,7 +425,11 @@ export function NodeInspector({
 
         {/* Frozen statement */}
         <section className="wb-section" aria-label="节点命题">
-          <LeanCode code={node.statement || ''} title={`${node.node_id} · 冻结命题`} maxHeight={260} />
+          {bootstrap.task_tree_pages === true && !current ? (
+            <p className="hint">{detail.error ? '未读取完整命题' : '正在读取完整命题…'}</p>
+          ) : (
+            <LeanCode code={node.statement || ''} title={`${node.node_id} · 冻结命题`} maxHeight={260} />
+          )}
         </section>
 
         {verified && (fragment ? (

@@ -1,28 +1,15 @@
 /* Sub-tab 1: Proof Tree with depth <= 4 visual indentation cap (#69) + side NodeInspector. */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { TaskDetail } from '@/api/types';
-import { Badge } from '@/components/ui';
+import type { TreeFilter, TreeOverview } from '@/api/taskTree';
 import { formatInteger } from '@/core/format';
 import { NodeInspector } from './NodeInspector';
-import {
-  buildFlatTree,
-  nodeStatusMeta,
-  statementFirstLine,
-  type FlatTreeNode,
-} from './utils';
+import { PagedProofTree } from './PagedProofTree';
+import { ProofTreeRow } from './ProofTreeRow';
+import { buildFlatTree, type FlatTreeNode } from './utils';
 
-type NodeFilter =
-  | 'ALL'
-  | 'OPEN'
-  | 'LEASED'
-  | 'VERIFIED'
-  | 'DECOMPOSED'
-  | 'NEEDS_REPLAN'
-  | 'PAUSED'
-  | 'FAILED_HISTORY';
-
-const NODE_FILTERS: Array<{ id: NodeFilter; label: string }> = [
+const NODE_FILTERS: Array<{ id: TreeFilter; label: string }> = [
   { id: 'ALL', label: '全部' },
   { id: 'OPEN', label: 'OPEN' },
   { id: 'LEASED', label: 'LEASED' },
@@ -34,8 +21,9 @@ const NODE_FILTERS: Array<{ id: NodeFilter; label: string }> = [
 ];
 
 export interface ProofTreeTabProps {
-  task: TaskDetail;
+  task: TaskDetail | TreeOverview;
   taskUpdatedAt: number;
+  refreshOverview: () => void;
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string) => void;
   canManage: boolean;
@@ -48,6 +36,7 @@ export interface ProofTreeTabProps {
 export function ProofTreeTab({
   task,
   taskUpdatedAt,
+  refreshOverview,
   selectedNodeId,
   onSelectNode,
   canManage,
@@ -56,15 +45,18 @@ export function ProofTreeTab({
   onOpenDraft,
   onMutated,
 }: ProofTreeTabProps) {
-  const [requestedFilter, setFilter] = useState<NodeFilter>('ALL');
+  const [requestedFilter, setFilter] = useState<TreeFilter>('ALL');
   const [query, setQuery] = useState('');
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
 
-  const flatNodes = useMemo(() => buildFlatTree(task.nodes ?? []), [task.nodes]);
+  const tree = 'nodes' in task ? null : task;
+  const nodes = 'nodes' in task ? task.nodes : null;
+  const flatNodes = useMemo(() => nodes ? buildFlatTree(nodes) : [], [nodes]);
 
   const { counts, missingHistory } = useMemo(() => {
+    if (tree) return { counts: tree.counts, missingHistory: tree.counts.FAILED_HISTORY == null ? 1 : 0 };
     let missingHistory = 0;
-    const counts: Record<NodeFilter, number> = {
+    const counts: Record<TreeFilter, number> = {
       ALL: flatNodes.length,
       OPEN: 0,
       LEASED: 0,
@@ -85,7 +77,7 @@ export function ProofTreeTab({
       else if (hasFailures) counts.FAILED_HISTORY += 1;
     }
     return { counts, missingHistory };
-  }, [flatNodes]);
+  }, [flatNodes, tree]);
 
   // A refresh can replace a complete overview with an older or partial one.
   const filter = requestedFilter === 'FAILED_HISTORY' && missingHistory > 0 ? 'ALL' : requestedFilter;
@@ -158,9 +150,25 @@ export function ProofTreeTab({
 
   const maxDepth = useMemo(() => flatNodes.reduce((max, item) => Math.max(max, item.depth), 0), [flatNodes]);
 
+  const clearFilters = () => {
+    setFilter('ALL');
+    setQuery('');
+  };
+  // The router replaces its search-param setter on every selection. Use
+  // the latest committed handler without invalidating all other rows.
+  const selectRef = useRef(onSelectNode);
+  useLayoutEffect(() => { selectRef.current = onSelectNode; }, [onSelectNode]);
+  const select = useCallback((id: string) => selectRef.current(id), []);
+
+  const inspector = {
+    taskId: task.task_id, taskUpdatedAt, serverTime: task.server_time,
+    solvability: task.solvability, solvabilityTags: task.solvability_tags,
+    canManage, canVerifyDraft, isPlannerNonOwner, onSelectNode: select, onOpenDraft, onMutated,
+  };
+
   return (
     <div className="stack">
-      {selectedNodeId && !selectedItem && (
+      {!tree && selectedNodeId && !selectedItem && (
         <p role="status" className="notice">当前证明树中找不到节点 {selectedNodeId}，请核对节点 ID 或刷新任务。</p>
       )}
       <section className="card wb-toolbar-card" aria-label="证明树筛选">
@@ -171,16 +179,21 @@ export function ProofTreeTab({
               className="input wb-search-input"
               placeholder="按节点 ID、命题片段、认领者或指引搜索…"
               aria-label="搜索证明节点"
+              maxLength={tree ? 256 : undefined}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
             <div className="cluster">
               <span className="hint wb-mono">
-                {filteringActive
+                {tree ? `全题 ${formatInteger(counts.ALL)} 节点` : filteringActive
                   ? `显示 ${formatInteger(visibleNodes.length)} / ${formatInteger(flatNodes.length)} 节点`
                   : `共 ${formatInteger(flatNodes.length)} 节点 · 最大深度 L${maxDepth}`}
               </span>
-              {parentIds.length > 0 ? (
+              {tree && filteringActive ? (
+                <button type="button" className="button button-small button-quiet" onClick={clearFilters}>
+                  清除筛选
+                </button>
+              ) : parentIds.length > 0 ? (
                 <button
                   type="button"
                   className="button button-small button-quiet"
@@ -205,7 +218,7 @@ export function ProofTreeTab({
                 <span>{item.label}</span>
                 <span className="wb-pill-count">
                   {item.id === 'FAILED_HISTORY' && missingHistory > 0
-                    ? missingHistory === flatNodes.length ? '未提供' : '部分未提供'
+                    ? tree || missingHistory === flatNodes.length ? '未提供' : '部分未提供'
                     : formatInteger(counts[item.id])}
                 </span>
               </button>
@@ -214,52 +227,48 @@ export function ProofTreeTab({
         </div>
       </section>
 
-      <div className="wb-tree-layout">
-        <section className="card wb-tree-panel" aria-label="证明树列表">
-          {visibleNodes.length === 0 ? (
-            <div className="empty">
-              <p>{filteringActive ? '没有匹配当前筛选条件的节点' : '该任务暂无证明节点'}</p>
-              {filteringActive ? (
-                <button
-                  type="button"
-                  className="button button-small button-quiet"
-                  onClick={() => {
-                    setFilter('ALL');
-                    setQuery('');
-                  }}
-                >
-                  清除筛选
-                </button>
-              ) : null}
-            </div>
-          ) : (
-            <ProofTreeList
-              items={visibleNodes}
-              selected={selectedItem}
-              collapsed={collapsed}
-              filteringActive={filteringActive}
-              toggleCollapse={toggleCollapse}
-              onSelectNode={onSelectNode}
-            />
-          )}
-        </section>
-
-        <NodeInspector
-          key={selectedItem?.node.node_id}
-          taskUpdatedAt={taskUpdatedAt}
-          taskId={task.task_id}
-          item={selectedItem}
-          serverTime={task.server_time}
-          solvability={task.solvability}
-          solvabilityTags={task.solvability_tags}
-          canManage={canManage}
-          canVerifyDraft={canVerifyDraft}
-          isPlannerNonOwner={isPlannerNonOwner}
-          onSelectNode={onSelectNode}
-          onOpenDraft={onOpenDraft}
-          onMutated={onMutated}
+      {tree ? (
+        <PagedProofTree
+          root={tree.root}
+          total={tree.counts.ALL}
+          query={query.trim()}
+          filter={filter}
+          clearFilters={clearFilters}
+          refreshOverview={refreshOverview}
+          selectedNodeId={selectedNodeId}
+          inspector={inspector}
         />
-      </div>
+      ) : (
+        <div className="wb-tree-layout">
+          <section className="card wb-tree-panel" aria-label="证明树列表">
+            {visibleNodes.length === 0 ? (
+              <div className="empty">
+                <p>{filteringActive ? '没有匹配当前筛选条件的节点' : '该任务暂无证明节点'}</p>
+                {filteringActive ? (
+                  <button
+                    type="button"
+                    className="button button-small button-quiet"
+                    onClick={clearFilters}
+                  >
+                    清除筛选
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <ProofTreeList
+                items={visibleNodes}
+                selected={selectedItem}
+                collapsed={collapsed}
+                filteringActive={filteringActive}
+                toggleCollapse={toggleCollapse}
+                onSelectNode={select}
+              />
+            )}
+          </section>
+
+          <NodeInspector key={selectedItem?.node.node_id} item={selectedItem} {...inspector} />
+        </div>
+      )}
     </div>
   );
 }
@@ -276,12 +285,6 @@ interface ProofTreeListProps {
 const ProofTreeList = memo(function ProofTreeList({
   items, selected, collapsed, filteringActive, toggleCollapse, onSelectNode,
 }: ProofTreeListProps) {
-  // The router replaces its search-param setter on every selection. Use
-  // the latest committed handler without invalidating all other rows.
-  const selectRef = useRef(onSelectNode);
-  useLayoutEffect(() => { selectRef.current = onSelectNode; }, [onSelectNode]);
-  const select = useCallback((id: string) => selectRef.current(id), []);
-
   return (
     <ul className="wb-tree-list" role="list">
       {items.map((item) => (
@@ -291,93 +294,9 @@ const ProofTreeList = memo(function ProofTreeList({
           selected={selected === item}
           expanded={item.hasChildren && !filteringActive ? !collapsed.has(item.node.node_id) : undefined}
           toggleCollapse={toggleCollapse}
-          onSelectNode={select}
+          onSelectNode={onSelectNode}
         />
       ))}
     </ul>
-  );
-});
-
-interface ProofTreeRowProps {
-  item: FlatTreeNode;
-  selected: boolean;
-  expanded?: boolean;
-  toggleCollapse: (nodeId: string) => void;
-  onSelectNode: (nodeId: string) => void;
-}
-
-const ProofTreeRow = memo(function ProofTreeRow({
-  item, selected, expanded, toggleCollapse, onSelectNode,
-}: ProofTreeRowProps) {
-  const { node, depth, visualDepth, overflowDepth } = item;
-  const status = nodeStatusMeta(node.status);
-
-  return (
-    <li
-      className="wb-tree-row"
-      data-depth={depth}
-      data-visual-depth={visualDepth}
-      data-selected={selected ? 'true' : undefined}
-      style={{ '--tree-indent': visualDepth } as CSSProperties}
-    >
-      <div className="wb-tree-item">
-        {expanded !== undefined ? (
-          <button
-            type="button"
-            className="wb-tree-caret"
-            aria-expanded={expanded}
-            aria-label={`${expanded ? '折叠' : '展开'} ${node.node_id} 的子节点`}
-            onClick={() => toggleCollapse(node.node_id)}
-          >
-            {expanded ? '▾' : '▸'}
-          </button>
-        ) : (
-          <span className="wb-tree-caret-spacer" aria-hidden="true">
-            {depth > 0 ? '·' : ''}
-          </span>
-        )}
-
-        <button
-          type="button"
-          className="wb-tree-select"
-          aria-current={selected ? 'true' : undefined}
-          onClick={() => onSelectNode(node.node_id)}
-        >
-          <div className="wb-tree-head">
-            <span className="wb-mono wb-node-id">{node.node_id}</span>
-            {overflowDepth > 0 ? (
-              <span
-                className="wb-depth-badge"
-                data-overflow="true"
-                title={`实际层级 L${depth}（超出第 4 级视觉缩进 +${overflowDepth}）`}
-              >
-                <span aria-hidden="true">L{depth} +{overflowDepth}</span>
-                <span className="sr-only">第 {depth} 级，超出缩进上限 {overflowDepth} 级</span>
-              </span>
-            ) : depth > 0 ? (
-              <span className="wb-depth-badge">L{depth}</span>
-            ) : null}
-            <Badge tone={status.tone}>{status.label}</Badge>
-            {node.dispatch_paused ? <Badge tone="pit">暂停</Badge> : null}
-            {node.min_tier ? <span className="wb-chip wb-mono">≥{node.min_tier}</span> : null}
-            {node.preferred_tier ? (
-              <span className="wb-chip wb-mono">优{node.preferred_tier}</span>
-            ) : null}
-            {item.hasFailures ? <Badge tone="muted">有失败记录</Badge> : null}
-          </div>
-          <p className="wb-tree-preview wb-mono">{statementFirstLine(node.statement || '')}</p>
-          {(node.claimed_by || node.planner_guidance) ? (
-            <div className="wb-tree-foot">
-              {node.claimed_by ? (
-                <span className="wb-tree-meta">认领：{node.claimed_by}</span>
-              ) : null}
-              {node.planner_guidance ? (
-                <span className="wb-tree-meta wb-tree-meta-accent">含权威指引</span>
-              ) : null}
-            </div>
-          ) : null}
-        </button>
-      </div>
-    </li>
   );
 });
