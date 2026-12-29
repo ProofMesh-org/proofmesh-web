@@ -199,7 +199,7 @@ describe('routes', () => {
     expect(document.activeElement).toBe(document.getElementById('content'));
   });
 
-  it('shows 管理 back in the original main-navigation position only for admins', async () => {
+  it('keeps the admin navigation free of retired bench routes even when the host advertises them', async () => {
     mockHost({
       'GET /api/web/bootstrap': {
         body: {
@@ -207,6 +207,7 @@ describe('routes', () => {
           github_username: 'ada_gh',
           github_bound: true,
           version: '3.0.0',
+          capabilities: ['admin-control', 'goldbach', 'patrol', 'parity-lab', 'projects'],
         },
       },
       '/api/health': { body: { ok: true, role: 'admin', roles: ['admin', 'planner'], member_id: 'ada' } },
@@ -236,6 +237,10 @@ describe('routes', () => {
       '文档',
       '管理',
     ]);
+    for (const link of within(nav).getAllByRole('link')) {
+      expect(link.getAttribute('href')).not.toMatch(/patrol|parity[-_]lab/i);
+      expect(link).not.toHaveAccessibleName(/巡查|巡逻|patrol|parity[- ]lab/i);
+    }
     expect(adminLink).toHaveAttribute('aria-current', 'page');
   });
 

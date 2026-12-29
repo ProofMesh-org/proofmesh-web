@@ -2498,6 +2498,7 @@ describe('Tab 5: GitHub team management', () => {
 describe('Tab 6: Goldbach sync & catalogue', () => {
   it.each([
     ['generic non-Goldbach core+admin-control Host', ['health', 'runtime', 'live', 'tiers', 'notices', 'tasks', 'metrics', 'mcp', 'planner', 'admin-control']],
+    ['sync health without admin control', ['tasks', 'planner', 'sync-health']],
     ['missing capabilities manifest', undefined],
   ])('hides Goldbach tab and clamps ?tab=goldbach to overview on %s (X02 SEAM-04)', async (_label, capabilities) => {
     const { calls } = mockHost(

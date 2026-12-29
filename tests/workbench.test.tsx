@@ -2080,14 +2080,15 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     expect(screen.getByText('站点暂不支持审批')).toBeVisible();
   });
 
-  it('gates catalogue_paused on hasGoldbachAdmin(bootstrap) rather than generic planner/admin-control (X02 SEAM-04)', async () => {
+  it('only offers catalogue pause on enabled hosts and sends the selected policy', async () => {
     writeStoredToken('tok-admin');
     const goldbachTask: TaskDetail = {
       ...makeDeepTaskDetail(),
       task_id: 'L-task-001',
       catalogue_paused: false,
     };
-    mockHost(authRoutes('admin', {
+    const { calls: genericCalls } = mockHost(authRoutes('admin', {
+      'POST /api/tasks/L-task-001/policy': { body: { ...goldbachTask, priority: 73 } },
       'GET /api/web/bootstrap': {
         body: { github_enabled: false, capabilities: ['tasks', 'planner', 'admin-control'] },
       },
@@ -2097,9 +2098,16 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     const first = renderWorkbench('/workbench/L-task-001?tab=proposals');
     expect(await screen.findByText('任务策略与派发配置')).toBeVisible();
     expect(screen.queryByLabelText(/目录级暂停/)).toBeNull();
+    fireEvent.change(screen.getByLabelText(/优先级/), { target: { value: '73' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存任务策略' }));
+    await waitFor(() => {
+      const write = genericCalls.find((call) => call.method === 'POST' && call.path === '/api/tasks/L-task-001/policy');
+      expect(write?.body).toEqual({ priority: 73 });
+    });
     first.unmount();
 
-    mockHost(authRoutes('admin', {
+    const { calls } = mockHost(authRoutes('admin', {
+      'POST /api/tasks/L-task-001/policy': { body: { ...goldbachTask, catalogue_paused: true } },
       'GET /api/web/bootstrap': {
         body: { github_enabled: false, capabilities: ['tasks', 'planner', 'admin-control', 'goldbach'] },
       },
@@ -2107,7 +2115,15 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
       'GET /api/tasks/L-task-001?include_proofs=0': { body: goldbachTask },
     }));
     renderWorkbench('/workbench/L-task-001?tab=proposals');
-    expect(await screen.findByLabelText(/目录级暂停/)).toBeInTheDocument();
+    const pause = await screen.findByLabelText(/目录级暂停/);
+    expect(pause).not.toBeChecked();
+    fireEvent.click(pause);
+    fireEvent.click(screen.getByRole('button', { name: '保存任务策略' }));
+    await waitFor(() => {
+      const writes = calls.filter((call) => call.method === 'POST' && call.path === '/api/tasks/L-task-001/policy');
+      expect(writes).toHaveLength(1);
+      expect(writes[0].body).toEqual({ catalogue_paused: true });
+    });
   });
 
   it('shows attribution without scores and skips unavailable workbench endpoints', async () => {

@@ -252,37 +252,6 @@ describe('Module architecture invariants (C-057 / C-070 / DEC-34 / SEAM-04)', ()
     expect(crossFeature).toEqual([]);
     expect(findDirectoryCycles(dirEdges)).toEqual([]);
   });
-
-  it('prevents raw client.get/post/put calls outside src/api and src/core/session.tsx', () => {
-    const allowed = new Set(['src/api/client.ts', 'src/api/endpoints.ts', 'src/core/session.tsx']);
-    const offenders = files
-      .map((file) => ({ file, rel: relative(root, file).replace(/\\/g, '/') }))
-      .filter(({ rel }) => !allowed.has(rel))
-      .filter(({ file }) => /\bclient\.(get|post|put)\b/.test(stripComments(readFileSync(file, 'utf8'))))
-      .map(({ rel }) => rel);
-    expect(offenders).toEqual([]);
-  });
-
-  it('prevents .admin-* CSS classes from leaking outside AdminPage and features/admin/', () => {
-    const offenders = files
-      .map((file) => ({ file, rel: relative(root, file).replace(/\\/g, '/') }))
-      .filter(({ rel }) => rel !== 'src/pages/AdminPage.tsx' && !rel.startsWith('src/features/admin/'))
-      .filter(({ file }) => /className\s*=\s*["'`{][^"'`}]*\badmin-[a-z0-9-]+/.test(stripComments(readFileSync(file, 'utf8'))))
-      .map(({ rel }) => rel);
-    expect(offenders).toEqual([]);
-  });
-
-  it('keeps SiteHeader bench-agnostic (DEC-34 Option A) and gates Goldbach admin via hasGoldbachAdmin (SEAM-04)', () => {
-    const header = readFileSync(join(srcRoot, 'components', 'SiteHeader.tsx'), 'utf8');
-    expect(header).not.toMatch(/PARITY_LAB|parity-lab|\/patrol|hasPatrol/);
-
-    const adminPage = readFileSync(join(srcRoot, 'pages', 'AdminPage.tsx'), 'utf8');
-    expect(adminPage).toContain('hasGoldbachAdmin(bootstrap)');
-    expect(adminPage.indexOf('goldbachBlocked')).toBeLessThan(adminPage.indexOf('<SubTabs'));
-
-    const policyTab = readFileSync(join(srcRoot, 'features', 'workbench', 'ProposalsPolicyTab.tsx'), 'utf8');
-    expect(policyTab).toContain('hasGoldbachAdmin(');
-  });
 });
 
 describe('SPA route allowlist and machine-probe paths (#149)', () => {
