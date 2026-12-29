@@ -787,6 +787,11 @@ export interface PoolWorker extends WorkerHardwareFields {
 
 /** `GET /api/verifiers` */
 export interface VerifierPool {
+  /** Available slots may overlap. Legacy hosts only provide combined job counts. */
+  available_trusted_slots?: number;
+  available_draft_slots?: number;
+  queued_trusted_jobs?: number;
+  queued_draft_jobs?: number;
   verifier_mode: 'local' | 'remote' | string;
   backend?: string;
   online_workers?: number;
