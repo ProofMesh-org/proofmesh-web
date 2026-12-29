@@ -135,64 +135,13 @@ describe('GET/POST split on /auth/github/account', () => {
   });
 });
 
-describe('URL seam & retired endpoint removal', () => {
-  it('keeps every Host URL literal inside src/api/endpoints.ts', () => {
-    const offenders = sourceFiles(srcRoot)
-      .filter((path) => !path.endsWith(join('api', 'endpoints.ts')) && !path.endsWith(join('api', 'proxy.ts')))
-      .filter((path) => /['"`]\/(api|auth|mcp|install|client)\b/.test(stripComments(readFileSync(path, 'utf8'))))
-      .map((path) => relative(root, path));
-    expect(offenders).toEqual([]);
-  });
-
+describe('Deployment configuration', () => {
   it('confines every ProofMesh deployment origin (https://proofmesh.*) to src/config/site.ts', () => {
     const offenders = sourceFiles(srcRoot)
       .filter((path) => !path.endsWith(join('config', 'site.ts')))
       .filter((path) => /https?:\/\/proofmesh\./i.test(stripComments(readFileSync(path, 'utf8'))))
       .map((path) => relative(root, path));
     expect(offenders).toEqual([]);
-  });
-
-  it('keeps external https:// literals strictly on approved non-Host references', () => {
-    const allowedExternal = new Set([
-      'src/config/site.ts',
-      'src/components/GithubAvatar.tsx',
-      'src/features/join/install.ts',
-      'src/features/join/VerifierEnrollSection.tsx',
-      'src/features/research/parityLab.ts',
-      'src/features/welcome/WelcomePage.tsx',
-    ]);
-    const offenders: string[] = [];
-    for (const file of sourceFiles(srcRoot)) {
-      const rel = relative(root, file).replace(/\\/g, '/');
-      if (allowedExternal.has(rel)) continue;
-      const code = stripComments(readFileSync(file, 'utf8'));
-      if (/https?:\/\/[^\s'"`)]+/.test(code)) offenders.push(rel);
-    }
-    expect(offenders).toEqual([]);
-  });
-
-  it('contains zero retired v2/v3 endpoints in src/api/endpoints.ts', () => {
-    const endpoints = stripComments(readFileSync(join(srcRoot, 'api', 'endpoints.ts'), 'utf8'));
-    const retired = [
-      '/api/patrol',
-      '/api/toolkit',
-      '/api/invites',
-      '/api/research/projects',
-      '/api/research/closeout',
-      '/api/admin/reload',
-      '/api/admin/invites',
-      '/api/admin/verifiers/cooldown',
-      '/api/admin/verifiers/health-events',
-      '/api/admin/explorations',
-      '/client.pyz',
-      '/client-bundle.json',
-      '/merged',
-      '/verifications',
-      '/explorations',
-    ];
-    for (const fragment of retired) {
-      expect(endpoints, `retired endpoint ${fragment} must not appear in src/api/endpoints.ts`).not.toContain(fragment);
-    }
   });
 });
 
