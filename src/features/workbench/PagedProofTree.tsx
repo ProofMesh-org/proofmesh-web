@@ -219,6 +219,7 @@ function Branch({ tree, item, ancestors, shared }: {
             tree={tree}
             branch={branch}
             parent={id}
+            parentVersion={item.node.version}
             ancestors={path}
             depth={item.depth + 1}
             depthLowerBound={item.depthLowerBound}
@@ -230,10 +231,11 @@ function Branch({ tree, item, ancestors, shared }: {
 }
 
 function NodePage({
-  tree, parent, branch, ancestors = [], depth = 0, depthLowerBound, q = '', status = 'ALL',
+  tree, parent, parentVersion, branch, ancestors = [], depth = 0, depthLowerBound, q = '', status = 'ALL',
 }: {
   tree: TreeView;
   parent?: string;
+  parentVersion?: number;
   branch?: string;
   ancestors?: string[];
   depth?: number;
@@ -242,7 +244,9 @@ function NodePage({
   status?: TreeFilter;
 }) {
   const scope = useMemo<TreeScope>(() => parent ? { parent_node_id: parent } : { q, status }, [parent, q, status]);
-  const revision = JSON.stringify([tree.revision, branch && tree.pageVersions.get(branch)]);
+  // A parent refresh can keep the same node ID while replacing its children.
+  // Retire that version's pending and cached pages without disturbing siblings.
+  const revision = JSON.stringify([tree.revision, parentVersion, branch && tree.pageVersions.get(branch)]);
   const { view, loading, error, retry, request } = useTreePage(
     tree.taskId, revision, scope, tree.memory.pages, () => tree.invalidate(parent, branch), branch,
   );
