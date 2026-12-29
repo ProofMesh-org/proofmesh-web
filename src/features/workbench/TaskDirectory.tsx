@@ -63,7 +63,11 @@ export function TaskDirectory({
   const status = readStatus(searchParams.get('status'));
   const attentionOnly = searchParams.get('attention') === '1';
 
-  const setFilter = (patch: { q?: string; status?: StatusFilter; attention?: boolean }) => {
+  const leasedOnly = searchParams.get('leased') === '1';
+  const sort = searchParams.get('sort');
+  const order = sort === 'leased-desc' || sort === 'leased-asc' ? sort : 'recent';
+
+  const setFilter = (patch: { q?: string; status?: StatusFilter; attention?: boolean; leased?: boolean; sort?: string }) => {
     const nextQuery = patch.q ?? query;
     const nextStatus = patch.status ?? status;
     const nextAttention = patch.attention ?? attentionOnly;
@@ -74,6 +78,10 @@ export function TaskDirectory({
     else next.set('status', nextStatus);
     if (nextAttention) next.set('attention', '1');
     else next.delete('attention');
+    if (patch.leased ?? leasedOnly) next.set('leased', '1');
+    else next.delete('leased');
+    if (patch.sort === 'recent') next.delete('sort');
+    else if (patch.sort) next.set('sort', patch.sort);
     setSearchParams(next, { replace: true });
   };
 
@@ -102,7 +110,8 @@ export function TaskDirectory({
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return tasks.filter((task) => {
+    const rows = tasks.filter((task) => {
+      if (leasedOnly && (task.leased_nodes ?? 0) <= 0) return false;
       if (attentionOnly && !needsAttention(task)) return false;
       if (status === 'NEEDS_REPLAN') {
         if ((task.needs_replan_nodes ?? 0) <= 0) return false;
@@ -123,18 +132,19 @@ export function TaskDirectory({
         .toLowerCase();
       return hay.includes(needle);
     });
-  }, [tasks, query, status, attentionOnly]);
+    if (order === 'recent') return rows;
+    return rows.sort((a, b) => {
+      const difference = (a.leased_nodes ?? 0) - (b.leased_nodes ?? 0);
+      return (order === 'leased-desc' ? -difference : difference) || a.task_id.localeCompare(b.task_id);
+    });
+  }, [tasks, query, status, attentionOnly, leasedOnly, order]);
 
   const pager = usePagination(filtered.length, 20);
   const visible = filtered.slice(pager.start, pager.end);
-  const isFiltered = query.trim().length > 0 || status !== 'ALL' || attentionOnly;
+  const isFiltered = query.trim().length > 0 || status !== 'ALL' || attentionOnly || leasedOnly;
 
   const clearFilters = () => {
-    const next = new URLSearchParams(searchParams);
-    next.delete('q');
-    next.delete('status');
-    next.delete('attention');
-    setSearchParams(next, { replace: true });
+    setFilter({ q: '', status: 'ALL', attention: false, leased: false });
     pager.setPage(1);
   };
 
@@ -170,6 +180,22 @@ export function TaskDirectory({
               pager.setPage(1);
             }}
           />
+          <label className="field" style={{ margin: 0 }}>
+            <span className="sr-only">任务排序</span>
+            <select
+              className="select select-small"
+              aria-label="任务排序"
+              value={order}
+              onChange={(event) => {
+                setFilter({ sort: event.target.value });
+                pager.setPage(1);
+              }}
+            >
+              <option value="recent">默认顺序</option>
+              <option value="leased-desc">证明中最多</option>
+              <option value="leased-asc">证明中最少</option>
+            </select>
+          </label>
           <div className="wb-filter-groups">
             <div className="wb-pills" role="group" aria-label="按任务状态筛选">
               {STATUS_PILLS.map((pill) => {
@@ -205,6 +231,17 @@ export function TaskDirectory({
               <span className="wb-pill-count">{formatInteger(attentionCount)}</span>
             </button>
           </div>
+          <label className="cluster" style={{ gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={leasedOnly}
+              onChange={(event) => {
+                setFilter({ leased: event.target.checked });
+                pager.setPage(1);
+              }}
+            />
+            仅显示证明中的任务
+          </label>
         </div>
       </section>
 

@@ -120,7 +120,7 @@ function baseAuthRoutes(
         imports: ['Mathlib'],
       },
     },
-    'GET /api/tasks/L-cap-230/notes': {
+    'GET /api/tasks/L-cap-230/notes?limit=50': {
       body: {
         notes: [
           {

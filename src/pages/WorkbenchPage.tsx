@@ -9,8 +9,8 @@ import { flushSync } from 'react-dom';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { hasMcpCapability, hasVerifierPool } from '@/api/config';
 import { ApiError, errorMessage } from '@/api/client';
-import { commands, mcpToolResult, reads } from '@/api/endpoints';
-import type { ProposalRow, TaskDetail, TaskListItem } from '@/api/types';
+import { commands, mcpToolResult, NOTE_PAGE_SIZE, reads } from '@/api/endpoints';
+import type { ProposalRow, TaskDetail, TaskListItem, TaskNote } from '@/api/types';
 import type { TreeOverview } from '@/api/taskTree';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { HealthRecoveryCard } from '@/components/HealthRecoveryCard';
@@ -29,6 +29,7 @@ import {
   taskNodeCounts,
   taskProgress,
   taskStatusMeta,
+  stripUntrustedDelimiter,
   unwrapNotesEnvelope,
 } from '@/features/workbench/utils';
 import '@/styles/workbench.css';
@@ -156,11 +157,33 @@ export function WorkbenchPage() {
 
   // Keep the last loaded counts when switching tabs, but only fetch the visible list.
   const listKey = canLoadWorkbench && task ? `${task.task_id}:${session.authEpoch}` : null;
+  // Keep only completed pages here. Retrying or refreshing replaces the current page.
+  const [history, setHistory] = useState<{ since: number; rows: TaskNote[] } | null>(null);
+  useEffect(() => { setHistory(null); }, [editorKey, activeTab]);
   const notesQuery = useQuery({
-    key: listKey && `wb-notes:${listKey}`,
+    key: listKey && `wb-notes:${listKey}:${history?.since ?? 'latest'}`,
     enabled: activeTab === 'notes',
-    fetcher: async (signal) => unwrapNotesEnvelope(await reads.taskNotes(session.client, taskId!, signal)),
+    fetcher: async (signal) => unwrapNotesEnvelope(await reads.taskNotes(session.client, taskId!, signal, history?.since)),
   });
+  const notesPage = notesQuery.data;
+  const historyRows = useMemo(() => {
+    if (!history || !notesPage) return history?.rows;
+    // The Host generates a fresh delimiter per response. Unwrap once before appending.
+    const byId = new Map(history.rows.map((note) => [String(note.note_id), note]));
+    for (const note of notesPage.notes) {
+      byId.set(String(note.note_id), {
+        ...note, content: stripUntrustedDelimiter(note.content, notesPage.untrusted_data_delimiter),
+      });
+    }
+    return [...byId.values()];
+  }, [history, notesPage]);
+  const notesCount = notesPage ? (historyRows ?? notesPage.notes).length : historyRows?.length || undefined;
+  const lastNoteId = Number(historyRows?.at(-1)?.note_id);
+  const loadMoreHistory = history && historyRows && notesPage && notesPage.notes.length === NOTE_PAGE_SIZE
+    && Number.isSafeInteger(lastNoteId) && lastNoteId > history.since
+    ? () => setHistory({ since: lastNoteId, rows: historyRows })
+    : undefined;
+
   // Some Hosts omit the pending queue from the task overview.
   const canListProposals = session.connected && (session.isPlanner || session.isProver);
   const hasNativeProposalsRest = session.bootstrap.capabilities?.includes('planner') ?? false;
@@ -248,7 +271,7 @@ export function WorkbenchPage() {
   const subTabs: Array<SubTab<WorkbenchTabId>> = [
     { id: 'tree', label: '证明树', count: task?.tree?.counts.ALL ?? task?.nodes?.length ?? 0 },
     { id: 'merged', label: '合并证明' },
-    { id: 'notes', label: '笔记与公告', count: notesQuery.data?.notes.length },
+    { id: 'notes', label: '笔记与公告', count: notesCount },
     { id: 'proposals', label: '提案与策略', count: pendingProposals?.length },
     { id: 'verifications', label: '任务贡献' },
   ];
@@ -414,7 +437,19 @@ export function WorkbenchPage() {
                   {(activeTab === 'notes' || visitedTabs.has('notes')) && (
                     <div hidden={activeTab !== 'notes'}>
                       <ErrorBoundary key={editorKey} label="任务笔记">
-                        <NotesTab task={task} query={notesQuery} onJumpNode={jumpToNode} onNotePosted={refreshAll} />
+                        <NotesTab
+                          task={task}
+                          query={notesQuery}
+                          onJumpNode={jumpToNode}
+                          onNotePosted={() => {
+                            // The user may already have returned to latest while the POST was in flight.
+                            setHistory(null);
+                            refreshAll();
+                          }}
+                          historyRows={historyRows}
+                          onToggleHistory={() => setHistory(history ? null : { since: 0, rows: [] })}
+                          onLoadMoreHistory={loadMoreHistory}
+                        />
                       </ErrorBoundary>
                     </div>
                   )}

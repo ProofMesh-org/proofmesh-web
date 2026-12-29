@@ -146,7 +146,7 @@ describe('v4.0.0 compatibility fixes', () => {
       '/api/tasks': { body: [v4Task] },
       '/api/tasks/L-v4-001?include_proofs=0': { body: v4Task },
       '/api/tasks/L-v4-001?include_proofs=1': { body: v4Task },
-      '/api/tasks/L-v4-001/notes': { body: { notes: [] } },
+      '/api/tasks/L-v4-001/notes?limit=50': { body: { notes: [] } },
       'POST /mcp': {
         body: {
           jsonrpc: '2.0',

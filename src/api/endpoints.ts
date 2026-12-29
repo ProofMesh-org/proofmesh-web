@@ -227,6 +227,8 @@ export interface PutWriter {
 type Signal = AbortSignal | undefined;
 type ReadOptions = { signal?: Signal; timeoutMs?: number; noCache?: boolean };
 
+export const NOTE_PAGE_SIZE = 50;
+
 export const reads = {
   /* deployment & identity */
   bootstrap: (api: Reader) => api.get<Partial<BootstrapResponse>>(paths.bootstrap()),
@@ -289,8 +291,8 @@ export const reads = {
     api.get<TaskDetail>(withQuery(paths.task(taskId), { include_proofs: 0 }), { signal }),
   taskCredits: (api: Reader, taskId: string, signal?: Signal) =>
     api.get<TaskCredits>(paths.taskCredits(taskId), { signal }),
-  taskNotes: (api: Reader, taskId: string, signal?: Signal) =>
-    api.get<TaskNotesResponse>(paths.taskNotes(taskId), { signal }),
+  taskNotes: (api: Reader, taskId: string, signal?: Signal, sinceId?: number) =>
+    api.get<TaskNotesResponse>(withQuery(paths.taskNotes(taskId), { limit: NOTE_PAGE_SIZE, since_id: sinceId }), { signal }),
   taskProposals: (api: Reader, taskId: string, status?: string, signal?: Signal) =>
     api.get<TaskProposalsResponse>(paths.taskProposals(taskId, status), { signal }),
 

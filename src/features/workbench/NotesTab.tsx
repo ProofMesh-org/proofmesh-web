@@ -5,7 +5,7 @@ import { useState, type FormEvent } from 'react';
 import { errorMessage } from '@/api/client';
 import { hasMcpCapability } from '@/api/config';
 import { commands, mcpToolResult } from '@/api/endpoints';
-import type { TaskDetail } from '@/api/types';
+import type { TaskDetail, TaskNote } from '@/api/types';
 import { Badge, Modal, useToast } from '@/components/ui';
 import { MarkdownBody, MarkdownEditor } from '@/components/MarkdownPreview';
 import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
@@ -25,6 +25,9 @@ export interface NotesTabProps {
   query: QueryResult<NotesEnvelope>;
   onJumpNode: (nodeId: string) => void;
   onNotePosted: () => void;
+  historyRows?: TaskNote[];
+  onToggleHistory: () => void;
+  onLoadMoreHistory?: () => void;
 }
 
 // The note stays mounted across tabs. Only leaving this task discards it.
@@ -48,13 +51,15 @@ function UnsavedNoteGuard() {
   );
 }
 
-export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProps) {
+export function NotesTab({
+  task, query, onJumpNode, onNotePosted, historyRows, onToggleHistory, onLoadMoreHistory,
+}: NotesTabProps) {
   const { client, connected, isPlanner, isAdmin, roles, rolesReady, bootstrap } = useSession();
   const toast = useToast();
 
   const { data, error, loading, refresh } = query;
-  const notes = data?.notes ?? task.recent_notes ?? [];
-  const delimiter = data ? data.untrusted_data_delimiter : task.untrusted_data_delimiter;
+  const notes = historyRows ?? data?.notes ?? task.recent_notes ?? [];
+  const delimiter = historyRows ? undefined : data ? data.untrusted_data_delimiter : task.untrusted_data_delimiter;
   const hasMcp = hasMcpCapability(bootstrap);
   const canPost = connected && rolesReady && !isVerifierOnlyRoles(roles) && hasMcp;
   const canBroadcast = isPlanner || isAdmin;
@@ -106,7 +111,10 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProp
       {dirty && <UnsavedNoteGuard />}
       <section className="card stack" aria-label="笔记与公告时间线">
         <div className="section-head">
-          <h2>{data ? `时间线（${data.notes.length}）` : '时间线'}</h2>
+          <h2>{data || historyRows?.length ? `时间线（${notes.length}）` : '时间线'}</h2>
+          <button type="button" className="button button-small button-quiet" onClick={onToggleHistory}>
+            {historyRows ? '返回最新记录' : '从最早记录浏览'}
+          </button>
           <button type="button" className="button button-small button-quiet" onClick={refresh} disabled={loading}>
             {loading ? '刷新中…' : '刷新'}
           </button>
@@ -120,7 +128,12 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProp
             </button>
           </div>
         ) : null}
-        {!data && notes.length > 0 ? <p className="hint">仅显示任务摘要中的近期笔记。</p> : null}
+        {onLoadMoreHistory && !error && (
+          <button type="button" className="button button-small button-quiet" disabled={loading} onClick={onLoadMoreHistory}>
+            继续读取记录
+          </button>
+        )}
+        {!historyRows && !data && notes.length > 0 ? <p className="hint">仅显示任务摘要中的近期笔记。</p> : null}
         {data && notes.length === 0 ? (
           <div className="empty">该任务暂无笔记或规划广播。</div>
         ) : null}
@@ -178,6 +191,7 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProp
               </label>
               <select
                 id="wb-note-kind"
+                disabled={busy}
                 className="select"
                 value={kind}
                 onChange={(event) => setKind(event.target.value)}
@@ -196,6 +210,7 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProp
               </label>
               <select
                 id="wb-note-node"
+                disabled={busy}
                 className="select"
                 value={nodeId}
                 onChange={(event) => setNodeId(event.target.value)}
@@ -218,6 +233,7 @@ export function NotesTab({ task, query, onJumpNode, onNotePosted }: NotesTabProp
                 idPrefix="wb-note"
                 ariaLabel="笔记 Markdown 编辑"
                 textareaId="wb-note-content"
+                readOnly={busy}
                 rows={5}
                 required
                 invalid={Boolean(formError)}
