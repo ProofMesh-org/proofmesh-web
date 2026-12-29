@@ -300,6 +300,7 @@ export function TaskDirectory({
               const pausedCount = task.paused_count ?? 0;
               const openCount = task.open_nodes ?? 0;
               const leasedCount = task.leased_nodes ?? 0;
+              const verifyingCount = typeof task.verifying_nodes === 'number' ? task.verifying_nodes : 0;
               const replanCount = task.needs_replan_nodes ?? 0;
               const pendingProposals = task.pending_replan_proposals ?? 0;
               const dispatchOff = task.dispatch_enabled === false || task.dispatch_enabled === 0;
@@ -349,6 +350,7 @@ export function TaskDirectory({
                     <div className="wb-task-metrics">
                       <span>待认领 {formatInteger(openCount)}</span>
                       <span>证明中 {formatInteger(leasedCount)}</span>
+                      {verifyingCount > 0 ? <span>核验中 {formatInteger(verifyingCount)}</span> : null}
                       {replanCount > 0 ? <span className="wb-metric-warn">待重规划 {formatInteger(replanCount)}</span> : null}
                       {pendingProposals > 0 ? <span className="wb-metric-warn">待审提案 {formatInteger(pendingProposals)}</span> : null}
                       {pausedCount > 0 ? <span className="wb-metric-warn">暂停 {formatInteger(pausedCount)}</span> : null}

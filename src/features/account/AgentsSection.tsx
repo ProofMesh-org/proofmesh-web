@@ -7,7 +7,13 @@ import { formatInteger } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import { Badge, DataTable, useConfirm, useToast, type DataColumn } from '@/components/ui';
-import { agentStatusMeta, formatTimestamp, isFiniteNumber } from './format';
+import {
+  agentStatusMeta,
+  formatTimestamp,
+  isFiniteNumber,
+  normalizeAgentQuotaSummary,
+  verifyingQuotaMeta,
+} from './format';
 
 export interface AgentsSectionProps {
   /** Cache-busting key reflecting current member/session identity. */
@@ -253,6 +259,8 @@ export function AgentsSection({ identityKey }: AgentsSectionProps) {
         : null
     : null;
 
+  const quota = useMemo(() => (report ? normalizeAgentQuotaSummary(report) : null), [report]);
+
   const stepBy = (delta: number) => {
     const base = Number.isInteger(parsedDraft) ? parsedDraft : (report?.desired_count ?? 0);
     const next = Math.min(maxInstances, Math.max(0, base + delta));
@@ -311,7 +319,7 @@ export function AgentsSection({ identityKey }: AgentsSectionProps) {
             </p>
           ) : null}
 
-          <dl className="stats">
+          <dl className="stats account-agents-stats">
             <div className="stat">
               <dt>在线节点</dt>
               <dd>
@@ -326,14 +334,49 @@ export function AgentsSection({ identityKey }: AgentsSectionProps) {
                 </span>
               </dd>
             </div>
-            <div className="stat">
-              <dt>活跃租约</dt>
-              <dd>
-                <span className="stat-value">
-                  {`${formatInteger(report.active_leases)} / ${formatInteger(report.lease_limit)}`}
-                </span>
-              </dd>
-            </div>
+            {quota?.supportsVerifyingSplit ? (
+              <>
+                <div className="stat">
+                  <dt>解题中</dt>
+                  <dd>
+                    <span className="stat-value">{formatInteger(quota.solvingCount)}</span>
+                  </dd>
+                </div>
+                <div className="stat">
+                  <dt>验证中</dt>
+                  <dd>
+                    <span className="stat-value">{formatInteger(quota.verifyingCount)}</span>
+                  </dd>
+                </div>
+                <div className="stat">
+                  <dt>可用名额</dt>
+                  <dd>
+                    <span className="stat-value">
+                      {`${formatInteger(quota.remainingLeases)} / ${formatInteger(quota.leaseLimit)}`}
+                    </span>
+                  </dd>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="stat">
+                  <dt>活跃租约</dt>
+                  <dd>
+                    <span className="stat-value">
+                      {`${formatInteger(quota?.activeLeases)} / ${formatInteger(quota?.leaseLimit)}`}
+                    </span>
+                  </dd>
+                </div>
+                <div className="stat">
+                  <dt>可用名额</dt>
+                  <dd>
+                    <span className="stat-value">
+                      {`${formatInteger(quota?.remainingLeases)} / ${formatInteger(quota?.leaseLimit)}`}
+                    </span>
+                  </dd>
+                </div>
+              </>
+            )}
             <div className="stat">
               <dt>近一小时解决</dt>
               <dd>
@@ -341,6 +384,37 @@ export function AgentsSection({ identityKey }: AgentsSectionProps) {
               </dd>
             </div>
           </dl>
+
+          {quota && quota.verifying.length > 0 ? (
+            <div className="account-verifying" aria-label="验证中节点">
+              <div className="account-subhead">
+                <h3>验证中节点</h3>
+                <span className="account-verifying-summary">
+                  {`占名额 ${formatInteger(quota.verifyingOccupiedCount)} · 已归还 ${formatInteger(quota.verifyingReleasedCount)}`}
+                </span>
+              </div>
+              <ul className="account-verifying-list" tabIndex={0} aria-label="验证中节点列表">
+                {quota.verifying.map((entry, idx) => {
+                  const meta = verifyingQuotaMeta(entry.quota_occupied);
+                  const nodeLabel = entry.task_id ? `${entry.task_id} / ${entry.node_id}` : entry.node_id;
+                  return (
+                    <li
+                      key={`${entry.task_id ?? ''}:${entry.node_id}:${entry.claimed_by ?? ''}:${idx}`}
+                      className="account-verifying-row"
+                    >
+                      <div className="account-verifying-node">
+                        <span className="account-verifying-id">{nodeLabel}</span>
+                        {entry.claimed_by ? (
+                          <span className="account-verifying-agent">{entry.claimed_by}</span>
+                        ) : null}
+                      </div>
+                      <Badge tone={meta.tone}>{meta.label}</Badge>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ) : null}
 
           <form className="account-agents-control" onSubmit={onCountSubmit}>
             <div className="account-agents-control-copy">

@@ -829,7 +829,7 @@ export function CounterexampleModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const canConfirm = node ? node.status !== 'VERIFIED' : false;
+  const canConfirm = node ? node.status !== 'VERIFIED' && node.status !== 'VERIFYING' : false;
 
   const nodeId = node?.node_id;
   const failureId = evidence?.failure_id;

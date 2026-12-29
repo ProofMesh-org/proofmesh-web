@@ -228,11 +228,24 @@ export interface AgentSlot {
   access_id?: string | number | null;
 }
 
+/** One node currently in formal Lean verification for the caller (`ProofMesh#1353`). */
+export interface AgentVerifyingEntry {
+  node_id: string;
+  claimed_by?: string | null;
+  quota_occupied: boolean;
+  task_id?: string | null;
+}
+
 export interface AgentsReport {
   desired_count: number;
   max_instances: number;
   active_leases: number;
   lease_limit: number;
+  /** Present on Hosts implementing ProofMesh#1353/#1377; omitted on legacy Hosts. */
+  solving_count?: number | null;
+  verifying_count?: number | null;
+  remaining_leases?: number | null;
+  verifying?: AgentVerifyingEntry[] | null;
   agents: AgentSlot[];
   online_count?: number | null;
   solved_hour?: number | null;
@@ -347,6 +360,7 @@ export interface TaskListItem {
   tags?: string[];
   open_nodes?: number;
   leased_nodes?: number;
+  verifying_nodes?: number;
   verified_leaves?: number;
   total_leaves?: number;
   needs_replan_nodes?: number;
@@ -407,7 +421,15 @@ export interface NegativeCacheEntry {
 }
 
 /** Host node statuses. Unknown values (e.g. a future status) must render neutrally. */
-export type NodeStatus = 'OPEN' | 'LEASED' | 'VERIFIED' | 'DECOMPOSED' | 'NEEDS_REPLAN' | 'PRUNED' | string;
+export type NodeStatus =
+  | 'OPEN'
+  | 'LEASED'
+  | 'VERIFYING'
+  | 'VERIFIED'
+  | 'DECOMPOSED'
+  | 'NEEDS_REPLAN'
+  | 'PRUNED'
+  | string;
 
 export type ModelTier = 'S' | 'A' | 'B' | 'C' | string;
 

@@ -557,8 +557,11 @@ function WorkbenchPanel({ waiting, error, retry, children }: {
 }
 
 function TaskHeroCard({ task }: { task: TaskDetail & { tree?: TreeOverview } }) {
-  const verifying = task.tree ? task.tree.counts.VERIFYING :
-    (task.nodes?.filter(node => node.status === 'VERIFYING').length || undefined);
+  const verifying = task.tree
+    ? task.tree.counts.VERIFYING
+    : typeof task.verifying_nodes === 'number'
+      ? task.verifying_nodes
+      : (task.nodes?.filter(node => node.status === 'VERIFYING').length || undefined);
   const status = taskStatusMeta(task.status);
   const progress = taskProgress(task);
   const counts = taskNodeCounts(task);

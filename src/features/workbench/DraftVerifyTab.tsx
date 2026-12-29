@@ -90,6 +90,7 @@ export interface DraftVerifyTabProps {
 
 function leaseProblem(node: NodeRow | null, memberId: string | null, clockOffsetMs: number) {
   if (!node) return '请选择目标证明节点';
+  if (node.status === 'VERIFYING') return '该节点正在正式核验锁定中，核验结束前不可认领或验证草稿。';
   if (node.status !== 'LEASED') return '请先认领节点后再验证草稿（可直接在下方点击「认领此节点」或通过客户端认领）。';
   if (!(node.draft_lease_matches ?? (memberId && node.claimed_by === memberId))) {
     return '租约属于其他成员或代理，请使用认领节点的身份验证草稿。';
@@ -146,7 +147,7 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
 
   // Re-render when this lease expires, without polling or changing the draft target.
   const [, setExpiredAt] = useState(0);
-  const expiry = selectedNode?.lease_expires_at;
+  const expiry = selectedNode?.status === 'LEASED' ? selectedNode.lease_expires_at : null;
   useEffect(() => {
     if (!expiry) return;
     const delay = expiry * 1000 - Date.now() - clockOffsetMs;
@@ -355,9 +356,11 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
                     const owned = !leaseProblem(node, memberId, clockOffsetMs);
                     const leaseTag = owned
                       ? ` · 本人租约 (${node.claimed_by})`
-                      : node.status === 'LEASED' && node.claimed_by
-                        ? ` · 已被 ${node.claimed_by} 认领`
-                        : '';
+                      : node.status === 'VERIFYING'
+                        ? ' · 核验中（已锁定）'
+                        : node.status === 'LEASED' && node.claimed_by
+                          ? ` · 已被 ${node.claimed_by} 认领`
+                          : '';
                     return (
                       <option key={node.node_id} value={node.node_id}>
                         {node.node_id} · {nodeStatusMeta(node.status).label}{leaseTag}
@@ -376,9 +379,11 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
                         ? selectedNode.dispatch_paused
                           ? '该节点已暂停派发，当前无法认领或提交草稿验证。'
                           : '草稿验证需要先持有节点租约。'
-                        : selectedNode.status === 'LEASED'
-                          ? unavailable
-                          : `当前节点状态为「${nodeStatusMeta(selectedNode.status).label}」，无法直接运行草稿验证。`}
+                        : selectedNode.status === 'VERIFYING'
+                          ? '该节点已提交正式证明并进入核验锁定，核验结束前不可认领或运行草稿验证。'
+                          : selectedNode.status === 'LEASED'
+                            ? unavailable
+                            : `当前节点状态为「${nodeStatusMeta(selectedNode.status).label}」，无法直接运行草稿验证。`}
                     </span>
                     {canClaimSelected ? (
                       <button

@@ -1044,11 +1044,19 @@ function agentsSnapshot(memberId, activity) {
       access_id: activity && row.session ? sha256(row.session) : null,
     };
   });
+  const solvingCount = agents.filter((agent) => agent.status === 'working').length;
+  const verifying = [];
+  const verifyingOccupied = verifying.filter((entry) => entry.quota_occupied).length;
+  const activeLeases = solvingCount + verifyingOccupied;
   return {
     desired_count: rows.filter((row) => row.enabled).length,
     max_instances: PROVER_MAX_INSTANCES,
     lease_limit: PROVER_LEASE_LIMIT,
-    active_leases: agents.filter((agent) => agent.status === 'working').length,
+    active_leases: activeLeases,
+    solving_count: solvingCount,
+    verifying_count: verifying.length,
+    remaining_leases: Math.max(0, PROVER_LEASE_LIMIT - activeLeases),
+    verifying,
     agents,
     online_count: activity ? online : null,
     solved_hour: activity ? solved : null,

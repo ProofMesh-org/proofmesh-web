@@ -183,7 +183,9 @@ export function NodeInspector({
     }
   }, [serverTime]);
 
-  const hasActiveLease = Boolean(item?.node.claimed_by && typeof item.node.lease_expires_at === 'number');
+  const hasActiveLease =
+    item?.node.status === 'LEASED' &&
+    Boolean(item.node.claimed_by && typeof item.node.lease_expires_at === 'number');
   const [nowMs, setNowMs] = useState(() => Date.now() + clockOffsetMs);
   useEffect(() => {
     setNowMs(Date.now() + clockOffsetMs);

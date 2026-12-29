@@ -1,5 +1,6 @@
 /* Pure formatting, validation and presentation helpers for the Account page. */
 
+import type { AgentVerifyingEntry, AgentsReport } from '@/api/types';
 import type { BadgeTone } from '@/components/ui';
 
 const DASH = '—';
@@ -65,4 +66,126 @@ export function sanitizeSecretError(message: string, secret: string): string {
   const trimmed = secret.trim();
   if (!trimmed || trimmed.length < 4) return message;
   return message.split(trimmed).join('[已隐藏凭据]');
+}
+
+export interface NormalizedVerifyingItem {
+  node_id: string;
+  claimed_by: string | null;
+  quota_occupied: boolean;
+  task_id: string | null;
+}
+
+export interface AgentQuotaSummary {
+  /** True when the Host emits ProofMesh#1353 split quota fields (`solving_count` / `verifying_count` / `verifying`). */
+  supportsVerifyingSplit: boolean;
+  activeLeases: number | null;
+  leaseLimit: number | null;
+  /** Nodes actively being solved; null on legacy Hosts (never fabricated as 0). */
+  solvingCount: number | null;
+  /** Nodes currently in formal Lean verification; null on legacy Hosts (never fabricated as 0). */
+  verifyingCount: number | null;
+  /** Subset of verifying entries still occupying a lease slot. */
+  verifyingOccupiedCount: number | null;
+  /** Subset of verifying entries whose lease slot has already been released early. */
+  verifyingReleasedCount: number | null;
+  /** Available lease slots (`remaining_leases`, or safely derived `max(0, lease_limit - active_leases)`). */
+  remainingLeases: number | null;
+  /** Normalized list of verifying nodes (empty on legacy Hosts or when none are verifying). */
+  verifying: NormalizedVerifyingItem[];
+}
+
+function normalizeNonNegativeInt(value: unknown): number | null {
+  if (!isFiniteNumber(value)) return null;
+  return Math.max(0, Math.round(value));
+}
+
+function normalizeVerifyingEntries(raw: AgentVerifyingEntry[] | null | undefined): NormalizedVerifyingItem[] {
+  if (!Array.isArray(raw)) return [];
+  const items: NormalizedVerifyingItem[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry.node_id !== 'string') continue;
+    const nodeId = entry.node_id.trim();
+    if (!nodeId) continue;
+    const claimedBy =
+      typeof entry.claimed_by === 'string' && entry.claimed_by.trim() ? entry.claimed_by.trim() : null;
+    const taskId =
+      typeof entry.task_id === 'string' && entry.task_id.trim() ? entry.task_id.trim() : null;
+    items.push({
+      node_id: nodeId,
+      claimed_by: claimedBy,
+      quota_occupied: Boolean(entry.quota_occupied),
+      task_id: taskId,
+    });
+  }
+  return items;
+}
+
+/**
+ * Normalizes `/api/me/agents` quota metrics for both ProofMesh#1353+ Hosts
+ * (`solving_count`, `verifying_count`, `remaining_leases`, `verifying[]`) and
+ * legacy Hosts (only `active_leases` and `lease_limit`), without fabricating
+ * zeros when split fields are absent.
+ */
+export function normalizeAgentQuotaSummary(
+  report: Pick<
+    AgentsReport,
+    'active_leases' | 'lease_limit' | 'solving_count' | 'verifying_count' | 'remaining_leases' | 'verifying'
+  >,
+): AgentQuotaSummary {
+  const activeLeases = normalizeNonNegativeInt(report.active_leases);
+  const leaseLimit = normalizeNonNegativeInt(report.lease_limit);
+  const explicitSolving = normalizeNonNegativeInt(report.solving_count);
+  const explicitVerifyingCount = normalizeNonNegativeInt(report.verifying_count);
+  const explicitRemaining = normalizeNonNegativeInt(report.remaining_leases);
+  const hasVerifyingArray = Array.isArray(report.verifying);
+  const verifying = normalizeVerifyingEntries(report.verifying);
+
+  const supportsVerifyingSplit =
+    explicitSolving !== null || explicitVerifyingCount !== null || hasVerifyingArray;
+
+  const verifyingCount =
+    explicitVerifyingCount !== null ? explicitVerifyingCount : hasVerifyingArray ? verifying.length : null;
+
+  let verifyingOccupiedCount: number | null = null;
+  let verifyingReleasedCount: number | null = null;
+  if (hasVerifyingArray) {
+    verifyingOccupiedCount = verifying.filter((item) => item.quota_occupied).length;
+    verifyingReleasedCount = verifying.length - verifyingOccupiedCount;
+  } else if (verifyingCount === 0) {
+    verifyingOccupiedCount = 0;
+    verifyingReleasedCount = 0;
+  }
+
+  const solvingCount =
+    explicitSolving !== null
+      ? explicitSolving
+      : supportsVerifyingSplit && activeLeases !== null && verifyingOccupiedCount !== null
+        ? Math.max(0, activeLeases - verifyingOccupiedCount)
+        : null;
+
+  const remainingLeases =
+    explicitRemaining !== null
+      ? explicitRemaining
+      : leaseLimit !== null && activeLeases !== null
+        ? Math.max(0, leaseLimit - activeLeases)
+        : null;
+
+  return {
+    supportsVerifyingSplit,
+    activeLeases,
+    leaseLimit,
+    solvingCount,
+    verifyingCount,
+    verifyingOccupiedCount,
+    verifyingReleasedCount,
+    remainingLeases,
+    verifying,
+  };
+}
+
+/** Concise quota indicator for a verifying entry (`quota_occupied` vs early-released). */
+export function verifyingQuotaMeta(quotaOccupied: boolean): { label: string; tone: BadgeTone } {
+  return quotaOccupied
+    ? { label: '占名额', tone: 'pit' }
+    : { label: '已归还名额', tone: 'skin' };
 }

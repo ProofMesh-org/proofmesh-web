@@ -125,6 +125,17 @@ export function taskStatusMeta(status?: string | null): { label: string; tone: B
   return TASK_STATUS_META[key] ?? { label: key === 'UNKNOWN' ? '未知状态' : '其他状态', tone: 'muted' };
 }
 
+/** True when a node is locked in formal Lean verification (`ProofMesh#1353`). */
+export function isNodeVerifying(status?: string | null): boolean {
+  return status === 'VERIFYING';
+}
+
+/** Only active, unpaused OPEN nodes are claimable; VERIFYING is strictly locked. */
+export function isNodeClaimable(
+  node: Pick<NodeRow, 'status' | 'dispatch_paused'> | null | undefined,
+): boolean {
+  return Boolean(node && node.status === 'OPEN' && !node.dispatch_paused);
+}
 const CHECK_LABELS: Record<string, string> = {
   LEAN_CHECKED: 'Lean 已核验',
   MOCK_CHECKED: 'Mock 已检查',
@@ -252,6 +263,16 @@ export function formatLeaseRemaining(expiresAt: number | null | undefined, nowMs
   const secs = diffSec % 60;
   if (mins < 60) return `剩余 ${mins} 分 ${secs} 秒`;
   return `剩余 ${(diffSec / 3600).toFixed(1)} 小时`;
+}
+
+/** Never derives an expired lease string for VERIFYING or other non-LEASED nodes. */
+export function formatNodeLeaseRemaining(
+  node: Pick<NodeRow, 'status' | 'lease_expires_at'> | null | undefined,
+  nowMs: number,
+): string | null {
+  if (!node || node.status !== 'LEASED') return null;
+  if (typeof node.lease_expires_at !== 'number' || !Number.isFinite(node.lease_expires_at)) return null;
+  return formatLeaseRemaining(node.lease_expires_at, nowMs);
 }
 
 type TaskSummaryInput = Pick<
