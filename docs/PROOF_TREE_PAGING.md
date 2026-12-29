@@ -1,6 +1,15 @@
 # 单题证明树复测
 
-[Host #1356](https://github.com/ProofMesh-org/ProofMesh/pull/1356) 的 `docs/INTERFACE_CONTRACT.md` 定义分页协议。工作台仅在 Bootstrap 返回 `task_tree_pages: true` 时分页，统计取自全题概览。旧 Host、编辑器目录和显式打开的合并证明仍使用原详情接口。
+[Host #1356](https://github.com/ProofMesh-org/ProofMesh/pull/1356) 的 `docs/INTERFACE_CONTRACT.md` 定义分页协议。工作台仅在 Bootstrap 返回 `task_tree_pages: true` 时分页，统计取自全题概览。显式打开合并证明时才请求完整证明。
+
+## 4.8 编辑器和快速切换
+
+在支持树分页的 Host 上，分别检查两项能力。
+
+- `task_editor_index` 开启后，笔记、提案和草稿通过 `/tree?view=editor` 获取未剪枝节点的 ID、状态、版本和有效租约信息。草稿只读取选中节点的 `/nodes/{node_id}` 详情，题号、节点 ID 和版本必须与索引一致。缺少此能力时沿用 `?include_proofs=0`。
+- `task_switcher` 开启后，点击快速切换才请求 `GET /api/tasks?view=switcher`。完整目录页和需要兼容旧 Host 的切换器仍使用 `GET /api/tasks`。
+
+复测时分别用启用和缺少这些标志的 Bootstrap 打开草稿深链、切换节点、切回原草稿并打开快速切换。确认编辑内容保留，网络记录符合上述请求范围。
 
 ## 本地 PG16 与 Chromium
 

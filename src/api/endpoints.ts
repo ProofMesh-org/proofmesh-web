@@ -8,7 +8,7 @@
 
 import { apiBase } from './config';
 import type { LiveSnapshot } from './live';
-import type { TreeOverview, TreePage, TreePath, TreeScope } from './taskTree';
+import type { EditorIndex, TreeOverview, TreePage, TreePath, TreeScope } from './taskTree';
 import type {
   AdminNodeDetail,
   AdminOverview,
@@ -142,6 +142,7 @@ export const paths = {
 
   /* tasks & workbench */
   tasks: () => '/api/tasks',
+  taskSwitcher: () => '/api/tasks?view=switcher',
   memberProjects: (after?: string) => withQuery('/api/v4/projects', { after }),
   memberProject: (id: string) => '/api/v4/projects/' + enc(id),
   memberProjectBench: (id: string, benchId: string) =>
@@ -282,11 +283,15 @@ export const reads = {
     api.get<unknown>(paths.pendingDeliveries(id, after), options),
 
   /* tasks & workbench */
+  taskSwitcher: (api: Reader, signal?: Signal) =>
+    api.get<Pick<TaskListItem, 'task_id' | 'module_name'>[]>(paths.taskSwitcher(), { signal }),
   tasks: (api: Reader, signal?: Signal) => api.get<TaskListItem[]>(paths.tasks(), { signal }),
   task: (api: Reader, taskId: string, signal?: Signal) =>
     api.get<TaskDetail>(withQuery(paths.task(taskId), { include_proofs: 1 }), { signal }),
   taskNode: (api: Reader, taskId: string, nodeId: string, signal?: Signal) =>
     api.get<NodeDetail>(paths.taskNode(taskId, nodeId), { signal, noCache: true }),
+  taskEditor: (api: Reader, taskId: string, signal?: Signal) =>
+    api.get<EditorIndex>(withQuery(paths.taskTree(taskId), { view: 'editor' }), { signal, noCache: true }),
   taskSummary: (api: Reader, taskId: string, signal?: Signal) =>
     api.get<TaskDetail>(withQuery(paths.task(taskId), { include_proofs: 0 }), { signal }),
   taskCredits: (api: Reader, taskId: string, signal?: Signal) =>

@@ -574,6 +574,57 @@ describe('paged proof tree on the workbench route', () => {
     expect(await screen.findByLabelText(/草稿 Lean 代码/)).toHaveValue('unsaved test draft');
   });
 
+  it('fetches only switcher choices after the selector is opened on a 4.8 Host', async () => {
+    const route = '/api/tasks?view=switcher';
+    const { taskReads } = open({
+      '/api/web/bootstrap': { body: { github_enabled: false, task_tree_pages: true, task_switcher: true } },
+      [route]: { body: [{ task_id: taskId, module_name: 'Demo' }] },
+    });
+    const button = await screen.findByRole('button', { name: '快速切换任务' });
+    expect(taskReads()).not.toContain(route);
+    fireEvent.click(button);
+    const select = await screen.findByRole('combobox', { name: '快速切换任务' });
+    expect(select).toHaveValue(taskId);
+    expect(taskReads()).toContain(route);
+    expect(taskReads()).not.toContain('/api/tasks');
+  });
+
+  it('keeps a draft editable without displaying a mismatched node version', async () => {
+    const target = row('off-page', 'right');
+    open({
+      '/api/web/bootstrap': { body: { github_enabled: false, task_tree_pages: true, task_editor_index: true } },
+      [`${tree}?view=editor`]: { body: { task_id: taskId, nodes: [
+        { node_id: 'off-page', status: 'OPEN', version: 1 },
+      ] } },
+      [`${nodes}/off-page`]: detail({ ...target, version: 2 }),
+    }, '?tab=draft&node=off-page');
+    const editor = await screen.findByLabelText(/草稿 Lean 代码/);
+    fireEvent.change(editor, { target: { value: 'unsaved draft' } });
+    expect(await screen.findByText(/节点或版本已变更/)).toBeVisible();
+    expect(document.body).not.toHaveTextContent('Full off-page');
+    expect(editor).toHaveValue('unsaved draft');
+  });
+
+  it('loads a compact editor index and only the selected draft statement on a 4.8 Host', async () => {
+    const target = row('off-page', 'right');
+    const index = `${tree}?view=editor`;
+    const { taskReads } = open({
+      '/api/web/bootstrap': { body: { github_enabled: false, task_tree_pages: true, task_editor_index: true } },
+      [index]: { body: { task_id: taskId, nodes: [
+        { node_id: 'another', status: 'OPEN', version: 1 },
+        { node_id: 'off-page', status: 'OPEN', version: 1 },
+      ] } },
+      [`${nodes}/off-page`]: detail(target),
+    }, '?tab=draft&node=off-page');
+    const editor = await screen.findByLabelText(/草稿 Lean 代码/);
+    fireEvent.change(editor, { target: { value: 'keep this draft' } });
+    await waitFor(() => expect(document.body).toHaveTextContent('Full off-page'));
+    expect(taskReads()).toContain(index);
+    expect(taskReads()).not.toContain(`${nodes}/another`);
+    expect(taskReads().some(p => p.includes('include_proofs'))).toBe(false);
+    expect(editor).toHaveValue('keep this draft');
+  });
+
   it('keeps sibling requests and rendered rows mounted while their parent page is revalidated', async () => {
     const delayed = deferred<TreePage>();
     const parent = deferred<TreePage>();

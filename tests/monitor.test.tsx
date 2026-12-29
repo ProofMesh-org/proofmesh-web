@@ -181,6 +181,25 @@ describe('monitor page', () => {
     expect(calls.some(({ path }) => path === '/api/verifiers')).toBe(false);
   });
 
+  it('uses exact status counts without downloading task rows on the overview', async () => {
+    const original = sampleSnapshot();
+    const snap = {
+      ...original, tasks_summary: undefined,
+      outcomes: { ...original.outcomes, tasks_total: 3, tasks_merged: 3, task_status_counts: { MERGED: 2, ARCHIVED: 1 } },
+    };
+    const { calls } = mockHost(anonymousHost({ body: snap }, {
+      'GET /api/web/bootstrap': { body: { github_enabled: false, live_task_status_counts: true } },
+    }));
+    renderMonitorIsolated();
+    const tasks = await screen.findByRole('region', { name: '任务' });
+    expect(within(tasks).getByText('已合并').nextElementSibling).toHaveTextContent('2');
+    expect(within(tasks).getByText('已归档 1')).toBeVisible();
+    expect(calls.some(c => c.path.includes('omit=tasks_summary%2Cleaderboards'))).toBe(true);
+    expect(calls.some(c => c.path.endsWith('omit=leaderboards'))).toBe(false);
+    fireEvent.click(screen.getByRole('tab', { name: /任务进度/ }));
+    await waitFor(() => expect(calls.some(c => c.path.endsWith('omit=leaderboards'))).toBe(true));
+  });
+
   it.each([0, 13])('uses %i current merges even when an archive retains its source', async (merged) => {
     const snap = sampleSnapshot();
     snap.tasks_summary = [
