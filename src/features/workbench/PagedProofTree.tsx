@@ -71,7 +71,9 @@ function pathItem(rows: TreeRow[]) {
 export function PagedProofTree({
   root, total, query, filter, clearFilters, refreshOverview, selectedNodeId, inspector,
 }: TreeProps) {
-  const [memory] = useState<BranchMemory>(() => ({ expanded: new Map(), pages: new Map() }));
+  const [memory] = useState<BranchMemory>(() => ({
+    expanded: new Map(), pages: new Map(), activePages: new Map(),
+  }));
   const [changes, setChanges] = useState(() => ({ serial: 0, pages: new Map<string, number>() }));
   const revision = JSON.stringify([inspector.taskUpdatedAt, changes.serial]);
   const selection = useNodePath(inspector.taskId, selectedNodeId, revision);
@@ -101,12 +103,18 @@ export function PagedProofTree({
     selectedNodeId, select: inspector.onSelectNode,
     pageVersions: changes.pages,
     invalidate: (parent, source) => {
+      if (source) memory.activePages.delete(source);
       // Update summaries on incoming edges and other windows of the same
-      // shared subtree. The source has just loaded fresh data. An expired
+      // shared subtree, including another occurrence whose first request is
+      // still pending. The source has just loaded fresh data. An expired
       // search has no parent scope, so invalidate all hidden windows.
-      const affected = [...memory.pages].filter(([key, view]) =>
+      const cached = [...memory.pages].filter(([key, view]) =>
         key !== source && (!parent || view.parent === parent || view.page.items.some((row) => row.node_id === parent)),
       ).map(([key]) => key);
+      const active = [...memory.activePages].filter(([key, pageParent]) =>
+        key !== source && (!parent || pageParent === parent),
+      ).map(([key]) => key);
+      const affected = new Set([...cached, ...active]);
       setChanges(({ serial, pages }) => {
         const next = new Map(pages);
         for (const key of affected) next.set(key, serial + 1);
@@ -246,6 +254,13 @@ function NodePage({
   const { view, loading, error, retry, request } = useTreePage(
     tree.taskId, revision, scope, tree.memory.pages, () => tree.invalidate(parent, branch), branch,
   );
+  useEffect(() => {
+    if (!branch || !parent || !loading) return;
+    tree.memory.activePages.set(branch, parent);
+    return () => {
+      if (tree.memory.activePages.get(branch) === parent) tree.memory.activePages.delete(branch);
+    };
+  }, [tree.memory, branch, parent, loading]);
   const next = view?.page.next_cursor;
   const history = view?.history ?? [];
   // Keep the object passed to each memoized row stable on a selection or

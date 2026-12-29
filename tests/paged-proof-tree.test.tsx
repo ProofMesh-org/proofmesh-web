@@ -188,6 +188,46 @@ describe('paged proof tree on the workbench route', () => {
     expect(taskReads().filter((p) => p === branch('subtree'))).toHaveLength(4);
   });
 
+  it('does not commit a late response from another shared window after refresh', async () => {
+    const lateShared = deferred<TreePage>();
+    const original = reads.taskNodes;
+    let sharedCalls = 0;
+    let sharedPending: AbortSignal | undefined;
+    vi.spyOn(reads, 'taskNodes').mockImplementation((api, task, scope, after, signal) => {
+      if (scope.parent_node_id === 'subtree') {
+        sharedCalls += 1;
+        if (sharedCalls === 1) return Promise.resolve(page([row('old-child', 'subtree')]).body);
+        if (sharedCalls === 2) {
+          sharedPending = signal;
+          return lateShared.promise;
+        }
+        return Promise.resolve(page([row('new-child', 'subtree')]).body);
+      }
+      return original(api, task, scope, after, signal);
+    });
+    open({
+      [branch('left')]: page([row('subtree', 'left', true)]),
+      [branch('right')]: page([{ ...row('subtree', 'left', true), is_shared: true }]),
+    });
+    await screen.findByText('Preview left');
+    toggle('left');
+    toggle('right');
+    await screen.findByText('共享依赖');
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '展开 subtree 的子节点' })).toHaveLength(2));
+    screen.getAllByRole('button', { name: '展开 subtree 的子节点' }).forEach((button) => fireEvent.click(button));
+    await screen.findByText('Preview old-child');
+    await waitFor(() => expect(sharedCalls).toBe(2));
+
+    const [first] = screen.getAllByRole('group', { name: 'subtree 的子节点分页' });
+    fireEvent.click(within(first).getByRole('button', { name: '刷新' }));
+    await waitFor(() => expect(sharedCalls).toBe(4));
+    await waitFor(() => expect(screen.getAllByText('Preview new-child')).toHaveLength(2));
+    await act(async () => lateShared.resolve(page([row('old-child', 'subtree')]).body));
+
+    expect(sharedPending?.aborted).toBe(true);
+    expect(screen.queryByText('Preview old-child')).toBeNull();
+  });
+
   it('resolves a deep selection by bounded segments, then follows a canonical parent and an unloaded dependency', async () => {
     const target = row('deep', 'parent');
     const parent = row('parent', 'high', true);

@@ -15,6 +15,7 @@ interface PageView {
 export interface BranchMemory {
   expanded: Map<string, boolean>;
   pages: Map<string, PageView>;
+  activePages: Map<string, string>;
 }
 
 /** Only a mounted, expanded branch (or the active search) has a request.
