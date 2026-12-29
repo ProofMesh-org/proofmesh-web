@@ -1049,8 +1049,8 @@ describe('v2 · workbench writes', () => {
     assert.ok(payload.note_id);
     const envelope = (await api.get('/api/tasks/L-task-003/notes', 'dev-prover')).body;
     assert.equal(envelope.untrusted_data_delimiter, 'untrusted_peer_data');
-    assert.equal(envelope.notes[0].note_id, payload.note_id);
-    assert.equal(envelope.notes[0].author_member, 'bob');
+    assert.equal(envelope.notes.at(-1).note_id, payload.note_id);
+    assert.equal(envelope.notes.at(-1).author_member, 'bob');
 
     const handoffErr = await api.post('/mcp', rpc('task_notes', { action: 'post', task_id: 'L-task-003', kind: 'handoff', content: 'retired kind' }), 'dev-prover');
     assert.equal(handoffErr.body.result.isError, true);
@@ -1058,6 +1058,53 @@ describe('v2 · workbench writes', () => {
     const plannerBroadcast = await api.post('/mcp', rpc('task_notes', { action: 'post', task_id: 'L-task-003', kind: 'planner_broadcast', content: 'authoritative note' }), 'dev-planner');
     assert.equal(plannerBroadcast.body.result.isError, false);
     assert.equal(toolPayload(plannerBroadcast).note.authority, 'authoritative');
+  });
+
+  it('filters node notes before limiting and pages task history from zero without gaps', async (t) => {
+    const local = client(await startMockServer({}, (stop) => t.after(stop)));
+    const task = 'L-task-003';
+    const path = `/api/tasks/${task}/notes`;
+    const read = async (query) => {
+      const response = await local.get(`${path}?${query}`, 'dev-prover');
+      assert.equal(response.status, 200);
+      assert.equal(response.body.task_id, task);
+      return response.body;
+    };
+    const ids = (page) => page.notes.map((note) => note.note_id);
+    const initial = ids(await read('limit=50'));
+    const posted = [];
+    for (let i = 0; i < 52; i++) {
+      if (i === 8) {
+        // Create an ID gap so the cursor cannot accidentally work as a row offset.
+        const other = await local.post('/mcp', rpc('task_notes', {
+          action: 'post', task_id: 'L-task-001', node_id: 'child-1', content: 'another task',
+        }), 'dev-prover');
+        assert.equal(other.body.result.isError, false);
+      }
+      const reply = await local.post('/mcp', rpc('task_notes', {
+        action: 'post', task_id: task, node_id: i < 7 ? 'child-1' : 'child-2', content: `progress ${i}`,
+      }), 'dev-prover');
+      posted.push(toolPayload(reply).note_id);
+    }
+    const all = [...initial, ...posted];
+    assert.ok(all.every((id, i) => Number.isSafeInteger(id) && (i === 0 || id > all[i - 1])));
+    const node = await read('node_id=child-1&limit=5');
+    assert.deepEqual(ids(node), posted.slice(2, 7));
+    assert.ok(node.notes.every((note) => note.task_id === task && note.node_id === 'child-1'));
+    assert.equal(node.latest_note_id, posted.at(-1));
+    assert.deepEqual(ids(await read('')), all.slice(-20));
+    assert.deepEqual(ids(await read('limit=50')), all.slice(-50));
+    const first = ids(await read('since_id=0&limit=50'));
+    assert.equal(first.length, 50);
+    const next = ids(await read(`since_id=${first.at(-1)}&limit=50`));
+    assert.deepEqual([...first, ...next], all);
+    assert.deepEqual(ids(await read(`since_id=${all.at(-1)}&limit=50`)), []);
+    assert.deepEqual(ids(await read('since_id=9223372036854775807')), []);
+    for (const query of ['since_id=-1', 'since_id=9223372036854775808', 'limit=0', 'limit=51', 'limit=1&limit=2']) {
+      assert.equal((await local.get(`${path}?${query}`, 'dev-prover')).status, 400, query);
+    }
+    const list = await local.post('/mcp', rpc('task_notes', { action: 'list', task_id: task }), 'dev-prover');
+    assert.equal(toolPayload(list).notes[0].note_id, posted.at(-1));
   });
 
   it('rejects stale release and pause confirmations after a reclaim on the same node', async (t) => {
