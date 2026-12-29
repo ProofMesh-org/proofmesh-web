@@ -157,7 +157,13 @@ describe('routes', () => {
       '工作台',
       '研究项目',
       '接入',
+      '文档',
     ]);
+    const docsLink = within(nav).getByRole('link', { name: '文档' });
+    expect(docsLink.tagName).toBe('A');
+    expect(docsLink).toHaveAttribute('href', '/docs/');
+    expect(docsLink).not.toHaveAttribute('target');
+    expect(docsLink).not.toHaveAttribute('aria-current');
     expect(nav.querySelector('[aria-current="page"]')).toHaveTextContent('监控');
     expect(within(nav).queryByRole('link', { name: '管理' })).not.toBeInTheDocument();
     expect(within(nav).queryByRole('link', { name: '公告' })).not.toBeInTheDocument();
@@ -227,9 +233,37 @@ describe('routes', () => {
       '工作台',
       '研究项目',
       '接入',
+      '文档',
       '管理',
     ]);
     expect(adminLink).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('renders 文档 as a native same-tab anchor to /docs/ outside React Router SPA interception', async () => {
+    host();
+    renderAt('/monitor');
+    expect(await screen.findByRole('heading', { level: 1, name: '集群监控' })).toBeInTheDocument();
+
+    const nav = screen.getByRole('navigation', { name: '主导航' });
+    const docsLink = within(nav).getByRole('link', { name: '文档' });
+    expect(docsLink.tagName).toBe('A');
+    expect(docsLink).toHaveAttribute('href', '/docs/');
+    expect(docsLink).not.toHaveAttribute('target');
+
+    let interceptedByRouter: boolean | null = null;
+    const onWindowClick = (event: MouseEvent) => {
+      interceptedByRouter = event.defaultPrevented;
+      event.preventDefault();
+    };
+    window.addEventListener('click', onWindowClick);
+    try {
+      fireEvent.click(docsLink);
+    } finally {
+      window.removeEventListener('click', onWindowClick);
+    }
+
+    expect(interceptedByRouter).toBe(false);
+    expect(location.pathname).toBe('/monitor');
   });
 
   it('highlights the account capsule on personal-center pages without inventing a primary tab', async () => {

@@ -41,6 +41,8 @@ export const SITE = {
     minMemoryGiB: Number.isFinite(parsedMinMemoryGiB) && parsedMinMemoryGiB > 0 ? parsedMinMemoryGiB : 8,
   },
   repository: 'https://github.com/ProofMesh-org/ProofMesh',
+  /** Standalone VitePress documentation site served at `/docs/` outside the SPA. */
+  docs: '/docs/',
   /** Static bug-report URL (web#77: never append current path, query or credentials). */
   feedbackUrl: 'https://github.com/ProofMesh-org/ProofMesh/issues/new?template=bug_report.yml',
   community: {

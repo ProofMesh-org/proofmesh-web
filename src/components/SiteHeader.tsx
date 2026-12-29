@@ -123,6 +123,7 @@ export function SiteHeader({ noticeCount = 0, onPrefetchRoute }: SiteHeaderProps
         >
           接入
         </Link>
+        <a href={SITE.docs}>文档</a>
         {isAdmin ? (
           <Link
             to="/admin"
