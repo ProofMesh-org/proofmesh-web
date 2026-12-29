@@ -8,6 +8,7 @@ import { commands, reads } from '@/api/endpoints';
 import type { CountCounterexample, NodeRow, Solvability } from '@/api/types';
 import { MarkdownBody } from '@/components/MarkdownPreview';
 import { Badge, CopyButton, LeanCode, useConfirm, useToast } from '@/components/ui';
+import { basePath } from '@/core/base';
 import { formatClock, formatSolvabilityTag } from '@/core/format';
 import { useSessionAccess } from '@/core/session';
 import {
@@ -175,7 +176,7 @@ export function NodeInspector({
   const status = nodeStatusMeta(node.status);
   // Build a clean link without copying private query parameters or proof text.
   const handoff = current && Array.isArray(node.depends_on) ? [
-    new URL(`/workbench/${encodeURIComponent(taskId)}?node=${encodeURIComponent(node.node_id)}`, window.location.origin).href,
+    new URL(`${basePath()}/workbench/${encodeURIComponent(taskId)}?node=${encodeURIComponent(node.node_id)}`, window.location.origin).href,
     `任务 ${taskId} · 节点 ${node.node_id} · v${current.version} · ${current.status}`,
     `直接依赖　${node.depends_on.join('、') || '无'}`,
     '接手前请核对当前版本、租约和节点笔记。',

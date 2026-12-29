@@ -1268,7 +1268,10 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
 });
 
 describe('WorkbenchPage · community relay', () => {
-  it('copies only a clean workbench link and current node metadata without loading other tabs', async () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it.each(['/', '/team/', '/workbench/'])('copies a clean link under %s and current node metadata without loading other tabs', async (base) => {
+    vi.stubEnv('BASE_URL', base);
     writeStoredToken('tok-prover');
     const { calls } = mockHost(authRoutes('prover'));
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -1276,8 +1279,9 @@ describe('WorkbenchPage · community relay', () => {
     renderWorkbench('/workbench/L-deep-tree-069?node=deep-1&private=hide#private');
     fireEvent.click(await screen.findByText('交接节点'));
     fireEvent.click(screen.getByRole('button', { name: '复制接手信息' }));
+    await screen.findByText('接手信息已复制');
     expect(writeText).toHaveBeenCalledWith([
-      window.location.origin + '/workbench/L-deep-tree-069?node=deep-1',
+      window.location.origin + base + 'workbench/L-deep-tree-069?node=deep-1',
       '任务 L-deep-tree-069 · 节点 deep-1 · v1 · DECOMPOSED',
       '直接依赖　无',
       '接手前请核对当前版本、租约和节点笔记。',
