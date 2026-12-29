@@ -10,6 +10,7 @@ import { errorMessage } from '@/api/client';
 import { POLL_INTERVAL_MS } from '@/api/config';
 import { SubTabs, subTabPanelProps } from '@/components/ui';
 import { formatClock } from '@/core/format';
+import { useSession } from '@/core/session';
 import { useLiveSnapshot } from '@/core/live';
 import { LeaderboardTab } from '@/features/monitor/LeaderboardTab';
 import { ModelsTab } from '@/features/monitor/ModelsTab';
@@ -22,7 +23,6 @@ import '@/styles/monitor-join.css';
 export { alertLabel, parseMonitorTab, taskStatusCounts, type MonitorTab };
 
 const liveViews = {
-  overview: 'tasks',
   tasks: 'tasks',
   models: 'summary',
   leaderboard: 'rankings',
@@ -41,18 +41,16 @@ export function MonitorPage() {
   // immediately while it revalidates. Previously one hook changed its key on
   // every tab switch, and useQuery cleared the payload first, so the content
   // (and the task-count badge) shrank to a skeleton and then grew back.
-  const tasksQuery = useLiveSnapshot(
-    liveViews.overview,
-    activeTab === 'overview' || activeTab === 'tasks',
-  );
-  const summaryQuery = useLiveSnapshot(liveViews.models, activeTab === 'models');
+  const { bootstrap, bootstrapReady } = useSession();
+  const compact = bootstrap.live_task_status_counts === true;
+  const overviewActive = activeTab === 'overview' && bootstrapReady;
+  const tasksQuery = useLiveSnapshot(liveViews.tasks, activeTab === 'tasks' || (overviewActive && !compact));
+  const summaryQuery = useLiveSnapshot(liveViews.models, activeTab === 'models' || (overviewActive && compact));
   const rankingsQuery = useLiveSnapshot(liveViews.leaderboard, activeTab === 'leaderboard');
-  const activeQuery =
-    activeTab === 'models'
-      ? summaryQuery
-      : activeTab === 'leaderboard'
-        ? rankingsQuery
-        : tasksQuery;
+  const overviewQuery = compact ? summaryQuery : tasksQuery;
+  const activeQuery = {
+    overview: overviewQuery, tasks: tasksQuery, models: summaryQuery, leaderboard: rankingsQuery,
+  }[activeTab];
   const { data } = activeQuery;
 
   useEffect(() => {
@@ -113,11 +111,11 @@ export function MonitorPage() {
         return (
           <div key={tab.id} {...subTabPanelProps(tabsId, tab.id)} hidden={!isActive}>
             {tab.id === 'overview' ? (
-              tasksQuery.data ? (
-                <OverviewTab snapshot={tasksQuery.data} />
-              ) : tasksQuery.error ? (
+              overviewQuery.data ? (
+                <OverviewTab snapshot={overviewQuery.data} />
+              ) : overviewQuery.error ? (
                 <div className="card empty-state" role="alert">
-                  <p>暂时无法读取集群快照：{errorMessage(tasksQuery.error)}</p>
+                  <p>暂时无法读取集群快照：{errorMessage(overviewQuery.error)}</p>
                 </div>
               ) : (
                 <div className="monitor-grid" aria-busy="true">

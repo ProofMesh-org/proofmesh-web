@@ -78,6 +78,7 @@ export interface LiveOnline {
 }
 
 export interface LiveOutcomes {
+  task_status_counts?: Record<string, number>;
   tasks_total?: number;
   tasks_active?: number;
   tasks_merged?: number;

@@ -27,6 +27,12 @@ export interface TreeOverview extends Omit<TaskDetail, 'nodes'> {
   paused_count: number;
 }
 
+/** Identity and lease data only. Never treat the index as a statement or a tree. */
+export interface EditorIndex extends Pick<TaskDetail, 'task_id' | 'server_time' | 'pending_proposals'> {
+  nodes: Pick<NodeRow, 'node_id' | 'status' | 'version' | 'dispatch_paused' | 'claimed_by'
+    | 'draft_lease_matches' | 'lease_expires_at' | 'lease_epoch'>[];
+}
+
 export type TreeScope =
   | { parent_node_id: string; q?: never; status?: never }
   | { parent_node_id?: never; q: string; status: TreeFilter };

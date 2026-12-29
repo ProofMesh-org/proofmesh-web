@@ -95,6 +95,9 @@ export interface BootstrapResponse {
   tokenless_workbench?: boolean;
   /** Only an explicit true enables paged task reads. */
   task_tree_pages?: boolean;
+  task_editor_index?: boolean;
+  task_switcher?: boolean;
+  live_task_status_counts?: boolean;
   metacognition?: boolean;
   /** True when the Host is actively rejecting reads with 503 `host_maintenance`. */
   maintenance?: boolean;

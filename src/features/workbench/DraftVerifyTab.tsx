@@ -3,12 +3,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { hasMcpCapability } from '@/api/config';
-import { commands, mcpToolResult } from '@/api/endpoints';
+import { commands, mcpToolResult, reads } from '@/api/endpoints';
 import type { Json, NodeRow, TaskDetail } from '@/api/types';
 import { Badge, LeanCode, useToast } from '@/components/ui';
 import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
 import { formatMillis, summarizeText } from '@/core/format';
 import { isVerifierOnlyRoles } from '@/core/roles';
+import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import { nodeStatusMeta, parseListInput } from './utils';
 
@@ -81,6 +82,7 @@ function identifyJob(job: DraftJob, payload: JobIdentity): DraftJob {
 }
 
 export interface DraftVerifyTabProps {
+  active?: boolean;
   task: TaskDetail;
   clockOffsetMs: number;
   initialNodeId?: string | null;
@@ -100,8 +102,8 @@ function leaseProblem(node: NodeRow | null, memberId: string | null, clockOffset
   return '';
 }
 
-export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChange, onVerified }: DraftVerifyTabProps) {
-  const { client, connected, memberId, roles, rolesReady, bootstrap } = useSession();
+export function DraftVerifyTab({ active = true, task, clockOffsetMs, initialNodeId, onNodeChange, onVerified }: DraftVerifyTabProps) {
+  const { client, connected, memberId, roles, rolesReady, bootstrap, authEpoch } = useSession();
   const toast = useToast();
   const nodes = task.nodes ?? [];
   const hasMcp = hasMcpCapability(bootstrap);
@@ -143,6 +145,20 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
     () => nodes.find((node) => node.node_id === nodeId) ?? null,
     [nodes, nodeId],
   );
+
+  const compact = bootstrap.task_tree_pages && bootstrap.task_editor_index;
+  const statement = useQuery({
+    enabled: active,
+    key: compact && selectedNode ? JSON.stringify([authEpoch, task.task_id, nodeId, selectedNode.version]) : null,
+    fetcher: async signal => {
+      const detail = await reads.taskNode(client, task.task_id, nodeId, signal);
+      if (detail.task_id !== task.task_id || detail.node_id !== nodeId ||
+          detail.version !== selectedNode?.version || typeof detail.statement !== 'string') {
+        throw new Error('节点或版本已变更，请刷新任务。');
+      }
+      return detail.statement;
+    },
+  });
 
   // Re-render when this lease expires, without polling or changing the draft target.
   const [, setExpiredAt] = useState(0);
@@ -409,9 +425,13 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
               </div>
             </div>
 
-            {selectedNode ? (
+            {compact && statement.error ? (
+              <p role="alert">读取目标命题失败，{errorMessage(statement.error)}
+                <button type="button" className="button" onClick={statement.refresh}>重试</button>
+              </p>
+            ) : selectedNode ? (
               <LeanCode
-                code={selectedNode.statement || ''}
+                code={compact ? statement.data ?? '正在加载目标命题…' : selectedNode.statement || ''}
                 title={`目标命题 · ${selectedNode.node_id}`}
                 maxHeight={180}
               />

@@ -60,10 +60,15 @@ export function OverviewTab({ snapshot }: { snapshot: LiveSnapshot }) {
   );
   const outcomes = snapshot.outcomes;
   const tasks = snapshot.tasks_summary ?? [];
-  const counts = taskStatusCounts(tasks);
-  // tasks_merged counts retained merged sources, including archived tasks.
-  // Only a complete catalogue can tell us how many are currently MERGED.
-  const complete = tasks.length === outcomes?.tasks_total && tasks.every((task) => task.status);
+  const totals = outcomes?.task_status_counts;
+  const grouped = totals && Object.entries(totals);
+  const exact = grouped && grouped.every(([status, n]) => status && Number.isSafeInteger(n) && n >= 0)
+    && grouped.reduce((sum, [, n]) => sum + n, 0) === outcomes?.tasks_total;
+  const counts = exact
+    ? grouped.map(([status, count]) => ({ status, count })).sort((a, b) => b.count - a.count)
+    : taskStatusCounts(tasks);
+  // tasks_merged also includes archived tasks with retained merged sources.
+  const complete = exact || (tasks.length === outcomes?.tasks_total && tasks.every((task) => task.status));
   const merged = complete ? counts.find(({ status }) => status === 'MERGED')?.count ?? 0 : outcomes?.tasks_merged;
   const runtime = snapshot.runtime;
   const verifiers = online?.verifiers;
