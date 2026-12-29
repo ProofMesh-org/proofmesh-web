@@ -143,6 +143,9 @@ export function ProposalsPolicyTab({
     );
   const canApprove = supportsProposalReview && hasReviewDetails && canManage && canApproveProposals(health);
 
+  const ownProposal = (proposal: ProposalRow) =>
+    Boolean(session.memberId && proposal.proposer_member?.toLowerCase() === session.memberId.toLowerCase());
+
   /* Proposal review modal state */
   const [reviewTarget, setReviewTarget] = useState<{ proposal: ProposalRow; decision: 'approve' | 'reject' } | null>(
     null,
@@ -171,7 +174,7 @@ export function ProposalsPolicyTab({
 
   const submitReview = async (event: FormEvent) => {
     event.preventDefault();
-    if (!canApprove || !reviewTarget || reviewBusy) return;
+    if (!canApprove || !reviewTarget || ownProposal(reviewTarget.proposal) || reviewBusy) return;
     const { proposal, decision } = reviewTarget;
     if (decision === 'reject' && !reviewNote.trim()) {
       setReviewError('驳回提案时必须填写审批说明（review_note）');
@@ -463,7 +466,9 @@ export function ProposalsPolicyTab({
                       <Badge tone="skin">胶水：{checkLabel(proposal.glue_check)}</Badge>
                     ) : null}
                   </div>
-                  {canApprove ? (
+                  {canApprove && ownProposal(proposal) ? (
+                    <span className="muted">你提交的提案需由其他有权限的成员复核。</span>
+                  ) : canApprove ? (
                     <div className="cluster" style={{ gap: 8 }}>
                       <button
                         type="button"

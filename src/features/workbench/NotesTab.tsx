@@ -67,6 +67,8 @@ export function NotesTab({
   const [kind, setKind] = useState('proof_idea');
   const [nodeId, setNodeId] = useState('');
   const [content, setContent] = useState('');
+  const target = nodeId ? task.nodes?.find((node) => node.node_id === nodeId) : undefined;
+  const canUseTemplate = target && Number.isInteger(target.version) && (kind === 'proof_idea' || kind === 'blocker');
   const [editorRevision, setEditorRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
@@ -228,6 +230,23 @@ export function NotesTab({
               <label className="field-label" htmlFor="wb-note-content">
                 内容 *
               </label>
+              {canUseTemplate ? (
+                <button
+                  type="button"
+                  className="button button-small"
+                  disabled={busy || content.length > 0}
+                  onClick={() => {
+                    if (busy || content) return;
+                    setContent([
+                      `目标　${target.node_id} v${target.version}`,
+                      '成果　', '条件　', '证据　', '障碍　', '下一步　',
+                    ].join('\n\n'));
+                    setFormError('');
+                  }}
+                >
+                  填写交接模板
+                </button>
+              ) : null}
               <MarkdownEditor
                 key={editorRevision}
                 idPrefix="wb-note"
