@@ -1,0 +1,92 @@
+{
+  "settings": {
+    "planner_can_create_tasks": {
+      "overridden": false,
+      "startup": true,
+      "value": true,
+      "version": 0
+    }
+  },
+  "overview": {
+    "config": {
+      "controls": [
+        {
+          "boolean": true,
+          "choices": null,
+          "disabled_choices": [],
+          "help": "用于成员 Planner，Host 与管理员始终可以建题",
+          "integer": false,
+          "json": false,
+          "key": "planner_can_create_tasks",
+          "label": "Planner 建题权限",
+          "overridden": false,
+          "startup": true,
+          "text": false,
+          "value": true,
+          "version": 0
+        }
+      ],
+      "persistent": true
+    },
+    "live": {
+      "workers": [
+        {
+          "active_jobs": 1,
+          "canary_failed": 0,
+          "canary_passed": 0,
+          "display_name": "example-worker",
+          "health_status": "HEALTHY",
+          "max_concurrency": 4,
+          "member_id": "member-example",
+          "participant_shared_drafts": true,
+          "probe_pending": false,
+          "quarantined": false,
+          "status": "ONLINE",
+          "trusted": true,
+          "worker_id": "edge-0123456789ab",
+          "worker_version": "pmev-0.4.0"
+        }
+      ]
+    }
+  },
+  "verifiers": {
+    "workers": [
+      {
+        "active_jobs": 1,
+        "available_draft_slots": 3,
+        "available_slots": 3,
+        "available_trusted_slots": 3,
+        "capabilities": {
+          "participant_shared_drafts": true
+        },
+        "capacity_reason": "ok",
+        "configured_slots": 4,
+        "display_name": "example-worker",
+        "health_status": "HEALTHY",
+        "historical_counters": "uncollected",
+        "jobs_completed": 0,
+        "jobs_failed": 0,
+        "jobs_reported": false,
+        "max_concurrency": 4,
+        "quarantined": false,
+        "ready": true,
+        "status": "ONLINE",
+        "trusted": true,
+        "worker_id": "edge-0123456789ab"
+      }
+    ],
+    "online_workers": 1,
+    "total_workers": 1,
+    "verifier_mode": "remote",
+    "jobs": {
+      "QUEUED": 3,
+      "CLAIMED": 1,
+      "DONE": 0,
+      "FAILED": 0
+    },
+    "available_trusted_slots": 3,
+    "available_draft_slots": 3,
+    "queued_trusted_jobs": 2,
+    "queued_draft_jobs": 1
+  }
+}
