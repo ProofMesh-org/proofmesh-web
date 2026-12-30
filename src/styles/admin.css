@@ -337,6 +337,20 @@
   gap: 12px;
 }
 
+.admin-lease-quota {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+
+.admin-lease-quota .form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  align-items: start;
+}
+
+.admin-lease-quota output {
+  font-variant-numeric: tabular-nums;
+}
+
 /* 409 Conflict alert inside setting / policy forms */
 
 .admin-conflict {

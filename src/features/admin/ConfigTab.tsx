@@ -33,6 +33,8 @@ import {
   generateRequestKey,
   SETTING_LABELS,
 } from './utils';
+import { LeaseQuotaCard } from './LeaseQuotaCard';
+import { isQuotaSetting, QUOTA_KEY } from './leaseQuota';
 
 interface MergedNoticeRow {
   id: number;
@@ -308,7 +310,10 @@ export function ConfigTab({ active = true, overview, overviewReady, overviewErro
   /* Engine 3.1.0 removed this key. Ignore it even if an older snapshot still
      advertises it, so the console can never submit the retired payload shape. */
   const overviewControls = useMemo(
-    () => (overview?.config?.controls ?? []).filter((control) => !RETIRED_SETTING_KEYS.has(control.key)),
+    // Only the versioned settings map authorizes the quota editor. Never fall
+    // back to an unversioned JSON field for this key.
+    () => (overview?.config?.controls ?? []).filter((control) =>
+      control.key !== QUOTA_KEY && !RETIRED_SETTING_KEYS.has(control.key)),
     [overview?.config?.controls],
   );
 
@@ -978,6 +983,13 @@ interface VersionedSettingCardProps {
  *  throwing while reading `entry.value` (e.g. Host snapshot `version: null`). */
 function VersionedSettingCard(props: VersionedSettingCardProps) {
   if (!isRuntimeSettingValue(props.entry)) return null;
+  if (props.settingKey === QUOTA_KEY) {
+    return isQuotaSetting(props.entry) ? (
+      <LeaseQuotaCard entry={props.entry} onConflict={props.onReload} />
+    ) : (
+      <p role="alert" className="field-error">活跃租约配额格式异常，无法编辑。请刷新设置。</p>
+    );
+  }
   return <VersionedSettingCardBody {...props} entry={props.entry} />;
 }
 
