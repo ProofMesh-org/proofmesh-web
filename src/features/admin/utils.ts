@@ -34,6 +34,11 @@ export const GATEWAY_STATES: Record<string, string> = {
 };
 
 export const SETTING_LABELS: Record<string, { label: string; help: string; effect: string }> = {
+  scoring_mode: {
+    label: '计分引擎模式',
+    help: '保存后立即切换 Host 的计分引擎。',
+    effect: 'Legacy 使用原有规则。Points 微服务提供动态悬赏、3 小时锁价和验证机算力激励。',
+  },
   planner_can_create_tasks: {
     label: '允许 Planner 创建任务',
     help: '关闭后仅管理员可创建新证明任务（带乐观版本校验）。',

@@ -210,7 +210,7 @@ export interface ConfigTabProps {
 }
 
 export function ConfigTab({ active = true, overview, overviewReady, overviewError, onRefreshOverview }: ConfigTabProps) {
-  const { client, authEpoch } = useSession();
+  const { client, authEpoch, refreshBootstrap } = useSession();
 
   /* Track which authEpoch a payload was fetched for. `useQuery` keeps the previous
    * `data` for one render after a key change (the reset effect runs post-commit),
@@ -242,6 +242,14 @@ export function ConfigTab({ active = true, overview, overviewReady, overviewErro
     settingsQuery.refresh();
     onRefreshOverview();
   };
+
+  const scoringMode = settingsQuery.data?.scoring_mode;
+  const scoringVersion = settingsQuery.data?.scoring_mode_version;
+  const pointsConfigured = settingsQuery.data?.points_service_configured;
+  const scoringSetting = (scoringMode === 'legacy' || scoringMode === 'microservice') &&
+    typeof scoringVersion === 'number' && Number.isSafeInteger(scoringVersion)
+    ? { value: scoringMode, version: scoringVersion, startup: undefined, overridden: false }
+    : null;
 
   /* Identity isolation: only trust payloads fetched for the current authEpoch.
    * This hides the previous epoch's data from the very first render after a token
@@ -285,6 +293,8 @@ export function ConfigTab({ active = true, overview, overviewReady, overviewErro
     let dropped = 0;
     for (const [key, entry] of Object.entries(data)) {
       if (RETIRED_SETTING_KEYS.has(key)) continue;
+      if (key === 'scoring_mode_version' || key === 'points_service_configured' ||
+          (key === 'scoring_mode' && typeof entry === 'string')) continue;
       if (isRuntimeSettingValue(entry)) entries.push([key, entry]);
       else dropped += 1;
     }
@@ -357,7 +367,7 @@ export function ConfigTab({ active = true, overview, overviewReady, overviewErro
           </p>
         ) : null}
 
-        {settingsEntries.length === 0 && overviewControls.length === 0 ? (
+        {!scoringSetting && settingsEntries.length === 0 && overviewControls.length === 0 ? (
           overviewError ? (
             <p className="field-error" role="alert">
               读取管理员概览失败，运行时设置可能不完整：{errorMessage(overviewError)}
@@ -367,6 +377,19 @@ export function ConfigTab({ active = true, overview, overviewReady, overviewErro
           )
         ) : (
           <div className="admin-settings-grid">
+            {scoringSetting && (
+              <VersionedSettingCard
+                key={`scoring_mode:${authEpoch}`}
+                settingKey="scoring_mode"
+                entry={scoringSetting}
+                pointsConfigured={pointsConfigured}
+                onSaved={() => {
+                  refreshSettings();
+                  void refreshBootstrap();
+                }}
+                onReload={refreshSettings}
+              />
+            )}
             {settingsEntries.map(([settingKey, entry]) => (
               <VersionedSettingCard
                 key={settingKey}
@@ -377,7 +400,7 @@ export function ConfigTab({ active = true, overview, overviewReady, overviewErro
               />
             ))}
             {overviewControls
-              .filter((ctrl) => !settingsEntries.some(([k]) => k === ctrl.key))
+              .filter((ctrl) => !(scoringSetting && ctrl.key === 'scoring_mode') && !settingsEntries.some(([k]) => k === ctrl.key))
               .map((control) => (
                 <ControlSettingCard
                   key={control.key}
@@ -970,6 +993,7 @@ function resolveWriteOutcome(
 interface VersionedSettingCardProps {
   settingKey: string;
   entry: RuntimeSettingValue | null | undefined;
+  pointsConfigured?: boolean;
   onSaved: () => void;
   onReload: () => void;
 }
@@ -988,6 +1012,7 @@ function describeSetting({ value, version }: RuntimeSettingValue) {
 function VersionedSettingCardBody({
   settingKey,
   entry,
+  pointsConfigured,
   onSaved,
   onReload,
 }: VersionedSettingCardProps & { entry: RuntimeSettingValue }) {
@@ -1020,6 +1045,8 @@ function VersionedSettingCardBody({
   const [localError, setLocalError] = useState<string | null>(null);
 
   const meta = SETTING_LABELS[settingKey];
+  const scoring = settingKey === 'scoring_mode';
+  const unavailableMode = scoring && pointsConfigured === false && draft === 'microservice';
   const expected = typeof base.version === 'number' ? base.version : base.value;
 
   const writeValue = async (value: unknown) => {
@@ -1065,6 +1092,7 @@ function VersionedSettingCardBody({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (unavailableMode) return;
     let parsed: unknown;
     if (isBool) {
       parsed = Boolean(draft);
@@ -1126,9 +1154,14 @@ function VersionedSettingCardBody({
       {meta?.help ? <p className="field-hint">{meta.help}</p> : null}
       <div className="admin-setting-meta">
         <span>当前：{formatSettingValue(current.value)}</span>
-        <span className="dot-sep" aria-hidden="true">·</span>
-        <span>启动值：{formatSettingValue(entry.startup)}</span>
+        {!scoring && (
+          <>
+            <span className="dot-sep" aria-hidden="true">·</span>
+            <span>启动值：{formatSettingValue(entry.startup)}</span>
+          </>
+        )}
       </div>
+      {scoring && pointsConfigured === false && <p className="field-hint">Host 尚未配置积分微服务。</p>}
 
       {conflict || changed ? (
         <div className="admin-conflict" role="alert">
@@ -1152,7 +1185,18 @@ function VersionedSettingCardBody({
       ) : null}
 
       <form className="admin-setting-form" onSubmit={handleSubmit}>
-        {isBool ? (
+        {scoring ? (
+          <select
+            id={inputId}
+            className="select"
+            disabled={busy}
+            value={String(draft)}
+            onChange={(event) => setDraft(event.target.value)}
+          >
+            <option value="legacy">Legacy 硬编码计分</option>
+            <option value="microservice" disabled={pointsConfigured === false}>Points 微服务动态激励</option>
+          </select>
+        ) : isBool ? (
           <label className="checkbox-row">
             <input
               id={inputId}
@@ -1192,17 +1236,17 @@ function VersionedSettingCardBody({
         ) : null}
 
         <div className="cluster">
-          <button type="submit" className="button button-primary button-small" disabled={busy}>
+          <button type="submit" className="button button-primary button-small" disabled={busy || unavailableMode}>
             {busy ? '保存中…' : '保存设置'}
           </button>
-          <button
+          {!scoring && <button
             type="button"
             className="button button-small button-quiet"
             disabled={busy || !entry.overridden}
             onClick={() => void writeValue(null)}
           >
             恢复启动值
-          </button>
+          </button>}
         </div>
       </form>
     </article>

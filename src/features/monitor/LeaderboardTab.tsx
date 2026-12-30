@@ -38,7 +38,7 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
   const githubUnbound = githubBindingState(bootstrap) === 'unbound';
 
   const leaderboardQuery = useMonitorQuery<Leaderboard>({
-    key: canReadBoard ? `monitor-leaderboard:${authEpoch}` : null,
+    key: canReadBoard ? `monitor-leaderboard:${authEpoch}:${bootstrap.scoring_mode ?? 'legacy'}` : null,
     enabled: active,
     fetcher: (signal) => reads.leaderboard(client, signal),
   });
@@ -467,7 +467,7 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
                 </button>
               }
             />
-            {leaderboardQuery.data?.scoring_formula ? (
+            {bootstrap.scoring_mode !== 'microservice' && leaderboardQuery.data?.scoring_formula ? (
               <details className="formula-details">
                 <summary>查看计分公式</summary>
                 <pre className="formula-code">{leaderboardQuery.data.scoring_formula}</pre>
