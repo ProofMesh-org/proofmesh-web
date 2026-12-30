@@ -2,6 +2,7 @@
 import { ApiError } from '@/api/client';
 import { paths, reads } from '@/api/endpoints';
 import type { AccountPointsDetails, CreditMember, Leaderboard, PointSource, WorkNodeRef } from '@/api/types';
+import { isAbortError } from '@/core/hooks';
 import { isFiniteNumber } from './format';
 
 const sourceLabels = {
@@ -18,19 +19,41 @@ export interface Contribution {
   value: number;
 }
 
-export async function readAccountLeaderboard(client: ApiClient, signal: AbortSignal) {
+async function readAccountLeaderboard(client: ApiClient, signal: AbortSignal) {
   const board = await reads.accountLeaderboard(client, signal);
   if (!Array.isArray(board?.members)) throw new Error('积分榜数据格式不可用');
   return board;
 }
 
-export async function readAccountPoints(client: ApiClient, memberId: string, signal: AbortSignal) {
+async function readAccountPoints(client: ApiClient, memberId: string, signal: AbortSignal) {
   const data = await reads.mePoints(client, signal);
   // Never render an optional adapter response belonging to another identity.
-  if (!matchesMember(data?.member_id, memberId)) {
+  if (data?.member_id !== memberId) {
     throw new ApiError('积分会话已变更', { status: 403, path: paths.mePoints() });
   }
   return data;
+}
+
+async function readPointsSource<T>(read: Promise<T>) {
+  try {
+    return { data: await read, error: null };
+  } catch (error) {
+    if (isAbortError(error) || (error instanceof ApiError && error.unauthorized)) {
+      throw error;
+    }
+    return { data: null, error };
+  }
+}
+
+export async function readPointsSources(client: ApiClient, memberId: string, hasDetail: boolean, signal: AbortSignal) {
+  // Commit both reads as one snapshot so a denied query drops both payloads.
+  const [board, details] = await Promise.all([
+    readPointsSource(readAccountLeaderboard(client, signal)),
+    hasDetail ? readPointsSource(readAccountPoints(client, memberId, signal)) : null,
+  ]);
+  const rateLimit = [board.error, details?.error].find((error) => error instanceof ApiError && error.rateLimited);
+  if (rateLimit) throw rateLimit;
+  return { board, details: details?.data ?? null };
 }
 
 function matchesMember(value: unknown, memberId: string) {
@@ -105,7 +128,7 @@ export function pointsTimeline(details: AccountPointsDetails | null, solved: Wor
   };
 }
 
-export function leaseProgress(row: CreditMember | undefined, source: string | undefined, details: AccountPointsDetails | null) {
+export function leaseProgress(details: AccountPointsDetails | null) {
   const reported = details?.lease_quota;
   if (reported && Number.isInteger(reported.extra_leases) && reported.extra_leases >= 0
     && isFiniteNumber(reported.points_since_last) && reported.points_since_last >= 0
@@ -113,14 +136,5 @@ export function leaseProgress(row: CreditMember | undefined, source: string | un
       || (isFiniteNumber(reported.points_until_next) && reported.points_until_next > 0))) {
     return reported;
   }
-  // The current points service grants one extra slot per 100 points, capped at four.
-  // Only its authoritative leaderboard uses this quota policy.
-  if (source !== 'proofmesh-points') return null;
-  const score = Math.max(0, isFiniteNumber(row?.total_score) ? row.total_score : 0);
-  const extra = Math.min(4, Math.floor(score / 100));
-  return {
-    extra_leases: extra,
-    points_since_last: score - extra * 100,
-    points_until_next: extra === 4 ? null : (extra + 1) * 100 - score,
-  };
+  return null;
 }

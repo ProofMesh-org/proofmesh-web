@@ -1,13 +1,12 @@
 ﻿import { Link } from 'react-router-dom';
 import { ApiError, errorMessage, type ApiClient } from '@/api/client';
-import type { AccountPointsDetails, GithubAccount, Leaderboard, WorkNodeRef } from '@/api/types';
+import type { GithubAccount, WorkNodeRef } from '@/api/types';
 import { Badge } from '@/components/ui';
 import { formatInteger, formatPercent } from '@/core/format';
-import { useQuery, type QueryState } from '@/core/hooks';
+import { useQuery } from '@/core/hooks';
 import { formatScore, formatTimestamp, isFiniteNumber } from './format';
 import {
-  contributionBreakdown, findRankedMember, leaseProgress, pointsTimeline, readAccountLeaderboard,
-  readAccountPoints, type Contribution,
+  contributionBreakdown, findRankedMember, leaseProgress, pointsTimeline, readPointsSources, type Contribution,
 } from './points';
 import './AccountPointsPanel.css';
 
@@ -22,19 +21,14 @@ interface Props {
 const pollIntervalMs = 90_000;
 
 export function AccountPointsPanel({ memberId, client, capabilities, credits, solved = [] }: Props) {
-  const board = useQuery({
-    key: memberId ?? null,
-    fetcher: (signal) => readAccountLeaderboard(client, signal),
+  const hasDetail = capabilities?.includes('member_points') ?? false;
+  const query = useQuery({
+    key: memberId ? JSON.stringify([memberId, hasDetail]) : null,
+    fetcher: (signal) => readPointsSources(client, memberId!, hasDetail, signal),
     interval: pollIntervalMs,
     clearDataOnUnauthorized: true,
   });
-  const details = useQuery({
-    key: capabilities?.includes('member_points') && memberId ? memberId : null,
-    fetcher: (signal) => readAccountPoints(client, memberId!, signal),
-    interval: pollIntervalMs,
-    clearDataOnUnauthorized: true,
-  });
-  const denied = [board.error, details.error].some((error) => error instanceof ApiError && error.unauthorized);
+  const denied = query.error instanceof ApiError && query.error.unauthorized;
   return (
     <section className="card account-points" aria-label="个人积分">
       <header className="account-points-header">
@@ -44,8 +38,8 @@ export function AccountPointsPanel({ memberId, client, capabilities, credits, so
       {!memberId ? <p>绑定具名成员身份后即可查看个人积分。</p>
         : denied ? <p role="status">当前会话无法读取个人积分。请检查成员凭据。</p>
         : <PointsContent
-            board={board}
-            details={details}
+            data={query.data}
+            error={query.error}
             memberId={memberId}
             credits={credits}
             solved={solved}
@@ -55,32 +49,33 @@ export function AccountPointsPanel({ memberId, client, capabilities, credits, so
 }
 
 function PointsContent({
-  board, details, memberId, credits, solved,
+  data, error, memberId, credits, solved,
 }: Required<Pick<Props, 'memberId' | 'solved'>> & {
-  board: QueryState<Leaderboard>;
-  details: QueryState<AccountPointsDetails>;
+  data: Awaited<ReturnType<typeof readPointsSources>> | null;
+  error: Error | null;
   credits: Props['credits'];
 }) {
-  const boardData = board.error ? null : board.data;
-  const detailData = details.error ? null : details.data;
+  const boardData = data?.board.data ?? null;
+  const boardError = data?.board.error;
+  const detailData = data?.details ?? null;
   const ranked = findRankedMember(boardData, memberId);
   const member = ranked?.member;
   const internal = credits?.internal;
   const mainSite = credits?.main_site;
-  const legacyFallback = board.error instanceof ApiError && board.error.status === 404;
+  const legacyFallback = boardError instanceof ApiError && boardError.status === 404;
   const score = boardData ? (member ? member.total_score : 0) : legacyFallback ? internal?.score : undefined;
   const share = boardData ? member?.share_pct : legacyFallback ? internal?.share_pct : undefined;
   const rank = boardData ? ranked?.rank : legacyFallback ? internal?.rank : undefined;
   const breakdown = contributionBreakdown(member, detailData);
   const trend = pointsTimeline(detailData, solved);
-  const quota = leaseProgress(member, boardData?.scoring_source, detailData);
-  const rateLimit = [board.error, details.error].find((error) => error instanceof ApiError && error.rateLimited);
+  const quota = leaseProgress(detailData);
+  const rateLimit = error instanceof ApiError && error.rateLimited ? error : null;
   const zero = score === 0;
   return (
     <>
-      {rateLimit instanceof ApiError && <p role="status">{pointsRateLimitMessage(rateLimit)}</p>}
-      {board.error && !legacyFallback && !rateLimit && <p role="status">暂时无法读取积分榜，请稍后再试。</p>}
-      {!board.data && !board.error && <p role="status">正在读取积分榜…</p>}
+      {rateLimit && <p role="status">{pointsRateLimitMessage(rateLimit)}</p>}
+      {boardError && !legacyFallback && !rateLimit ? <p role="status">暂时无法读取积分榜，请稍后再试。</p> : null}
+      {!data && !error && <p role="status">正在读取积分榜…</p>}
       <dl className="account-points-totals" aria-label="积分来源">
         <div>
           <dt>内部贡献分</dt>

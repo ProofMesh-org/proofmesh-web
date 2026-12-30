@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
 import type { AgentsReport, GithubAccount, MemberPatRecord } from '../src/api/types';
@@ -724,8 +724,7 @@ describe('personal points panel', () => {
     expect(await within(panel).findByText('257')).toBeInTheDocument();
     expect(within(panel).getByText('Verifier 算力分')).toBeInTheDocument();
     expect(within(panel).getByText('57 积分')).toBeInTheDocument();
-    expect(within(panel).getByText('积分已解锁 2 个额外名额。')).toBeInTheDocument();
-    expect(within(panel).getByRole('progressbar')).toHaveAttribute('value', '57');
+    expect(within(panel).queryByLabelText('并发租约积分权益')).not.toBeInTheDocument();
     expect(calls.some((call) => call.path === '/auth/github/account')).toBe(false);
   });
 
@@ -754,6 +753,7 @@ describe('personal points panel', () => {
         breakdown: { proof: 180, decomposition: 46, handoff: 4, research: 15, compute: 12 },
         daily: [{ day: '2026-12-24', score: 46 }, { day: '2026-12-29', score: -5 }],
         entries: [{ task_id: 'task detail', node_id: 'leaf/2', source: 'research', score: 15, settled_at: 1797010000 }],
+        lease_quota: { extra_leases: 1, points_since_last: 42, points_until_next: 58 },
       } },
     });
     renderAt('/account');
@@ -763,6 +763,8 @@ describe('personal points panel', () => {
     expect(within(panel).getAllByText('研究台交付')).toHaveLength(2);
     expect(within(panel).getByText('入账积分明细（UTC）')).toBeInTheDocument();
     expect(panel.querySelector('time[datetime="2026-12-29"]')?.parentElement).toHaveTextContent('-5');
+    expect(within(panel).getByText('积分已解锁 1 个额外名额。')).toBeInTheDocument();
+    expect(within(panel).getByRole('progressbar')).toHaveAttribute('value', '42');
   });
 
   it('plots only dated resolved nodes when the Host provides work history without a ledger', async () => {
@@ -802,6 +804,55 @@ describe('personal points panel', () => {
     expect(screen.getByRole('region', { name: '个人访问令牌' })).toBeInTheDocument();
     expect(screen.getByLabelText('我的在线节点与 Agent 管理')).toBeInTheDocument();
     expect(calls.some((call) => call.path === '/api/me/tokens')).toBe(true);
+  });
+
+  it.each(['/api/leaderboard', '/api/me/points'])('clears both payloads when %s denies access and waits for a fresh snapshot', async (deniedPath) => {
+    const detail = (taskId: string) => ({ member_id: 'octo', entries: [
+      { task_id: taskId, node_id: 'leaf', source: 'proof', score: 15, settled_at: 1797010000 },
+    ] });
+    const { fetchMock } = mockHost({
+      ...signedInBootstrap,
+      'GET /api/web/bootstrap': { body: { ...signedInBootstrap['GET /api/web/bootstrap'].body, capabilities: ['member_points'] } },
+      'POST /auth/github/account': { body: sampleAccount() },
+      '/api/me/tokens': { body: [] },
+      '/api/me/agents?activity=1': { body: sampleAgents() },
+      '/api/leaderboard': { body: pointsBoard([contributionRow]) },
+      '/api/me/points': { body: detail('old-task') },
+    });
+    const normalFetch = fetchMock.getMockImplementation()!;
+    let phase = 'initial';
+    let finishSlowRead: (() => void) | undefined;
+    fetchMock.mockImplementation(async (input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (phase === 'denied' && path === deniedPath) return new Response(null, { status: 403 });
+      if (phase === 'recovery' && (path === '/api/leaderboard' || path === '/api/me/points')) {
+        if (path !== deniedPath) await new Promise<void>((resolve) => { finishSlowRead = resolve; });
+        const body = path === '/api/leaderboard' ? pointsBoard([{ ...contributionRow, total_score: 305 }]) : detail('fresh-task');
+        return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+      }
+      return normalFetch(input, init);
+    });
+
+    renderAt('/account');
+    const panel = await screen.findByRole('region', { name: '个人积分' });
+    expect(await within(panel).findByRole('link', { name: 'old-task / leaf' })).toBeInTheDocument();
+    expect(within(panel).getByText('257')).toBeInTheDocument();
+    phase = 'denied';
+    fireEvent(document, new Event('visibilitychange'));
+    expect(await within(panel).findByText(/当前会话无法读取个人积分/)).toBeInTheDocument();
+
+    phase = 'recovery';
+    await act(async () => { fireEvent(document, new Event('visibilitychange')); });
+    expect(finishSlowRead).toBeDefined();
+    expect(within(panel).getByText(/当前会话无法读取个人积分/)).toBeInTheDocument();
+    expect(within(panel).queryByRole('link', { name: 'old-task / leaf' })).not.toBeInTheDocument();
+    expect(within(panel).queryByText('257')).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '个人访问令牌' })).toBeInTheDocument();
+    expect(screen.getByLabelText('我的在线节点与 Agent 管理')).toBeInTheDocument();
+
+    await act(async () => { finishSlowRead!(); });
+    expect(await within(panel).findByRole('link', { name: 'fresh-task / leaf' })).toBeInTheDocument();
+    expect(within(panel).getByText('305')).toBeInTheDocument();
   });
 
   it('isolates 500 and never reports an outage as a zero balance', async () => {
