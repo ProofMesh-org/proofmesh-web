@@ -6,6 +6,7 @@
  * (`rust/crates/pm-router` v4.2+); payload shapes live in ./types and ./live.
  */
 
+import type { RequestOptions } from './client';
 import { apiBase } from './config';
 import type { LiveSnapshot } from './live';
 import type { TreeOverview, TreePage, TreePath, TreeScope } from './taskTree';
@@ -14,6 +15,7 @@ import type {
   AdminOverview,
   AdminSettingsResponse,
   AgentNoticesResponse,
+  AccountPointsDetails,
   AgentsActivityReport,
   AgentsReport,
   BindProjectBenchBody,
@@ -137,6 +139,7 @@ export const paths = {
     }),
   githubAccount: () => '/auth/github/account',
   githubLogout: () => '/auth/github/logout',
+  mePoints: () => '/api/me/points',
   meAgents: () => '/api/me/agents',
   meAgentsActivity: () => '/api/me/agents?activity=1',
   meAgentsRevoke: () => '/api/me/agents/revoke',
@@ -215,10 +218,7 @@ export const paths = {
 } as const;
 
 export interface Reader {
-  get<T>(
-    path: string,
-    options?: { signal?: AbortSignal; noCache?: boolean; timeoutMs?: number; omitAuth?: boolean },
-  ): Promise<T>;
+  get<T>(path: string, options?: RequestOptions): Promise<T>;
 }
 
 export interface Writer {
@@ -232,6 +232,10 @@ export interface DeleteWriter { delete<T>(path: string, options?: { signal?: Abo
 
 type Signal = AbortSignal | undefined;
 type ReadOptions = { signal?: Signal; timeoutMs?: number; noCache?: boolean };
+
+function optionalAccountRead(signal?: Signal): RequestOptions {
+  return { signal, noCache: true, localAuthError: true };
+}
 
 export const NOTE_PAGE_SIZE = 50;
 
@@ -256,6 +260,10 @@ export const reads = {
     api.get<DispatchQueue>(paths.dispatchQueue(params), { signal }),
 
   /* account */
+  accountLeaderboard: (api: Reader, signal?: Signal) =>
+    api.get<Leaderboard>(paths.leaderboard(), optionalAccountRead(signal)),
+  mePoints: (api: Reader, signal?: Signal) =>
+    api.get<AccountPointsDetails>(paths.mePoints(), optionalAccountRead(signal)),
   meAgents: (api: Reader, signal?: Signal) => api.get<AgentsReport>(paths.meAgents(), { signal }),
   meAgentsActivity: (api: Reader, signal?: Signal) =>
     api.get<AgentsActivityReport>(paths.meAgentsActivity(), { signal }),

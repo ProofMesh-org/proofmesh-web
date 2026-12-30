@@ -16,6 +16,7 @@ import { useQuery } from '@/core/hooks';
 import { githubBindingState, useSession } from '@/core/session';
 import { useToast } from '@/components/ui';
 import { AccountSummaryCard } from '@/features/account/AccountSummaryCard';
+import { AccountPointsPanel } from '@/features/account/AccountPointsPanel';
 import { AgentsSection } from '@/features/account/AgentsSection';
 import { PersonalTokensSection } from '@/features/account/PersonalTokensSection';
 import { AccountErrorCard, GithubSignInCard, TokenSignInCard } from '@/features/account/SignedOutCard';
@@ -114,6 +115,12 @@ export function AccountPage() {
             memberId={memberId}
             onSignOut={handleSignOutToken}
           />
+          <AccountPointsPanel
+            key={`token:${authEpoch}:${memberId ?? ''}`}
+            memberId={memberId}
+            client={client}
+            capabilities={bootstrap.capabilities}
+          />
           {memberId ? (
             <PersonalTokensSection
               identityKey={`token:${authEpoch}:${memberId}`}
@@ -143,6 +150,14 @@ export function AccountPage() {
             refreshing={accountQuery.loading}
           />
 
+          <AccountPointsPanel
+            key={`github:${authEpoch}:${account.member_id ?? ''}`}
+            memberId={account.member_id}
+            client={client}
+            capabilities={bootstrap.capabilities}
+            credits={account.credits}
+            solved={account.work?.solved?.nodes}
+          />
           {account.member_id ? (
             <PersonalTokensSection
               identityKey={`github:${authEpoch}:${account.member_id}`}

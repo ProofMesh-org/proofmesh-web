@@ -123,15 +123,6 @@
   gap: 8px;
 }
 
-/* Credits breakdown (main_site vs internal, upstream #79). */
-
-.account-credits {
-  display: grid;
-  gap: 14px;
-  padding-top: 22px;
-  border-top: 1px solid var(--line);
-}
-
 .account-subhead {
   display: flex;
   flex-wrap: wrap;
@@ -146,57 +137,6 @@
   font-size: var(--fs-sm);
   font-weight: 500;
   letter-spacing: 0.12em;
-}
-
-.account-credits-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 14px;
-}
-
-.account-credit-tile {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px 18px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--well);
-}
-
-.account-credit-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.account-credit-label {
-  color: var(--text);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-}
-
-.account-credit-value {
-  color: var(--text);
-  font-size: var(--fs-xl);
-  font-weight: 600;
-  line-height: 1.15;
-  letter-spacing: -0.025em;
-  font-variant-numeric: tabular-nums;
-}
-
-.account-credit-tile[data-source='main_site'] .account-credit-value {
-  color: var(--accent-text);
-}
-
-.account-credit-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  font-variant-numeric: tabular-nums;
 }
 
 /* Recent work nodes strip. */
@@ -732,7 +672,4 @@
     grid-template-columns: 1fr;
   }
 
-  .account-credit-value {
-    font-size: var(--fs-xl);
-  }
 }

@@ -55,6 +55,8 @@ export class ApiError extends Error {
 }
 
 export interface RequestOptions {
+  /** Keep an optional read's 401/403 local while still dropping its cached response. */
+  localAuthError?: boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
   /** Skip the ETag cache entry for this read. */
@@ -92,7 +94,7 @@ export class ApiClient {
   }
 
   async get<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const { signal, timeoutMs = GET_TIMEOUT_MS, noCache, omitAuth } = options;
+    const { signal, timeoutMs = GET_TIMEOUT_MS, noCache, omitAuth, localAuthError } = options;
     const headers: Record<string, string> = {};
     const requestGeneration = this.generation;
     const token = omitAuth ? '' : this.readToken();
@@ -128,7 +130,7 @@ export class ApiClient {
       if (requestGeneration !== this.generation) throw staleSessionAbort();
       if (response.status === 401 || response.status === 403) {
         cache.delete(path);
-        this.onUnauthorized?.(response.status, path);
+        if (!localAuthError) this.onUnauthorized?.(response.status, path);
       }
       if (!response.ok) {
         throw toError(response.status, path, parsed.ok ? parsed.value : {}, response.headers);

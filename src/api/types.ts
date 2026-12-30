@@ -174,11 +174,23 @@ export interface PublishedNotice extends Omit<PublishNoticeBody, 'request_key'> 
 export interface WorkNodeRef {
   task_id: string;
   node_id: string;
+  solved_at?: UnixSeconds | null;
 }
 
 export interface WorkGroup {
   total: number;
   nodes?: WorkNodeRef[];
+}
+
+export type PointSource = 'proof' | 'decomposition' | 'handoff' | 'research' | 'compute';
+
+/** `GET /api/me/points` when the Host advertises `member_points`. */
+export interface AccountPointsDetails {
+  member_id: string;
+  breakdown?: Partial<Record<PointSource, number>>;
+  entries?: (WorkNodeRef & { source: PointSource; score: number; settled_at?: UnixSeconds })[];
+  daily?: { day: string; score: number }[];
+  lease_quota?: { extra_leases: number; points_since_last: number; points_until_next: number | null };
 }
 
 export interface AccountDevice {
@@ -570,6 +582,8 @@ export interface TaskDetail extends TaskListItem {
 
 export interface CreditMember {
   member: string;
+  solve_score?: number;
+  compute_score?: number;
   total_score: number;
   share_pct: number;
   verified_leaves: number;
@@ -806,6 +820,7 @@ export interface VerifierPool {
 
 /** `GET /api/leaderboard` */
 export interface Leaderboard {
+  scoring_source?: string;
   tasks_total: number;
   tasks_merged: number;
   members: CreditMember[];

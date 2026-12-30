@@ -1,10 +1,10 @@
 import { Link } from 'react-router-dom';
 import type { GithubAccount, WorkGroup } from '@/api/types';
-import { formatInteger, formatPercent } from '@/core/format';
+import { formatInteger } from '@/core/format';
 import { GithubMark } from '@/components/icons';
 import { GithubAvatar } from '@/components/GithubAvatar';
 import { Badge, CloseIcon } from '@/components/ui';
-import { formatScore, formatTimestamp, isFiniteNumber, roleTone } from './format';
+import { roleTone } from './format';
 
 export interface AccountSummaryCardProps {
   account: GithubAccount;
@@ -170,71 +170,12 @@ export function AccountSummaryCard({
         </div>}
       </dl>
 
-      <CreditsBreakdown credits={account.credits} />
       <WorkNodesSummary
         solved={account.work?.solved}
         active={account.work?.active}
         showWhenEmpty={Boolean(account.member_id)}
       />
     </section>
-  );
-}
-
-function CreditsBreakdown({ credits }: { credits: GithubAccount['credits'] }) {
-  if (!credits) return null;
-  const mainSite = credits.main_site;
-  const internal = credits.internal;
-  const hasMainSite = Boolean(mainSite && isFiniteNumber(mainSite.points));
-  const hasInternal = Boolean(internal && isFiniteNumber(internal.score));
-  if (!hasMainSite && !hasInternal) return null;
-
-  const mainSiteSource =
-    mainSite && typeof mainSite.source === 'string' && mainSite.source.trim() ? mainSite.source.trim() : null;
-  const mainSiteSynced =
-    mainSite && isFiniteNumber(mainSite.synced_at) && mainSite.synced_at > 0
-      ? formatTimestamp(mainSite.synced_at)
-      : null;
-
-  return (
-    <div className="account-credits" aria-label="积分来源">
-      <div className="account-subhead">
-        <h3>积分来源</h3>
-        <span className="hint">主站积分与 ProofMesh 内部贡献分分别统计</span>
-      </div>
-      <div className="account-credits-grid">
-        {hasMainSite && mainSite ? (
-          <div className="account-credit-tile" data-source="main_site">
-            <div className="account-credit-head">
-              <span className="account-credit-label">主站积分</span>
-              <Badge tone="flesh">main_site</Badge>
-            </div>
-            <strong className="account-credit-value">{formatInteger(mainSite.points)}</strong>
-            {mainSiteSource || mainSiteSynced ? (
-              <div className="account-credit-meta">
-                {mainSiteSource ? <span>来源：{mainSiteSource}</span> : null}
-                {mainSiteSynced ? <span>同步于 {mainSiteSynced}</span> : null}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        {hasInternal && internal ? (
-          <div className="account-credit-tile" data-source="internal">
-            <div className="account-credit-head">
-              <span className="account-credit-label">内部贡献分</span>
-              <Badge tone="skin">internal</Badge>
-            </div>
-            <strong className="account-credit-value">{formatScore(internal.score)}</strong>
-            {isFiniteNumber(internal.share_pct) || isFiniteNumber(internal.rank) ? (
-              <div className="account-credit-meta">
-                {isFiniteNumber(internal.share_pct) ? <span>占比 {formatPercent(internal.share_pct)}</span> : null}
-                {isFiniteNumber(internal.rank) ? <span>排名 #{formatInteger(internal.rank)}</span> : null}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-    </div>
   );
 }
 

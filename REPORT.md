@@ -36,6 +36,7 @@ pages/ & App.tsx (路由装配、懒加载与预取)
   - 管理员控制台（[src/pages/AdminPage.tsx](src/pages/AdminPage.tsx)）与工作台策略面板（[src/features/workbench/ProposalsPolicyTab.tsx](src/features/workbench/ProposalsPolicyTab.tsx)）统一使用 `hasGoldbachAdmin(bootstrap)` 门控 Goldbach 同步能力组并在进入 `<SubTabs>` 前截断非法 `?tab=goldbach`。
 - **工作台与管理台规范**：
   - [单题证明树与首屏复测](docs/PROOF_TREE_PAGING.md) 说明 `task_tree_pages` 能力、分支与搜索游标、深链路径，以及旧 Host 兼容行为。
+  - 个人积分与全站排行榜共享 `GET /api/leaderboard`。Host 如提供具名成员专属积分流水，可在 bootstrap 发布 `member_points` 并实现同源 `GET /api/me/points`。该接口按当前会话返回 `member_id` 和可选的 `breakdown`（分项净积分）、`entries`（含贡献类型及 Unix 秒结算时间）、`daily`（UTC 日净积分，允许负值）、`lease_quota`（额外租约与下一档所需积分）。字段定义见 `AccountPointsDetails`。旧 Host 跳过该接口，显示排行榜分项和已有的解决记录。
   - `DraftVerifyTab` 调用规范 `submit_proof(mode: 'draft')` 与一键 `claim_node`，并透传 `agent_id`，按节点保留草稿与作业查询历史；
   - `NodeModals` 调用 `update_node(action: 'dispatch')`、`replan_node(action: 'execute')`（仅 `reopen` / `decompose`）、`POST .../guidance`（携带 `expected: { version, planner_guidance }` 乐观锁防覆盖）与 `POST .../review-count-counterexample`；
   - `NotesTab` 通过 `task_notes(action: 'post')` 发帖，基于服务端 `untrusted_data_delimiter` 剥离不可信标记并按 `authority` 字段判定权威徽章，提供未发布笔记离页拦截；

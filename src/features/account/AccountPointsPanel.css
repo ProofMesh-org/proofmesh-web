@@ -1,0 +1,169 @@
+﻿.account-points {
+  --points-proof: var(--accent-text);
+  --points-decomposition: #a75934;
+  --points-handoff: #5274a4;
+  --points-research: #956893;
+  --points-compute: #4e8278;
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  padding: clamp(16px, 3vw, 28px);
+  overflow-wrap: anywhere;
+}
+
+.account-points h2,
+.account-points h3,
+.account-points p {
+  margin: 0;
+}
+
+.account-points h3 {
+  font-size: var(--fs-md);
+  margin-bottom: 8px;
+}
+
+.account-points-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.account-points a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.account-points-totals,
+.account-points-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 188px), 1fr));
+  gap: 14px;
+  margin: 0;
+}
+
+.account-points-totals > div,
+.account-points-grid > section {
+  min-width: 0;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 14px;
+}
+
+.account-points-totals dt {
+  margin-bottom: 6px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.account-points-totals dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.account-points-totals .hint {
+  font-weight: 400;
+}
+
+.account-points-score {
+  font-size: var(--fs-xl);
+}
+
+.account-points-legend,
+.account-points-events,
+.account-points-trend-values ul {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 8px 0 0;
+  list-style: none;
+}
+
+.account-points-legend li,
+.account-points-events li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+
+.account-points-legend li:focus-visible,
+.account-points a:focus-visible,
+.account-points summary:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 3px;
+}
+
+.account-points-bar,
+.account-points-trend {
+  display: flex;
+  border-radius: 4px;
+  background: var(--line);
+}
+
+.account-points-bar {
+  height: 10px;
+  overflow: hidden;
+  margin-top: 12px;
+}
+
+.account-points-dot {
+  display: inline-block;
+  align-self: center;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.account-points [data-source='proof'] { background: var(--points-proof); }
+.account-points [data-source='decomposition'] { background: var(--points-decomposition); }
+.account-points [data-source='handoff'] { background: var(--points-handoff); }
+.account-points [data-source='research'] { background: var(--points-research); }
+.account-points [data-source='compute'] { background: var(--points-compute); }
+
+.account-points-trend {
+  height: 92px;
+  gap: 4px;
+  padding: 5px;
+}
+
+.account-points-trend-column {
+  flex: 1;
+  position: relative;
+}
+
+.account-points-trend-column span {
+  position: absolute;
+  width: 100%;
+  background: var(--accent-text);
+  border-radius: 2px;
+}
+
+.account-points-trend-range {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: 4px;
+}
+
+.account-points-trend-values {
+  margin-top: 8px;
+  font-size: var(--fs-sm);
+}
+
+.account-points-events li + li {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.account-points progress {
+  display: block;
+  width: min(100%, 300px);
+  margin-block: 8px;
+  accent-color: var(--accent-text);
+}
