@@ -488,11 +488,20 @@ export function PmevMultifileEditor({
                 value={activeModule.moduleName}
                 onChange={(event) => {
                   const nextName = event.target.value;
-                  onUpdateModule(activeModule.id, (cur) => ({
-                    ...cur,
-                    moduleName: nextName,
-                    isStarterUntouched: false,
-                  }));
+                  onUpdateModule(activeModule.id, (cur) => {
+                    const prevTrimmed = cur.moduleName.trim();
+                    const prevDerived = normalizeLeanModuleName(cur.path);
+                    const shouldSyncPath = !cur.path.trim() || prevDerived === prevTrimmed;
+                    const trimmedNext = nextName.trim();
+                    return {
+                      ...cur,
+                      moduleName: nextName,
+                      path: shouldSyncPath
+                        ? (trimmedNext ? `${trimmedNext.replace(/\./g, '/')}.lean` : '')
+                        : cur.path,
+                      isStarterUntouched: false,
+                    };
+                  });
                 }}
               />
             </div>

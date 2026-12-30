@@ -1,6 +1,6 @@
 /* PMEV grayscale verification constants, quota calculations, and `.lean` module helpers.
  *
- * Strictly aligned with GRAYSCALE_CONTRACT v1:
+ * Strictly aligned with GRAYSCALE_CONTRACT v1 and `pm-host` (`pmev_dag.rs` & `submission.rs`):
  *  - Default single-file channel: <= 2 MiB (2,097,152 B)
  *  - PMEV grayscale single-file channel: <= 8 MiB (8,388,608 B); > 2 MiB routes to >= 16 GiB workers
  *  - PMEV grayscale multi-file channel:
@@ -8,9 +8,18 @@
  *      * <= 4 MiB (4,194,304 B) per module (> 512 KiB soft split suggestion, non-blocking)
  *      * <= 2 MiB (2,097,152 B) total `role === "definitions"` budget
  *      * <= 16 MiB (16,777,216 B) total raw source across all modules
+ *      * Module names: 1..=256 chars, ASCII segments `^[A-Za-z][A-Za-z0-9_]*$`, no Windows device names,
+ *        no `RESERVED_ROOTS` first segment, case-insensitively unique (`toLowerCase()`).
+ *  - Paired `(lease_epoch, submission_id)` invariant: `submission_id` (`^[A-Za-z0-9_.-]{1,96}$`)
+ *    must always accompany `lease_epoch`.
  */
 
-import type { VerificationModuleRole, VerificationModuleSpec, VerifierChannel } from '@/api/types';
+import type {
+  VerificationJobOperation,
+  VerificationModuleRole,
+  VerificationModuleSpec,
+  VerifierChannel,
+} from '@/api/types';
 import { parseListInput } from './utils';
 
 export const KIB = 1024;
@@ -25,6 +34,58 @@ export const PMEV_MULTIFILE_SINGLE_MODULE_MAX_BYTES = 4 * MIB; // 4,194,304 B
 export const PMEV_MULTIFILE_SOFT_SPLIT_BYTES = 512 * KIB; // 524,288 B
 export const PMEV_MULTIFILE_TOTAL_MAX_BYTES = 16 * MIB; // 16,777,216 B
 export const PMEV_DEFINITIONS_BUDGET_MAX_BYTES = 2 * MIB; // 2,097,152 B
+
+export const PMEV_SUBMISSION_ID_RE = /^[A-Za-z0-9_.-]{1,96}$/;
+export const PMEV_MODULE_SEGMENT_RE = /^[A-Za-z][A-Za-z0-9_]*$/;
+export const PMEV_WINDOWS_DEVICE_SEGMENT_RE = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
+
+/** Exact reserved top-level module roots aligned with `pm-host` `pmev_dag.rs::RESERVED_ROOTS`. */
+export const PMEV_RESERVED_MODULE_ROOTS = new Set([
+  'aesop',
+  'all',
+  'batteries',
+  'cli',
+  'conjectures',
+  'importgraph',
+  'init',
+  'lake',
+  'lean',
+  'leansearchclient',
+  'lib',
+  'main',
+  'mathlib',
+  'new',
+  'pmanchor',
+  'pmseal',
+  'plausible',
+  'proofmesh',
+  'proofwidgets',
+  'qq',
+  'researchsupport',
+  'statements',
+  'std',
+]);
+
+let nextSubmissionSeq = 0;
+
+/** Generates a unique `submission_id` (`^[A-Za-z0-9_.-]{1,96}$`) paired with `lease_epoch` (`[F-03A]`). */
+export function createVerificationSubmissionId(
+  operation: VerificationJobOperation,
+  leaseEpoch: number,
+  revision = 0,
+): string {
+  nextSubmissionSeq += 1;
+  const opTag = operation === 'submit_proof' ? 'final' : 'draft';
+  const ts = Date.now().toString(36);
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+      : `${Math.random().toString(16).slice(2, 10)}${nextSubmissionSeq.toString(36)}`;
+  const candidate = `web_${opTag}_e${leaseEpoch}_r${revision}_${ts}_${rand}`.slice(0, 96);
+  return PMEV_SUBMISSION_ID_RE.test(candidate)
+    ? candidate
+    : `web_${opTag}_e${Math.max(1, Math.trunc(leaseEpoch))}_${ts}_${nextSubmissionSeq}`;
+}
 
 export type PmevInputMode = 'single' | 'multifile';
 
@@ -105,6 +166,81 @@ export function normalizeLeanModuleName(rawPathOrName: string): string {
     .map((part) => part.trim())
     .filter((part) => Boolean(part) && part !== '.' && part !== '..')
     .join('.');
+}
+
+/** Validates a Lean module name & optional path against `pm-host` `pmev_dag.rs` rules (`[F-09]`). */
+export function validateLeanModuleName(rawModuleName: string, rawPath = ''): string | null {
+  const trimmedName = rawModuleName.trim();
+  const trimmedPath = rawPath.trim();
+
+  if (trimmedPath) {
+    const normalizedPath = trimmedPath.replace(/\\/g, '/');
+    if (normalizedPath.split('/').some((seg) => seg === '..')) {
+      return `文件路径「${trimmedPath}」包含非法上级目录段（..），请使用相对包内路径（如 GrayWork/LemmaA.lean）。`;
+    }
+  }
+
+  const derivedFromPath = trimmedPath ? normalizeLeanModuleName(trimmedPath) : '';
+  const resolvedName = trimmedName || derivedFromPath;
+
+  if (!resolvedName) {
+    return '存在未填写模块名（module_name）或路径的模块，请补充合法 Lean 模块名（如 GrayWork.Root）。';
+  }
+  if (resolvedName.length > 256) {
+    return `模块名「${resolvedName.slice(0, 40)}…」超过 256 字符长度上限。`;
+  }
+  if (trimmedName && derivedFromPath && trimmedName !== derivedFromPath) {
+    return `模块名「${trimmedName}」与文件路径「${trimmedPath}」推导名「${derivedFromPath}」不一致，请保持同步或清空路径字段。`;
+  }
+
+  const segments = resolvedName.split('.');
+  for (const seg of segments) {
+    if (!seg || !PMEV_MODULE_SEGMENT_RE.test(seg)) {
+      return `模块名「${resolvedName}」包含非法标识符分段「${seg || '(空)'}」：每段须为纯 ASCII 标识符，以英文字母开头且仅含英文字母、数字或下划线（^[A-Za-z][A-Za-z0-9_]*$）。`;
+    }
+    if (PMEV_WINDOWS_DEVICE_SEGMENT_RE.test(seg)) {
+      return `模块名「${resolvedName}」包含系统保留设备名分段「${seg}」（禁止使用 CON / PRN / AUX / NUL / COM0-9 / LPT0-9），请重命名。`;
+    }
+  }
+
+  const firstSeg = segments[0];
+  const rootLower = firstSeg.toLowerCase();
+  if (PMEV_RESERVED_MODULE_ROOTS.has(rootLower)) {
+    return `模块名「${resolvedName}」使用了保留根命名空间前缀「${firstSeg}」（禁止使用 Main / Lib / Init / Std / Mathlib / ProofMesh / PmSeal / PmAnchor / Lake / All 等保留根前缀，请改用如 GrayWork.${resolvedName} 等自定义命名空间）。`;
+  }
+
+  return null;
+}
+
+export function collectModuleNameViolations(
+  modules: readonly EditableModuleItem[],
+  { skipUntouchedStarters = false }: { skipUntouchedStarters?: boolean } = {},
+): string[] {
+  const violations: string[] = [];
+  const seenLower = new Map<string, string>();
+
+  for (const mod of modules) {
+    if (skipUntouchedStarters && mod.isStarterUntouched) continue;
+    const nameErr = validateLeanModuleName(mod.moduleName, mod.path);
+    if (nameErr) {
+      violations.push(nameErr);
+      continue;
+    }
+    const resolvedName = mod.moduleName.trim() || normalizeLeanModuleName(mod.path);
+    const lower = resolvedName.toLowerCase();
+    const firstOriginal = seenLower.get(lower);
+    if (firstOriginal !== undefined) {
+      violations.push(
+        firstOriginal === resolvedName
+          ? `模块名重复：「${resolvedName}」在当前模块包中出现多次，请确保每个模块的 module_name 唯一。`
+          : `模块名大小写冲突：「${resolvedName}」与「${firstOriginal}」仅大小写不同（PMEV 模块名大小写不敏感查重），请重命名后再提交。`,
+      );
+    } else {
+      seenLower.set(lower, resolvedName);
+    }
+  }
+
+  return violations;
 }
 
 const DEF_DECL_RE =
@@ -204,7 +340,12 @@ export async function readLeanFileText(file: File): Promise<string> {
 }
 
 function isRootCandidateName(moduleName: string, path: string): boolean {
-  return /(?:^|\.)(?:Root|Main)$/i.test(moduleName) || /(?:^|\/)(?:Root|Main)\.lean$/i.test(path);
+  return (
+    /(?:^|\.)Root$/i.test(moduleName) ||
+    /\.Main$/i.test(moduleName) ||
+    /(?:^|\/)Root\.lean$/i.test(path) ||
+    /\/Main\.lean$/i.test(path)
+  );
 }
 
 export async function importLeanFilesToModules(
@@ -248,7 +389,7 @@ export async function importLeanFilesToModules(
       (file as File & { webkitRelativePath?: string }).webkitRelativePath?.trim() || file.name.trim()
     ).replace(/\\/g, '/');
     const code = await readLeanFileText(file);
-    const moduleName = normalizeLeanModuleName(rawPath) || `GrayWork.Imported${base.length + imported.length + 1}`;
+    const moduleName = normalizeLeanModuleName(rawPath);
     const role = inferLeanModuleRole(code, false);
     imported.push({
       id: createModuleId(),
@@ -338,6 +479,12 @@ export function computeMultifileQuota(modules: readonly EditableModuleItem[]): M
     );
   }
 
+  for (const nameErr of collectModuleNameViolations(modules, { skipUntouchedStarters: true })) {
+    if (!quotaViolations.includes(nameErr)) {
+      quotaViolations.push(nameErr);
+    }
+  }
+
   return {
     moduleCount,
     definitionsBytes,
@@ -380,19 +527,14 @@ export function validateMultifileModulesForSubmit(
     return quota.quotaViolations[0];
   }
 
-  const seenNames = new Set<string>();
-  let rootCount = 0;
+  const nameViolations = collectModuleNameViolations(modules, { skipUntouchedStarters: false });
+  if (nameViolations.length > 0) {
+    return nameViolations[0];
+  }
 
+  let rootCount = 0;
   for (const mod of modules) {
     const resolvedName = mod.moduleName.trim() || normalizeLeanModuleName(mod.path);
-    if (!resolvedName) {
-      return '存在未填写模块名（module_name）或路径的模块，请补充合法 Lean 模块名（如 GrayWork.Root）。';
-    }
-    if (seenNames.has(resolvedName)) {
-      return `模块名重复：「${resolvedName}」在当前模块包中出现多次，请确保每个模块的 module_name 唯一。`;
-    }
-    seenNames.add(resolvedName);
-
     if (!mod.code.trim()) {
       return `模块「${resolvedName}」的 Lean 源码为空，请输入模块代码或移除空模块。`;
     }

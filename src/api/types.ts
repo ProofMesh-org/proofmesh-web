@@ -859,7 +859,9 @@ export interface CreateVerificationJobBody {
   imports?: string[];
   auto_narrow_init?: boolean;
   agent_id?: string;
+  /** Must be paired with `submission_id` (`pm-host` `validate_paired_submission`). */
   lease_epoch?: number;
+  /** Required whenever `lease_epoch` is set; must match `^[A-Za-z0-9_.-]{1,96}$`. */
   submission_id?: string;
   tokens_used?: number;
   input_tokens?: number;

@@ -183,10 +183,36 @@ export class ApiClient {
     const cache = this.cache;
     const token = options.omitAuth ? '' : this.readToken();
     if (token) headers.Authorization = `Bearer ${token}`;
+
+    let body: BodyInit | undefined;
+    if (method !== 'DELETE') {
+      const jsonText = JSON.stringify(data ?? {});
+      const rawBytes = UTF8_ENCODER.encode(jsonText) as Uint8Array<ArrayBuffer>;
+      if (rawBytes.byteLength > MAX_UNCOMPRESSED_JSON_BODY_BYTES) {
+        throw new ApiError(
+          `请求载荷体积（${(rawBytes.byteLength / (1024 * 1024)).toFixed(2)} MiB）超过 32.0 MiB 未压缩上限（413），请精简或拆分提交内容`,
+          { status: 413, path },
+        );
+      }
+      if (rawBytes.byteLength > GZIP_REQUEST_THRESHOLD_BYTES && typeof CompressionStream === 'function') {
+        const compressed = await gzipBytes(rawBytes);
+        if (compressed.byteLength > MAX_COMPRESSED_JSON_BODY_BYTES) {
+          throw new ApiError(
+            `请求载荷在 gzip 压缩后（${(compressed.byteLength / (1024 * 1024)).toFixed(2)} MiB）仍超过 16.0 MiB 网关上限（413），请精简或分批提交`,
+            { status: 413, path },
+          );
+        }
+        headers['Content-Encoding'] = 'gzip';
+        body = compressed;
+      } else {
+        body = jsonText;
+      }
+    }
+
     const response = await fetch(this.base() + path, {
       method,
       headers,
-      body: method === 'DELETE' ? undefined : JSON.stringify(data ?? {}),
+      body,
       redirect: 'error',
       signal: options.signal,
     });
@@ -205,6 +231,50 @@ export class ApiClient {
     }
     return (response.status === 204 ? undefined : parsed.value) as T;
   }
+}
+
+/** Auto-compress JSON bodies larger than 64 KiB via `CompressionStream('gzip')`. */
+export const GZIP_REQUEST_THRESHOLD_BYTES = 64 * 1024;
+/** Host streaming decompression hard cap (`GRAYSCALE_CONTRACT` §1: 32 MiB). */
+export const MAX_UNCOMPRESSED_JSON_BODY_BYTES = 32 * 1024 * 1024;
+/** Host / reverse-proxy compressed request body hard cap (`GRAYSCALE_CONTRACT` §1: 16 MiB). */
+export const MAX_COMPRESSED_JSON_BODY_BYTES = 16 * 1024 * 1024;
+
+const UTF8_ENCODER = new TextEncoder();
+
+async function gzipBytes(rawBytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  const cs = new CompressionStream('gzip');
+  const writer = cs.writable.getWriter();
+  const reader = cs.readable.getReader();
+
+  const chunks: Uint8Array[] = [];
+  let totalLength = 0;
+
+  const writeTask = (async () => {
+    await writer.write(rawBytes);
+    await writer.close();
+  })();
+
+  const readTask = (async () => {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        totalLength += value.byteLength;
+      }
+    }
+  })();
+
+  await Promise.all([writeTask, readTask]);
+
+  const merged = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
 }
 
 const NON_JSON_MESSAGE = '服务返回了非 JSON 响应，请检查部署代理或 Host 状态';

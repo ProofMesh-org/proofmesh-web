@@ -37,6 +37,7 @@ import {
 import {
   computeMultifileQuota,
   createStarterModule,
+  createVerificationSubmissionId,
   importLeanFilesToModules,
   serializeVerificationModules,
   utf8ByteLength,
@@ -476,7 +477,21 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
       return;
     }
 
-    // PMEV grayscale channel (`POST /api/verification-jobs`)
+    // PMEV grayscale channel (`POST /api/verification-jobs`).
+    // `pm-host` (`validate_paired_submission`) strictly requires `lease_epoch` and
+    // `submission_id` (`^[A-Za-z0-9_.-]{1,96}$`) to be provided together (`[F-03A]`).
+    const validLeaseEpoch =
+      typeof leaseEpoch === 'number' && Number.isInteger(leaseEpoch) && leaseEpoch >= 1
+        ? leaseEpoch
+        : undefined;
+    const pairedLeaseFields =
+      validLeaseEpoch !== undefined
+        ? {
+            lease_epoch: validLeaseEpoch,
+            submission_id: createVerificationSubmissionId(operation, validLeaseEpoch, revision),
+          }
+        : {};
+
     if (pmevMode === 'single') {
       if (!proofBody.trim()) {
         setError('请输入待验证的 Lean 代码');
@@ -495,7 +510,7 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
         ...(helpers.trim() ? { helpers } : {}),
         ...(imports.length ? { imports } : {}),
         ...(leaseAgentId ? { agent_id: leaseAgentId } : {}),
-        ...(typeof leaseEpoch === 'number' ? { lease_epoch: leaseEpoch } : {}),
+        ...pairedLeaseFields,
       };
       await requestVerification({ transport: 'rest', operation, restBody: body });
       return;
@@ -504,7 +519,9 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
     // PMEV multi-file module package mode
     const multifileViolation = validateMultifileModulesForSubmit(modules, multifileQuota);
     if (multifileViolation) {
-      setError(multifileViolation);
+      if (!multifileQuota.quotaViolations.includes(multifileViolation)) {
+        setError(multifileViolation);
+      }
       return;
     }
     const serializedModules = serializeVerificationModules(modules);
@@ -515,7 +532,7 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
       modules: serializedModules,
       ...(imports.length ? { imports } : {}),
       ...(leaseAgentId ? { agent_id: leaseAgentId } : {}),
-      ...(typeof leaseEpoch === 'number' ? { lease_epoch: leaseEpoch } : {}),
+      ...pairedLeaseFields,
     };
     await requestVerification({ transport: 'rest', operation, restBody: body });
   };

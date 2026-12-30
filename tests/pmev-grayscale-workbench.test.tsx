@@ -1,7 +1,15 @@
+import { gunzipSync } from 'node:zlib';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiClient, ApiError, describeVerificationError, errorMessage } from '../src/api/client';
+import {
+  ApiClient,
+  ApiError,
+  GZIP_REQUEST_THRESHOLD_BYTES,
+  MAX_UNCOMPRESSED_JSON_BODY_BYTES,
+  describeVerificationError,
+  errorMessage,
+} from '../src/api/client';
 import { commands, paths, reads, type Reader, type Writer } from '../src/api/endpoints';
 import type { CreateVerificationJobBody, TaskDetail } from '../src/api/types';
 import { ConfirmProvider, ToastProvider } from '../src/components/ui';
@@ -12,12 +20,36 @@ import {
   PMEV_DEFINITIONS_BUDGET_MAX_BYTES,
   PMEV_MULTIFILE_SINGLE_MODULE_MAX_BYTES,
   PMEV_SINGLE_FILE_MAX_BYTES,
+  PMEV_SUBMISSION_ID_RE,
+  createVerificationSubmissionId,
   inferLeanModuleRole,
   normalizeLeanModuleName,
   utf8ByteLength,
+  validateLeanModuleName,
 } from '../src/features/workbench/pmevGrayscale';
 import { WorkbenchPage } from '../src/pages/WorkbenchPage';
-import { mockHost, type Route as MockRoute } from './helpers';
+import { mockHost, type Reply, type Route as MockRoute } from './helpers';
+
+/** Mirrors `pm-host` `validate_paired_submission` (`[F-03A]`): rejects unpaired `(lease_epoch, submission_id)` with 400. */
+function enforceHostPairedSubmission(body: CreateVerificationJobBody): Reply | null {
+  const hasEpoch = body.lease_epoch !== undefined && body.lease_epoch !== null;
+  const hasSubId = typeof body.submission_id === 'string' && body.submission_id.length > 0;
+  if (hasEpoch !== hasSubId) {
+    return { status: 400, body: { error: 'lease_epoch and submission_id must be provided together' } };
+  }
+  if (hasEpoch) {
+    if (!Number.isInteger(body.lease_epoch) || (body.lease_epoch as number) < 1) {
+      return { status: 400, body: { error: 'lease_epoch must be the positive integer returned by claim' } };
+    }
+    if (!PMEV_SUBMISSION_ID_RE.test(body.submission_id!)) {
+      return {
+        status: 400,
+        body: { error: 'submission_id must be 1-96 ASCII letters, digits, dots, underscores, or hyphens' },
+      };
+    }
+  }
+  return null;
+}
 
 function renderWorkbench(initialEntry = '/workbench/L-gray-001?tab=draft&node=n-leased') {
   const router = createMemoryRouter(
@@ -40,7 +72,7 @@ function renderWorkbench(initialEntry = '/workbench/L-gray-001?tab=draft&node=n-
   return render(<RouterProvider router={router} />);
 }
 
-function makeGrayTask(): TaskDetail {
+function makeGrayTask(leaseEpoch: number | null = 3): TaskDetail {
   const nowSec = Math.floor(Date.now() / 1000);
   return {
     task_id: 'L-gray-001',
@@ -65,7 +97,7 @@ function makeGrayTask(): TaskDetail {
         statement: 'theorem GrayWork.Root.main : myConst + 0 = 42',
         version: 1,
         claimed_by: 'bob:prover-1',
-        lease_epoch: 3,
+        ...(leaseEpoch !== null ? { lease_epoch: leaseEpoch } : {}),
         draft_lease_matches: true,
         lease_expires_at: nowSec + 1800,
         depends_on: [],
@@ -74,8 +106,11 @@ function makeGrayTask(): TaskDetail {
   };
 }
 
-function makeRoutes(extra: Record<string, MockRoute> = {}): Record<string, MockRoute> {
-  const task = makeGrayTask();
+function makeRoutes(
+  extra: Record<string, MockRoute> = {},
+  leaseEpoch: number | null = 3,
+): Record<string, MockRoute> {
+  const task = makeGrayTask(leaseEpoch);
   return {
     'GET /api/web/bootstrap': {
       body: {
@@ -134,7 +169,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('PMEV grayscale API seam & pure helpers', () => {
+describe('PMEV grayscale API seam, gzip transport & pure helpers', () => {
   it('exposes /api/verification-jobs endpoints and structured 429 / 400 error descriptions', async () => {
     expect(paths.verificationJobs()).toBe('/api/verification-jobs');
     expect(paths.verificationJob('vj_abcd/12')).toBe('/api/verification-jobs/vj_abcd%2F12');
@@ -146,9 +181,13 @@ describe('PMEV grayscale API seam & pure helpers', () => {
         return { job_id: 'vj_00000000000000000000000000000001', pending: true } as T;
       },
     };
+    const subId = createVerificationSubmissionId('submit_proof', 3, 1);
+    expect(subId).toMatch(PMEV_SUBMISSION_ID_RE);
     const payload: CreateVerificationJobBody = {
       operation: 'submit_proof',
       node_id: 'n-leased',
+      lease_epoch: 3,
+      submission_id: subId,
       verifier_channel: 'pmev',
       modules: [
         { module_name: 'GrayWork.Defs', role: 'definitions', code: 'def c : Nat := 1\n' },
@@ -216,13 +255,105 @@ describe('PMEV grayscale API seam & pure helpers', () => {
     expect(errorMessage(wireErr)).toContain('9 秒后');
   });
 
-  it('accurately measures UTF-8 bytes, normalizes module names, and infers Lean module roles', () => {
+  it('automatically gzip-compresses JSON requests > 64 KiB with Content-Encoding: gzip, falls back cleanly without CompressionStream, and rejects > 32 MiB with 413 ([F-03B])', async () => {
+    const captured: Array<{ url: string; headers: Record<string, string>; body: unknown }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      captured.push({
+        url: String(input),
+        headers: { ...((init?.headers as Record<string, string>) ?? {}) },
+        body: init?.body,
+      });
+      return new Response(JSON.stringify({ job_id: 'vj_gzip0000000000000000000000000001', pending: true }), {
+        status: 202,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new ApiClient(() => 'tok-gzip', undefined, () => '');
+
+    // 1) Small JSON (<= 64 KiB) stays plain text without Content-Encoding
+    const smallPayload: CreateVerificationJobBody = {
+      operation: 'verify_draft',
+      node_id: 'n-1',
+      proof_body: 'by trivial',
+    };
+    await commands.createVerificationJob(api, smallPayload);
+    expect(captured[0].headers['Content-Encoding']).toBeUndefined();
+    expect(typeof captured[0].body).toBe('string');
+
+    // 2) Large JSON (> 64 KiB) compresses via CompressionStream('gzip') and sets Content-Encoding: gzip
+    const largeProof = `theorem big : True := trivial\n-- ${'z'.repeat(GZIP_REQUEST_THRESHOLD_BYTES + 8192)}`;
+    const largePayload: CreateVerificationJobBody = {
+      operation: 'submit_proof',
+      node_id: 'n-1',
+      lease_epoch: 2,
+      submission_id: 'web_final_e2_test',
+      verifier_channel: 'pmev',
+      proof_body: largeProof,
+    };
+    await commands.createVerificationJob(api, largePayload);
+    expect(captured[1].headers['Content-Type']).toBe('application/json');
+    expect(captured[1].headers['Content-Encoding']).toBe('gzip');
+    expect(captured[1].headers.Authorization).toBe('Bearer tok-gzip');
+    expect(captured[1].body).toBeInstanceOf(Uint8Array);
+    const compressedBytes = captured[1].body as Uint8Array;
+    expect(compressedBytes.byteLength).toBeLessThan(GZIP_REQUEST_THRESHOLD_BYTES);
+    const decompressedJson = JSON.parse(gunzipSync(compressedBytes).toString('utf8'));
+    expect(decompressedJson).toEqual(largePayload);
+
+    // 3) > 32 MiB uncompressed JSON throws client-side 413 ApiError without calling fetch
+    const over32MiBPayload: CreateVerificationJobBody = {
+      operation: 'submit_proof',
+      node_id: 'n-1',
+      verifier_channel: 'pmev',
+      proof_body: 'x'.repeat(MAX_UNCOMPRESSED_JSON_BODY_BYTES + 1024),
+    };
+    const countBefore = fetchMock.mock.calls.length;
+    const tooLargeErr = (await commands.createVerificationJob(api, over32MiBPayload).catch((e) => e)) as ApiError;
+    expect(tooLargeErr).toBeInstanceOf(ApiError);
+    expect(tooLargeErr.status).toBe(413);
+    expect(tooLargeErr.message).toMatch(/32\.0 MiB/);
+    expect(fetchMock.mock.calls.length).toBe(countBefore);
+
+    // 4) Graceful fallback to plain JSON string when CompressionStream is unavailable
+    vi.stubGlobal('CompressionStream', undefined);
+    await commands.createVerificationJob(api, largePayload);
+    const fallbackCall = captured[captured.length - 1];
+    expect(fallbackCall.headers['Content-Encoding']).toBeUndefined();
+    expect(typeof fallbackCall.body).toBe('string');
+    expect(JSON.parse(fallbackCall.body as string)).toEqual(largePayload);
+  });
+
+  it('accurately measures UTF-8 bytes, normalizes module names, validates RESERVED_ROOTS / ASCII / Windows devices, and infers Lean module roles ([F-09])', () => {
     const sample = 'theorem α_β (n : ℕ) : True := trivial -- 中文 🧪';
     expect(utf8ByteLength(sample)).toBe(new TextEncoder().encode(sample).byteLength);
 
     expect(normalizeLeanModuleName('GrayWork/LemmaA.lean')).toBe('GrayWork.LemmaA');
     expect(normalizeLeanModuleName('./GrayWork\\Sub\\Root.lean')).toBe('GrayWork.Sub.Root');
     expect(normalizeLeanModuleName('Defs.lean')).toBe('Defs');
+
+    // Valid module names
+    expect(validateLeanModuleName('GrayWork.Root', 'GrayWork/Root.lean')).toBeNull();
+    expect(validateLeanModuleName('GrayWork.Main', 'GrayWork/Main.lean')).toBeNull();
+    expect(validateLeanModuleName('Defs', 'Defs.lean')).toBeNull();
+
+    // Reserved top-level roots (`RESERVED_ROOTS` in pm-host `pmev_dag.rs`)
+    for (const reserved of ['Main', 'PmSeal.Foo', 'PmAnchor.Goal', 'Init.Bar', 'Std.Data', 'Mathlib.Trick', 'ProofMesh.Fake', 'Lake.Build', 'Lib.Core', 'All.Everything']) {
+      expect(validateLeanModuleName(reserved)).toMatch(/保留根命名空间前缀/);
+    }
+
+    // Windows reserved device names
+    for (const winDev of ['Gray.CON', 'PRN.Sub', 'Gray.AUX', 'Gray.NUL', 'Gray.COM1', 'LPT9.Test']) {
+      expect(validateLeanModuleName(winDev)).toMatch(/系统保留设备名分段/);
+    }
+
+    // Non-ASCII and malformed identifiers
+    for (const invalid of ['Gray.中文', '中文模块', 'Gray.123Bad', '_Leading.Mod', 'Gray.Dash-Name', "Gray.Prime'"]) {
+      expect(validateLeanModuleName(invalid)).toMatch(/非法标识符分段/);
+    }
+
+    // Path mismatch against module_name
+    expect(validateLeanModuleName('GrayWork.Alpha', 'GrayWork/Beta.lean')).toMatch(/不一致/);
 
     expect(inferLeanModuleRole('def myConst : Nat := 42\n')).toBe('definitions');
     expect(inferLeanModuleRole('noncomputable def f : Nat := 1\n')).toBe('definitions');
@@ -282,14 +413,16 @@ describe('Workbench · default channel backward compatibility', () => {
   });
 });
 
-describe('Workbench · PMEV 8 MiB large single-file submission', () => {
-  it('submits an exact 8 MiB single-file proof via POST /api/verification-jobs with verifier_channel="pmev" and blocks > 8 MiB', async () => {
+describe('Workbench · PMEV 8 MiB large single-file submission & paired submission_id ([F-03A], [F-03B])', () => {
+  it('submits an exact 8 MiB single-file proof via gzipped POST /api/verification-jobs with paired (lease_epoch, submission_id) and blocks > 8 MiB', async () => {
     writeStoredToken('tok-prover');
     let pollCount = 0;
-    const { calls } = mockHost(
+    const { calls, fetchMock } = mockHost(
       makeRoutes({
         'POST /api/verification-jobs': (init) => {
           const parsed = JSON.parse(String(init?.body ?? '{}')) as CreateVerificationJobBody;
+          const pairingError = enforceHostPairedSubmission(parsed);
+          if (pairingError) return pairingError;
           return {
             status: 202,
             body: {
@@ -300,6 +433,7 @@ describe('Workbench · PMEV 8 MiB large single-file submission', () => {
               node_id: parsed.node_id,
               node_version: 1,
               lease_epoch: 3,
+              submission_id: parsed.submission_id,
             },
           };
         },
@@ -343,7 +477,17 @@ describe('Workbench · PMEV 8 MiB large single-file submission', () => {
     expect(postedBody.node_id).toBe('n-leased');
     expect(postedBody.agent_id).toBe('bob:prover-1');
     expect(postedBody.lease_epoch).toBe(3);
+    expect(typeof postedBody.submission_id).toBe('string');
+    expect(postedBody.submission_id).toMatch(PMEV_SUBMISSION_ID_RE);
     expect(postedBody.proof_body?.length).toBe(PMEV_SINGLE_FILE_MAX_BYTES);
+
+    // Verify wire request was gzip-compressed by ApiClient ([F-03B])
+    const rawWireCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/api/verification-jobs'));
+    expect(rawWireCall).toBeDefined();
+    const rawInit = rawWireCall![1] as RequestInit;
+    expect((rawInit.headers as Record<string, string>)['Content-Encoding']).toBe('gzip');
+    expect(rawInit.body).toBeInstanceOf(Uint8Array);
+    expect((rawInit.body as Uint8Array).byteLength).toBeLessThan(64 * 1024);
 
     // Poll completion via GET /api/verification-jobs/:jobId
     fireEvent.click(screen.getByRole('button', { name: '查询验证结果' }));
@@ -356,15 +500,55 @@ describe('Workbench · PMEV 8 MiB large single-file submission', () => {
     fireEvent.click(screen.getByRole('button', { name: '提交正式证明' }));
     expect(calls.filter((c) => c.method === 'POST' && c.path === '/api/verification-jobs')).toHaveLength(1);
   });
+
+  it('omits both lease_epoch and submission_id when a legacy task summary omits lease_epoch ([F-03A])', async () => {
+    writeStoredToken('tok-prover');
+    const { calls } = mockHost(
+      makeRoutes(
+        {
+          'POST /api/verification-jobs': (init) => {
+            const parsed = JSON.parse(String(init?.body ?? '{}')) as CreateVerificationJobBody;
+            const pairingError = enforceHostPairedSubmission(parsed);
+            if (pairingError) return pairingError;
+            return {
+              status: 202,
+              body: {
+                job_id: 'vj_legacy00000000000000000000000001',
+                status: 'completed',
+                pending: false,
+                operation: parsed.operation,
+                node_id: parsed.node_id,
+                result: { ok: true, backend: 'pmev-lean4', duration_ms: 80 },
+              },
+            };
+          },
+        },
+        null,
+      ),
+    );
+
+    renderWorkbench();
+    const editor = await screen.findByLabelText(/草稿 Lean 代码/);
+    fireEvent.click(screen.getByRole('button', { name: '🧪 PMEV 灰测通道' }));
+    fireEvent.change(editor, { target: { value: 'by trivial' } });
+    fireEvent.click(screen.getByRole('button', { name: '提交草稿验证' }));
+
+    expect(await screen.findByText('编译通过')).toBeInTheDocument();
+    const postedBody = calls.find((c) => c.path === '/api/verification-jobs')?.body as CreateVerificationJobBody;
+    expect(postedBody.lease_epoch).toBeUndefined();
+    expect(postedBody.submission_id).toBeUndefined();
+  });
 });
 
 describe('Workbench · PMEV multi-file .lean package & quota validation', () => {
-  it('imports multiple .lean files, tracks real-time gauges, shows > 512 KiB soft split hint, and submits verify_draft & submit_proof with verifier_channel="pmev" and modules', async () => {
+  it('imports multiple .lean files, tracks real-time gauges, shows > 512 KiB soft split hint, and submits verify_draft & submit_proof with paired (lease_epoch, submission_id), verifier_channel="pmev", and modules', async () => {
     writeStoredToken('tok-prover');
     const { calls } = mockHost(
       makeRoutes({
         'POST /api/verification-jobs': (init) => {
           const parsed = JSON.parse(String(init?.body ?? '{}')) as CreateVerificationJobBody;
+          const pairingError = enforceHostPairedSubmission(parsed);
+          if (pairingError) return pairingError;
           return {
             status: 202,
             body: {
@@ -377,6 +561,7 @@ describe('Workbench · PMEV multi-file .lean package & quota validation', () => 
               node_id: parsed.node_id,
               node_version: 1,
               lease_epoch: 3,
+              submission_id: parsed.submission_id,
               result: { ok: true, backend: 'pmev-dag-l2', duration_ms: 1420 },
             },
           };
@@ -433,6 +618,9 @@ describe('Workbench · PMEV multi-file .lean package & quota validation', () => 
     const draftBody = jobPosts[0].body as CreateVerificationJobBody;
     expect(draftBody.operation).toBe('verify_draft');
     expect(draftBody.verifier_channel).toBe('pmev');
+    expect(draftBody.lease_epoch).toBe(3);
+    expect(draftBody.submission_id).toMatch(/^web_draft_e3_/);
+    expect(draftBody.submission_id).toMatch(PMEV_SUBMISSION_ID_RE);
     expect(draftBody.modules).toHaveLength(3);
     expect(draftBody.modules?.[0]).toMatchObject({
       module_name: 'GrayWork.Defs',
@@ -454,6 +642,10 @@ describe('Workbench · PMEV multi-file .lean package & quota validation', () => 
     const formalBody = jobPosts[1].body as CreateVerificationJobBody;
     expect(formalBody.operation).toBe('submit_proof');
     expect(formalBody.verifier_channel).toBe('pmev');
+    expect(formalBody.lease_epoch).toBe(3);
+    expect(formalBody.submission_id).toMatch(/^web_final_e3_/);
+    expect(formalBody.submission_id).toMatch(PMEV_SUBMISSION_ID_RE);
+    expect(formalBody.submission_id).not.toBe(draftBody.submission_id);
     expect(formalBody.modules?.find((m) => m.is_root)?.module_name).toBe('GrayWork.Root');
   });
 
@@ -531,6 +723,69 @@ describe('Workbench · PMEV multi-file .lean package & quota validation', () => 
     fireEvent.click(screen.getByRole('button', { name: '提交正式证明' }));
     expect(calls.some((c) => c.path === '/api/verification-jobs')).toBe(false);
   });
+
+  it('intercepts case-insensitive duplicate module names, RESERVED_ROOTS, and non-ASCII module names on the frontend ([F-09])', async () => {
+    writeStoredToken('tok-prover');
+    const { calls } = mockHost(
+      makeRoutes({
+        'POST /api/verification-jobs': {
+          status: 202,
+          body: { job_id: 'vj_should_not_be_called000000000002', pending: true },
+        },
+      }),
+    );
+
+    renderWorkbench();
+    await screen.findByLabelText(/草稿 Lean 代码/);
+    fireEvent.click(screen.getByRole('button', { name: '🧪 PMEV 灰测通道' }));
+    fireEvent.click(screen.getByRole('button', { name: /多文件模块包模式/ }));
+
+    const fileInput = screen.getByLabelText('批量选择 .lean 文件');
+    const meters = await screen.findByRole('region', { name: 'PMEV 体积与配额仪表' });
+
+    // 1) Case-insensitive collision: `Gray.A` + `gray.a`
+    fireEvent.change(fileInput, {
+      target: {
+        files: [
+          makeLeanFile('theorem a1 : True := trivial\n', 'A.lean', 'Gray/A.lean'),
+          makeLeanFile('theorem a2 : True := trivial\n', 'a.lean', 'gray/a.lean'),
+        ],
+      },
+    });
+    await waitFor(() => expect(meters).toHaveTextContent(/模块名大小写冲突：「gray\.a」与「Gray\.A」/));
+    fireEvent.click(screen.getByRole('button', { name: '提交草稿验证' }));
+    expect(calls.some((c) => c.path === '/api/verification-jobs')).toBe(false);
+
+    // 2) Reserved top-level roots: `PmSeal.Foo`, `Init.Bar`, `Main`
+    for (const [filename, relPath, expectedPrefix] of [
+      ['Foo.lean', 'PmSeal/Foo.lean', 'PmSeal'],
+      ['Bar.lean', 'Init/Bar.lean', 'Init'],
+      ['Main.lean', 'Main.lean', 'Main'],
+    ] as const) {
+      fireEvent.click(screen.getByRole('button', { name: '重置模块包' }));
+      fireEvent.change(fileInput, {
+        target: {
+          files: [makeLeanFile('theorem t : True := trivial\n', filename, relPath)],
+        },
+      });
+      await waitFor(() =>
+        expect(meters).toHaveTextContent(new RegExp(`使用了保留根命名空间前缀「${expectedPrefix}」`)),
+      );
+      fireEvent.click(screen.getByRole('button', { name: '提交正式证明' }));
+      expect(calls.some((c) => c.path === '/api/verification-jobs')).toBe(false);
+    }
+
+    // 3) Non-ASCII module name (`GrayWork/引理一.lean`)
+    fireEvent.click(screen.getByRole('button', { name: '重置模块包' }));
+    fireEvent.change(fileInput, {
+      target: {
+        files: [makeLeanFile('theorem t : True := trivial\n', '引理一.lean', 'GrayWork/引理一.lean')],
+      },
+    });
+    await waitFor(() => expect(meters).toHaveTextContent(/包含非法标识符分段「引理一」/));
+    fireEvent.click(screen.getByRole('button', { name: '提交草稿验证' }));
+    expect(calls.some((c) => c.path === '/api/verification-jobs')).toBe(false);
+  });
 });
 
 describe('Workbench · PMEV structured backend error presentation', () => {
@@ -539,7 +794,10 @@ describe('Workbench · PMEV structured backend error presentation', () => {
     let mode: 'inflight' | 'budget' = 'inflight';
     mockHost(
       makeRoutes({
-        'POST /api/verification-jobs': () => {
+        'POST /api/verification-jobs': (init) => {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as CreateVerificationJobBody;
+          const pairingError = enforceHostPairedSubmission(parsed);
+          if (pairingError) return pairingError;
           if (mode === 'inflight') {
             return {
               status: 429,
@@ -585,19 +843,21 @@ describe('Workbench · PMEV structured backend error presentation', () => {
     expect(budgetAlert).toHaveTextContent('definitions total 2359296 > 2097152');
   });
 
-  it('supports drag-and-drop .lean upload, online module Tab add/edit/delete, missing-root & duplicate-name checks, and 503 pmev_grayscale_unavailable alert', async () => {
+  it('supports drag-and-drop .lean upload, online module Tab add/edit/delete, synced path, missing-root & duplicate-name checks, and 503 pmev_grayscale_unavailable alert', async () => {
     writeStoredToken('tok-prover');
     let failUnavailable = true;
     const { calls } = mockHost(
       makeRoutes({
         'POST /api/verification-jobs': (init) => {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as CreateVerificationJobBody;
+          const pairingError = enforceHostPairedSubmission(parsed);
+          if (pairingError) return pairingError;
           if (failUnavailable) {
             return {
               status: 503,
               body: { error: 'pmev_grayscale_unavailable' },
             };
           }
-          const parsed = JSON.parse(String(init?.body ?? '{}')) as CreateVerificationJobBody;
           return {
             status: 202,
             body: {
@@ -608,6 +868,7 @@ describe('Workbench · PMEV structured backend error presentation', () => {
               node_id: parsed.node_id,
               node_version: 1,
               lease_epoch: 3,
+              submission_id: parsed.submission_id,
               result: { ok: true, backend: 'pmev-dag-l2', duration_ms: 610 },
             },
           };
@@ -640,13 +901,14 @@ describe('Workbench · PMEV structured backend error presentation', () => {
     fireEvent.change(nameInput, { target: { value: 'GrayWork.Base' } });
     fireEvent.change(codeInput, { target: { value: 'theorem main_ok : baseVal = 7 := rfl\n' } });
 
-    // Duplicate module_name intercepted on frontend
+    // Duplicate module_name intercepted on frontend (single deduplicated alert)
     fireEvent.click(screen.getByRole('button', { name: '提交草稿验证' }));
     expect(await screen.findByText(/模块名重复：「GrayWork\.Base」/)).toBeInTheDocument();
     expect(calls.some((c) => c.path === '/api/verification-jobs')).toBe(false);
 
-    // Fix module name, uncheck root on all modules -> missing is_root intercepted
+    // Fix module name (auto-syncing path to GrayWork/Main.lean), uncheck root on all modules -> missing is_root intercepted
     fireEvent.change(nameInput, { target: { value: 'GrayWork.Main' } });
+    expect(screen.getByLabelText(/文件路径（path/)).toHaveValue('GrayWork/Main.lean');
     fireEvent.click(screen.getByRole('tab', { name: /GrayWork\.Base/ }));
     fireEvent.click(screen.getByLabelText('设为根模块（is_root）'));
     fireEvent.click(screen.getByRole('button', { name: '提交草稿验证' }));
@@ -670,7 +932,7 @@ describe('Workbench · PMEV structured backend error presentation', () => {
     expect(unavailAlert).toHaveTextContent('503 · pmev_grayscale_unavailable');
     expect(unavailAlert).toHaveTextContent(/不会自动降级至旧验证池/);
 
-    // Retry when service recovers -> succeeds with full optional manifest fields
+    // Retry when service recovers -> succeeds with full optional manifest fields & synced path
     failUnavailable = false;
     fireEvent.change(codeInput, { target: { value: 'theorem main_ok : baseVal = 7 := by rfl\n' } });
     fireEvent.click(screen.getByRole('button', { name: '提交草稿验证' }));
@@ -679,8 +941,11 @@ describe('Workbench · PMEV structured backend error presentation', () => {
     const jobPosts = calls.filter((c) => c.method === 'POST' && c.path === '/api/verification-jobs');
     expect(jobPosts).toHaveLength(2);
     const secondBody = jobPosts[1].body as CreateVerificationJobBody;
+    expect(secondBody.lease_epoch).toBe(3);
+    expect(secondBody.submission_id).toMatch(PMEV_SUBMISSION_ID_RE);
     expect(secondBody.modules?.[1]).toMatchObject({
       module_name: 'GrayWork.Main',
+      path: 'GrayWork/Main.lean',
       role: 'proof',
       is_root: true,
       imports: ['Init'],

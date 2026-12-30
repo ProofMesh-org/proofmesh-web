@@ -1,7 +1,21 @@
+import { gunzipSync } from 'node:zlib';
 import { vi } from 'vitest';
 
 export type Reply = { status?: number; body?: unknown; headers?: Record<string, string> };
 export type Route = Reply | ((init: RequestInit | undefined) => Reply);
+
+function decodeMockRequestBody(init?: RequestInit): string | undefined {
+  if (init?.body === undefined || init?.body === null) return undefined;
+  const encoding = new Headers(init.headers).get('Content-Encoding');
+  if (encoding?.toLowerCase() === 'gzip' && (init.body instanceof Uint8Array || init.body instanceof ArrayBuffer)) {
+    const view = init.body instanceof Uint8Array ? init.body : new Uint8Array(init.body);
+    return gunzipSync(view).toString('utf8');
+  }
+  if (init.body instanceof Uint8Array) {
+    return new TextDecoder().decode(init.body);
+  }
+  return String(init.body);
+}
 
 /** Installs a fetch stub that answers by "METHOD path" (or just path for GET). */
 export function mockHost(routes: Record<string, Route>) {
@@ -10,9 +24,11 @@ export function mockHost(routes: Record<string, Route>) {
     const url = new URL(String(input), 'http://localhost');
     const method = init?.method ?? 'GET';
     const path = `${url.pathname}${url.search}`;
-    calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const rawBody = decodeMockRequestBody(init);
+    calls.push({ method, path, body: rawBody ? JSON.parse(rawBody) : undefined });
     const route = routes[`${method} ${path}`] ?? (method === 'GET' ? routes[path] : undefined);
-    const reply = typeof route === 'function' ? route(init) : route ?? { status: 404, body: { error: 'not found' } };
+    const routeInit = init && rawBody !== undefined && typeof init.body !== 'string' ? { ...init, body: rawBody } : init;
+    const reply = typeof route === 'function' ? route(routeInit) : route ?? { status: 404, body: { error: 'not found' } };
     return new Response(reply.status === 204 ? null : JSON.stringify(reply.body ?? {}), {
       status: reply.status ?? 200,
       headers: { 'Content-Type': 'application/json', ...(reply.headers ?? {}) },
