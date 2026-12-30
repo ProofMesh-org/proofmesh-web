@@ -1,15 +1,50 @@
-/* Sub-tab 7: Draft Lean proof verification via canonical MCP `submit_proof(mode="draft")`. */
+/* Sub-tab 7: Draft & PMEV grayscale Lean proof verification.
+ *
+ * - Default single-file channel (`<= 2 MiB`): canonical MCP `submit_proof(mode="draft")`
+ *   & `get_verification_job` (100% backward compatible with legacy Hosts).
+ * - PMEV grayscale channel (`verifier_channel: "pmev"`):
+ *   - Single-file large code (`<= 8 MiB`) or multi-file `.lean` module package (`<= 16 MiB / 64 modules / 2 MiB definitions`)
+ *   - Dispatches via `POST /api/verification-jobs` (`verify_draft` or `submit_proof`) and polls via `GET /api/verification-jobs/{job_id}`.
+ */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ApiError, errorMessage } from '@/api/client';
+import {
+  ApiError,
+  describeVerificationError,
+  errorMessage,
+  type StructuredVerificationErrorInfo,
+} from '@/api/client';
 import { hasMcpCapability } from '@/api/config';
-import { commands, mcpToolResult } from '@/api/endpoints';
-import type { Json, NodeRow, TaskDetail } from '@/api/types';
+import { commands, mcpToolResult, reads } from '@/api/endpoints';
+import type {
+  CreateVerificationJobBody,
+  Json,
+  NodeRow,
+  TaskDetail,
+  VerificationJobOperation,
+  VerifierChannel,
+} from '@/api/types';
 import { Badge, LeanCode, useToast } from '@/components/ui';
 import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
 import { formatMillis, summarizeText } from '@/core/format';
 import { isVerifierOnlyRoles } from '@/core/roles';
 import { useSession } from '@/core/session';
+import {
+  PmevMultifileEditor,
+  StructuredVerificationErrorAlert,
+  VerifierChannelBar,
+} from './PmevGrayscalePanel';
+import {
+  computeMultifileQuota,
+  createStarterModule,
+  importLeanFilesToModules,
+  serializeVerificationModules,
+  utf8ByteLength,
+  validateMultifileModulesForSubmit,
+  validateSingleFileBytes,
+  type EditableModuleItem,
+  type PmevInputMode,
+} from './pmevGrayscale';
 import { nodeStatusMeta, parseListInput } from './utils';
 
 interface DraftDiagnostic {
@@ -45,19 +80,50 @@ interface JobIdentity {
 
 interface DraftResponse extends DraftVerifyResult, JobIdentity {
   pending?: boolean;
+  operation?: VerificationJobOperation | string;
   result?: DraftVerifyResult | null;
 }
+
+type VerificationTransport = 'mcp' | 'rest';
 
 interface DraftJob extends JobIdentity {
   draftKey?: string;
   revision?: number;
+  transport?: VerificationTransport;
+  operation?: VerificationJobOperation;
   busy?: boolean;
   pending?: boolean;
   result?: DraftVerifyResult | string;
   error?: string;
+  structuredError?: StructuredVerificationErrorInfo | null;
 }
 
-const emptyDraft = { proofBody: '', helpers: '', importsRaw: '', revision: 0 };
+interface NodeDraftState {
+  verifierChannel: VerifierChannel;
+  pmevMode: PmevInputMode;
+  proofBody: string;
+  proofBodyBytes: number;
+  helpers: string;
+  helpersBytes: number;
+  importsRaw: string;
+  modules: EditableModuleItem[];
+  activeModuleId: string;
+  revision: number;
+}
+
+const emptyDraft: NodeDraftState = {
+  verifierChannel: 'default',
+  pmevMode: 'single',
+  proofBody: '',
+  proofBodyBytes: 0,
+  helpers: '',
+  helpersBytes: 0,
+  importsRaw: '',
+  modules: [],
+  activeModuleId: '',
+  revision: 0,
+};
+
 const recentJobLimit = 8;
 
 // A lookup can fill in metadata missing on older Hosts, but cannot establish
@@ -118,22 +184,159 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
     );
   }, [initialNodeId, nodes, memberId, clockOffsetMs]);
 
-  const [draftByNode, setDraftByNode] = useState<Record<string, typeof emptyDraft>>({});
-  const { proofBody, helpers, importsRaw, revision } = draftByNode[nodeId] ?? emptyDraft;
+  const [draftByNode, setDraftByNode] = useState<Record<string, NodeDraftState>>({});
+  const currentDraft = draftByNode[nodeId] ?? emptyDraft;
+  const {
+    verifierChannel,
+    pmevMode,
+    proofBody,
+    proofBodyBytes,
+    helpers,
+    helpersBytes,
+    importsRaw,
+    modules,
+    activeModuleId,
+    revision,
+  } = currentDraft;
+  const singleFileBytes = proofBodyBytes + helpersBytes;
+  const multifileQuota = useMemo(() => computeMultifileQuota(modules), [modules]);
+
   const hasUnsavedDraft = useMemo(
     () =>
-      Object.values(draftByNode).some((draft) =>
-        Boolean(draft.proofBody.trim() || draft.helpers.trim() || draft.importsRaw.trim()),
+      Object.values(draftByNode).some(
+        (draft) =>
+          Boolean(draft.proofBody.trim() || draft.helpers.trim() || draft.importsRaw.trim()) ||
+          draft.modules.some((mod) => !mod.isStarterUntouched && Boolean(mod.code.trim())),
       ),
     [draftByNode],
   );
   useUnsavedDraftGuard(hasUnsavedDraft);
-  const updateDraft = (field: 'proofBody' | 'helpers' | 'importsRaw', value: string) => {
+
+  const patchNodeDraft = (updater: (prev: NodeDraftState) => Omit<NodeDraftState, 'revision'>) => {
     setDraftByNode((drafts) => {
-      const draft = drafts[nodeId] ?? emptyDraft;
-      return { ...drafts, [nodeId]: { ...draft, [field]: value, revision: draft.revision + 1 } };
+      const prev = drafts[nodeId] ?? emptyDraft;
+      const next = updater(prev);
+      return { ...drafts, [nodeId]: { ...next, revision: prev.revision + 1 } };
     });
   };
+
+  const updateDraft = (field: 'proofBody' | 'helpers' | 'importsRaw', value: string) => {
+    patchNodeDraft((draft) => {
+      if (field === 'proofBody') {
+        return { ...draft, proofBody: value, proofBodyBytes: utf8ByteLength(value) };
+      }
+      if (field === 'helpers') {
+        return { ...draft, helpers: value, helpersBytes: utf8ByteLength(value) };
+      }
+      return { ...draft, importsRaw: value };
+    });
+  };
+
+  const handleChannelChange = (nextChannel: VerifierChannel) => {
+    if (nextChannel === verifierChannel) return;
+    setValidation(undefined);
+    patchNodeDraft((draft) => {
+      if (nextChannel === 'pmev' && draft.pmevMode === 'multifile' && draft.modules.length === 0) {
+        const starter = createStarterModule(1, true);
+        return {
+          ...draft,
+          verifierChannel: nextChannel,
+          modules: [starter],
+          activeModuleId: starter.id,
+        };
+      }
+      return { ...draft, verifierChannel: nextChannel };
+    });
+  };
+
+  const handlePmevModeChange = (nextMode: PmevInputMode) => {
+    if (nextMode === pmevMode) return;
+    setValidation(undefined);
+    patchNodeDraft((draft) => {
+      if (nextMode === 'multifile' && draft.modules.length === 0) {
+        const starter = createStarterModule(1, true);
+        return {
+          ...draft,
+          pmevMode: nextMode,
+          modules: [starter],
+          activeModuleId: starter.id,
+        };
+      }
+      return { ...draft, pmevMode: nextMode };
+    });
+  };
+
+  const handleSelectModule = (id: string) => {
+    setDraftByNode((drafts) => {
+      const prev = drafts[nodeId] ?? emptyDraft;
+      if (prev.activeModuleId === id) return drafts;
+      return { ...drafts, [nodeId]: { ...prev, activeModuleId: id } };
+    });
+  };
+
+  const handleAddModule = () => {
+    setValidation(undefined);
+    patchNodeDraft((draft) => {
+      const hasRoot = draft.modules.some((mod) => mod.isRoot);
+      const added = createStarterModule(draft.modules.length + 1, !hasRoot);
+      added.isStarterUntouched = false;
+      return {
+        ...draft,
+        modules: [...draft.modules, added],
+        activeModuleId: added.id,
+      };
+    });
+  };
+
+  const handleRemoveModule = (id: string) => {
+    setValidation(undefined);
+    patchNodeDraft((draft) => {
+      if (draft.modules.length <= 1) {
+        const fresh = createStarterModule(1, true);
+        return { ...draft, modules: [fresh], activeModuleId: fresh.id };
+      }
+      const idx = draft.modules.findIndex((mod) => mod.id === id);
+      const remaining = draft.modules.filter((mod) => mod.id !== id);
+      if (!remaining.some((mod) => mod.isRoot) && remaining.length > 0) {
+        remaining[remaining.length - 1] = { ...remaining[remaining.length - 1], isRoot: true };
+      }
+      const nextActive =
+        draft.activeModuleId === id
+          ? (remaining[Math.min(Math.max(0, idx), remaining.length - 1)]?.id ?? '')
+          : draft.activeModuleId;
+      return { ...draft, modules: remaining, activeModuleId: nextActive };
+    });
+  };
+
+  const handleResetModules = () => {
+    setValidation(undefined);
+    patchNodeDraft((draft) => {
+      const fresh = createStarterModule(1, true);
+      return { ...draft, modules: [fresh], activeModuleId: fresh.id };
+    });
+  };
+
+  const handleUpdateModule = (
+    id: string,
+    updater: (current: EditableModuleItem) => EditableModuleItem,
+  ) => {
+    patchNodeDraft((draft) => ({
+      ...draft,
+      modules: draft.modules.map((mod) => (mod.id === id ? updater(mod) : mod)),
+    }));
+  };
+
+  const handleSetRootModule = (id: string, isRoot: boolean) => {
+    setValidation(undefined);
+    patchNodeDraft((draft) => ({
+      ...draft,
+      modules: draft.modules.map((mod) => {
+        if (mod.id === id) return { ...mod, isRoot, isStarterUntouched: false };
+        return isRoot ? { ...mod, isRoot: false } : mod;
+      }),
+    }));
+  };
+
   const [claiming, setClaiming] = useState(false);
   const [validation, setValidation] = useState<{ key: string; message: string }>();
   const [jobs, setJobs] = useState<DraftJob[]>([]);
@@ -175,7 +378,9 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
   const busy = Boolean(currentJob?.busy);
   const pendingJob = currentJob?.pending ? currentJob.job_id : undefined;
   const parsedResult = currentJob?.result ?? null;
-  const error = (validation?.key === draftKey && validation.message) || currentJob?.error;
+  const validationMessage = validation?.key === draftKey ? validation.message : '';
+  const error = validationMessage || currentJob?.error;
+  const activeStructuredError = validationMessage ? null : currentJob?.structuredError ?? null;
   const setError = (message: string) => setValidation({ key: draftKey, message });
   const recentJobs = jobs
     .filter((job): job is DraftJob & { job_id: string } => Boolean(job.job_id))
@@ -191,6 +396,32 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
     && selectedNode.status === 'OPEN'
     && !selectedNode.dispatch_paused,
   );
+
+  const handleImportFiles = async (files: File[]) => {
+    if (busy || claiming || pendingJob) return;
+    try {
+      const imported = await importLeanFilesToModules(files, modules);
+      if (imported.importedCount === 0) {
+        if (imported.skippedNonLean.length > 0) {
+          setError(`未找到 .lean 文件（已跳过：${imported.skippedNonLean.join('、')}），请上传 .lean 模块源码。`);
+        }
+        return;
+      }
+      setValidation(undefined);
+      patchNodeDraft((draft) => ({
+        ...draft,
+        modules: imported.modules,
+        activeModuleId: imported.activeModuleId,
+      }));
+      if (imported.skippedNonLean.length > 0) {
+        toast.show(`已导入 ${imported.importedCount} 个 .lean 模块，跳过非 .lean 文件：${imported.skippedNonLean.join('、')}`, {
+          tone: 'info',
+        });
+      }
+    } catch (caught) {
+      setError(errorMessage(caught));
+    }
+  };
 
   const handleClaimNode = async () => {
     if (!canVerify || !selectedNode || !canClaimSelected || busy || claiming || pendingJob) return;
@@ -213,42 +444,120 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
     }
   };
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const submitVerification = async (operation: VerificationJobOperation) => {
     if (!canVerify || busy || claiming || pendingJob) return;
     const problem = leaseProblem(selectedNode, memberId, clockOffsetMs);
     if (problem) {
       setError(problem);
       return;
     }
-    if (!proofBody.trim()) {
-      setError('请输入待验证的 Lean 草稿代码');
+
+    const imports = parseListInput(importsRaw);
+
+    if (verifierChannel === 'default') {
+      if (!proofBody.trim()) {
+        setError('请输入待验证的 Lean 草稿代码');
+        return;
+      }
+      const sizeViolation = validateSingleFileBytes('default', proofBodyBytes, helpersBytes);
+      if (sizeViolation) {
+        setError(sizeViolation);
+        return;
+      }
+      const args: Json = {
+        mode: 'draft',
+        node_id: nodeId,
+        proof_body: proofBody,
+        ...(imports.length ? { imports } : {}),
+        ...(helpers.trim() ? { helpers } : {}),
+        ...(leaseAgentId ? { agent_id: leaseAgentId } : {}),
+      };
+      await requestVerification({ transport: 'mcp', operation: 'verify_draft', mcpArgs: args });
       return;
     }
 
-    const imports = parseListInput(importsRaw);
-    const args: Json = {
-      mode: 'draft',
-      node_id: nodeId,
-      proof_body: proofBody,
-      ...(imports.length ? { imports } : {}),
-      ...(helpers.trim() ? { helpers } : {}),
-      ...(leaseAgentId ? { agent_id: leaseAgentId } : {}),
-    };
+    // PMEV grayscale channel (`POST /api/verification-jobs`)
+    if (pmevMode === 'single') {
+      if (!proofBody.trim()) {
+        setError('请输入待验证的 Lean 代码');
+        return;
+      }
+      const sizeViolation = validateSingleFileBytes('pmev', proofBodyBytes, helpersBytes);
+      if (sizeViolation) {
+        setError(sizeViolation);
+        return;
+      }
+      const body: CreateVerificationJobBody = {
+        operation,
+        node_id: nodeId,
+        verifier_channel: 'pmev',
+        proof_body: proofBody,
+        ...(helpers.trim() ? { helpers } : {}),
+        ...(imports.length ? { imports } : {}),
+        ...(leaseAgentId ? { agent_id: leaseAgentId } : {}),
+        ...(typeof leaseEpoch === 'number' ? { lease_epoch: leaseEpoch } : {}),
+      };
+      await requestVerification({ transport: 'rest', operation, restBody: body });
+      return;
+    }
 
-    await requestVerification(args);
+    // PMEV multi-file module package mode
+    const multifileViolation = validateMultifileModulesForSubmit(modules, multifileQuota);
+    if (multifileViolation) {
+      setError(multifileViolation);
+      return;
+    }
+    const serializedModules = serializeVerificationModules(modules);
+    const body: CreateVerificationJobBody = {
+      operation,
+      node_id: nodeId,
+      verifier_channel: 'pmev',
+      modules: serializedModules,
+      ...(imports.length ? { imports } : {}),
+      ...(leaseAgentId ? { agent_id: leaseAgentId } : {}),
+      ...(typeof leaseEpoch === 'number' ? { lease_epoch: leaseEpoch } : {}),
+    };
+    await requestVerification({ transport: 'rest', operation, restBody: body });
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    await submitVerification('verify_draft');
   };
 
   const lookupJob = (id: string) => {
     const job_id = id.trim();
     const job = jobs.find((item) => item.job_id === job_id);
-    if (job_id && !job?.busy) void requestVerification({ job_id }, job ?? { job_id });
+    if (!job_id || job?.busy) return;
+    const transport: VerificationTransport =
+      job?.transport ?? (verifierChannel === 'pmev' ? 'rest' : 'mcp');
+    void requestVerification(
+      { transport, operation: job?.operation ?? 'verify_draft', lookupJobId: job_id },
+      job ?? { job_id, transport },
+    );
   };
 
-  const requestVerification = async (args: Json, previous?: DraftJob) => {
+  const requestVerification = async (
+    dispatch:
+      | { transport: 'mcp'; operation: VerificationJobOperation; mcpArgs: Json }
+      | { transport: 'rest'; operation: VerificationJobOperation; restBody: CreateVerificationJobBody }
+      | { transport: VerificationTransport; operation: VerificationJobOperation; lookupJobId: string },
+    previous?: DraftJob,
+  ) => {
     const request: DraftJob = {
-      ...(previous ?? { draftKey, node_id: nodeId, node_version: selectedNode?.version, lease_epoch: leaseEpoch, revision }),
-      busy: true, error: undefined, result: undefined,
+      ...(previous ?? {
+        draftKey,
+        node_id: nodeId,
+        node_version: selectedNode?.version,
+        lease_epoch: leaseEpoch,
+        revision,
+      }),
+      transport: dispatch.transport,
+      operation: dispatch.operation,
+      busy: true,
+      error: undefined,
+      structuredError: undefined,
+      result: undefined,
     };
     // Each completion updates its own request, even if a second node has
     // started verifying in the meantime. A resubmission supersedes older jobs.
@@ -262,10 +571,29 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
     setError('');
     const isCurrent = (job: DraftJob) => job.draftKey === draftKey && visibleKey.current === draftKey;
     try {
-      const tool = previous ? 'get_verification_job' : 'submit_proof';
-      const response = await commands.callMcpTool(client, tool, args);
-      const payload = mcpToolResult<DraftResponse>(response);
-      const job = identifyJob(request, typeof payload === 'object' && payload ? payload : {});
+      let payload: DraftResponse | string | null;
+      if ('lookupJobId' in dispatch) {
+        if (dispatch.transport === 'rest') {
+          payload = (await reads.verificationJob(client, dispatch.lookupJobId)) as DraftResponse;
+        } else {
+          const response = await commands.callMcpTool(client, 'get_verification_job', {
+            job_id: dispatch.lookupJobId,
+          });
+          payload = mcpToolResult<DraftResponse>(response);
+        }
+      } else if (dispatch.transport === 'rest') {
+        payload = (await commands.createVerificationJob(client, dispatch.restBody)) as DraftResponse;
+      } else {
+        const response = await commands.callMcpTool(client, 'submit_proof', dispatch.mcpArgs);
+        payload = mcpToolResult<DraftResponse>(response);
+      }
+
+      const payloadObj = typeof payload === 'object' && payload ? payload : {};
+      const resolvedOp: VerificationJobOperation =
+        payloadObj.operation === 'submit_proof' || dispatch.operation === 'submit_proof'
+          ? 'submit_proof'
+          : 'verify_draft';
+      const job = { ...identifyJob(request, payloadObj), operation: resolvedOp };
       if (request.draftKey && !job.draftKey) {
         if (!job.job_id) throw new Error('Host 返回的节点版本或租约与当前草稿不一致');
         if (isCurrent(request) && !previous) setHistory({ key: draftKey, id: job.job_id });
@@ -285,17 +613,24 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
         }
       }
       if (!result) throw new Error('Host 未返回草稿验证结果');
-      const verdict = draftVerdict(result);
+      const verdict = draftVerdict(result, resolvedOp);
       updateJob(request, {
         ...job, busy: false, pending: false,
         result: typeof result === 'string' && verdict.detail ? { error: result } : result,
       });
       if (isCurrent(job)) {
-        toast.show(`草稿验证 · ${verdict.label}`, { tone: verdict.tone });
+        const toastPrefix = resolvedOp === 'submit_proof' ? '正式证明' : '草稿验证';
+        toast.show(`${toastPrefix} · ${verdict.label}`, { tone: verdict.tone });
         onVerified?.();
       }
     } catch (caught) {
+      const structured = describeVerificationError(caught);
       const msg = errorMessage(caught);
+      if (structured) {
+        updateJob(request, { busy: false, error: msg, structuredError: structured });
+        if (isCurrent(request)) toast.show(msg, { tone: 'error' });
+        return;
+      }
       // A gateway may fail before the Host can return an MCP envelope. Preserve
       // specific Host errors (e.g. maintenance or authorization) as such.
       const gatewayUnavailable = caught instanceof ApiError && [502, 503, 504].includes(caught.status)
@@ -304,7 +639,7 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
       if (requestFault || gatewayUnavailable || externalServiceUnavailable(msg) || retriesExhausted(msg)) {
         const transport = gatewayUnavailable || /\bmcp_service_not_wired\b/i.test(msg);
         const failure = { error: msg, execution_class: requestFault ? 'ENV_FAULT' : transport ? 'TRANSPORT' : null };
-        const verdict = draftVerdict(failure);
+        const verdict = draftVerdict(failure, request.operation);
         updateJob(request, { busy: false, result: failure });
         if (isCurrent(request)) toast.show(verdict.label, { tone: verdict.tone });
       } else {
@@ -313,6 +648,9 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
       }
     }
   };
+
+  const controlsDisabled = busy || claiming || Boolean(pendingJob);
+  const showSingleFileEditor = verifierChannel === 'default' || pmevMode === 'single';
 
   return (
     <div className="stack">
@@ -347,7 +685,7 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
                 </label>
                 <select
                   id="wb-draft-node"
-                  disabled={busy || claiming || Boolean(pendingJob)}
+                  disabled={controlsDisabled}
                   className="select"
                   value={nodeId}
                   onChange={(event) => onNodeChange?.(event.target.value)}
@@ -389,7 +727,7 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
                       <button
                         type="button"
                         className="button button-small button-quiet"
-                        disabled={busy || claiming || Boolean(pendingJob)}
+                        disabled={controlsDisabled}
                         onClick={() => void handleClaimNode()}
                       >
                         {claiming ? '认领中…' : '认领此节点'}
@@ -405,7 +743,7 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
                 </label>
                 <input
                   id="wb-draft-imports"
-                  disabled={busy || claiming || Boolean(pendingJob)}
+                  disabled={controlsDisabled}
                   className="input wb-mono-input"
                   placeholder="例如 Mathlib.Data.Nat.Prime.Basic"
                   value={importsRaw}
@@ -422,45 +760,71 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
               />
             ) : null}
 
-            <div className="field">
-              <label className="field-label" htmlFor="wb-draft-code">
-                草稿 Lean 代码（proof_body）*
-              </label>
-              <textarea
-                id="wb-draft-code"
-                disabled={busy || claiming || Boolean(pendingJob)}
-                className="textarea wb-code-input"
-                rows={8}
-                required
-                placeholder="by&#10;  intro n hn&#10;  omega"
-                value={proofBody}
-                onChange={(event) => updateDraft('proofBody', event.target.value)}
-              />
-            </div>
+            <VerifierChannelBar
+              channel={verifierChannel}
+              pmevMode={pmevMode}
+              singleFileBytes={singleFileBytes}
+              disabled={controlsDisabled}
+              onChannelChange={handleChannelChange}
+              onPmevModeChange={handlePmevModeChange}
+            />
 
-            <div className="field">
-              <label className="field-label" htmlFor="wb-draft-helpers">
-                辅助引理（helpers，可选）
-              </label>
-              <textarea
-                id="wb-draft-helpers"
-                disabled={busy || claiming || Boolean(pendingJob)}
-                className="textarea wb-code-input"
-                rows={3}
-                placeholder="lemma aux_step : ..."
-                value={helpers}
-                onChange={(event) => updateDraft('helpers', event.target.value)}
-              />
-              <span className="field-hint">
-                请勿使用 private / protected / mutual / export 修饰符（外部验证器仅允许普通引理、local instance 与 open scoped）。
-              </span>
-            </div>
+            {showSingleFileEditor ? (
+              <>
+                <div className="field">
+                  <label className="field-label" htmlFor="wb-draft-code">
+                    草稿 Lean 代码（proof_body）*
+                  </label>
+                  <textarea
+                    id="wb-draft-code"
+                    disabled={controlsDisabled}
+                    className="textarea wb-code-input"
+                    rows={8}
+                    required
+                    placeholder="by&#10;  intro n hn&#10;  omega"
+                    value={proofBody}
+                    onChange={(event) => updateDraft('proofBody', event.target.value)}
+                  />
+                </div>
 
-            {error ? (
-              <p className="field-error" role="alert">
-                {error}
-              </p>
-            ) : null}
+                <div className="field">
+                  <label className="field-label" htmlFor="wb-draft-helpers">
+                    辅助引理（helpers，可选）
+                  </label>
+                  <textarea
+                    id="wb-draft-helpers"
+                    disabled={controlsDisabled}
+                    className="textarea wb-code-input"
+                    rows={3}
+                    placeholder="lemma aux_step : ..."
+                    value={helpers}
+                    onChange={(event) => updateDraft('helpers', event.target.value)}
+                  />
+                  <span className="field-hint">
+                    请勿使用 private / protected / mutual / export 修饰符（外部验证器仅允许普通引理、local instance 与 open scoped）。
+                  </span>
+                </div>
+              </>
+            ) : (
+              <PmevMultifileEditor
+                modules={modules}
+                activeModuleId={activeModuleId}
+                quota={multifileQuota}
+                disabled={controlsDisabled}
+                onSelectModule={handleSelectModule}
+                onAddModule={handleAddModule}
+                onRemoveModule={handleRemoveModule}
+                onResetModules={handleResetModules}
+                onUpdateModule={handleUpdateModule}
+                onSetRootModule={handleSetRootModule}
+                onImportFiles={(files) => void handleImportFiles(files)}
+              />
+            )}
+
+            <StructuredVerificationErrorAlert
+              info={activeStructuredError}
+              fallbackError={error}
+            />
 
             <div className="cluster">
               {pendingJob ? (
@@ -479,7 +843,14 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
                     className="button button-small button-quiet"
                     disabled={busy}
                     onClick={() => {
-                      if (currentJob) updateJob(currentJob, { pending: false, error: undefined, result: undefined });
+                      if (currentJob) {
+                        updateJob(currentJob, {
+                          pending: false,
+                          error: undefined,
+                          structuredError: undefined,
+                          result: undefined,
+                        });
+                      }
                       setError('');
                     }}
                   >
@@ -487,13 +858,25 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
                   </button>
                 </>
               ) : (
-                <button
-                  type="submit"
-                  className="button button-small button-primary"
-                  disabled={busy || claiming || Boolean(unavailable)}
-                >
-                  {busy ? '请求中…' : '提交草稿验证'}
-                </button>
+                <>
+                  <button
+                    type="submit"
+                    className="button button-small button-primary"
+                    disabled={busy || claiming || Boolean(unavailable)}
+                  >
+                    {busy && currentJob?.operation !== 'submit_proof' ? '请求中…' : '提交草稿验证'}
+                  </button>
+                  {verifierChannel === 'pmev' ? (
+                    <button
+                      type="button"
+                      className="button button-small"
+                      disabled={busy || claiming || Boolean(unavailable)}
+                      onClick={() => void submitVerification('submit_proof')}
+                    >
+                      {busy && currentJob?.operation === 'submit_proof' ? '提交中…' : '提交正式证明'}
+                    </button>
+                  ) : null}
+                </>
               )}
               {parsedResult !== null ? (
                 <button
@@ -505,11 +888,18 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
                 </button>
               ) : null}
             </div>
+            {verifierChannel === 'pmev' && !pendingJob ? (
+              <span className="field-hint">
+                「提交草稿验证」发送 <code className="wb-mono">verify_draft</code> 试跑，不锁定节点；「提交正式证明」发送 <code className="wb-mono">submit_proof</code>，进入 PMEV 正式核验结算流程。
+              </span>
+            ) : null}
           </form>
         )}
       </section>
 
-      {canVerify && parsedResult !== null ? <DraftResultPanel result={parsedResult} /> : null}
+      {canVerify && parsedResult !== null ? (
+        <DraftResultPanel result={parsedResult} operation={currentJob?.operation} />
+      ) : null}
 
       {canVerify && (
         <form className="card stack" aria-label="查询验证作业" onSubmit={(event) => {
@@ -561,7 +951,13 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
               {historicalJob.busy ? <span role="status">查询中…</span>
                 : historicalJob.pending && <span role="status">作业尚未完成</span>}
               {historicalJob.error && <p role="alert">{historicalJob.error}</p>}
-              {historicalJob.result && <DraftResultPanel result={historicalJob.result} historical />}
+              {historicalJob.result && (
+                <DraftResultPanel
+                  result={historicalJob.result}
+                  operation={historicalJob.operation}
+                  historical
+                />
+              )}
             </section>
           )}
         </form>
@@ -570,7 +966,15 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
   );
 }
 
-function DraftResultPanel({ result, historical }: { result: DraftVerifyResult | string; historical?: boolean }) {
+function DraftResultPanel({
+  result,
+  operation,
+  historical,
+}: {
+  result: DraftVerifyResult | string;
+  operation?: VerificationJobOperation;
+  historical?: boolean;
+}) {
   const label = historical ? '历史作业诊断' : '草稿验证结果';
   if (typeof result === 'string') {
     return (
@@ -583,7 +987,7 @@ function DraftResultPanel({ result, historical }: { result: DraftVerifyResult | 
     );
   }
 
-  const verdict = draftVerdict(result);
+  const verdict = draftVerdict(result, operation);
   const diagnostics = Array.isArray(result.diagnostics) ? result.diagnostics : [];
   const errors = Array.isArray(result.errors) ? result.errors : [];
   const messages = [result.error, result.stderr, result.stdout, result.output, ...errors, result.diagnostic]
@@ -670,7 +1074,10 @@ function retriesExhausted(message: string): boolean {
   return /external verifier exhausted retry attempts/i.test(message);
 }
 
-function draftVerdict(value: DraftVerifyResult | string): {
+function draftVerdict(
+  value: DraftVerifyResult | string,
+  operation?: VerificationJobOperation,
+): {
   label: string;
   tone: 'info' | 'success' | 'error';
   detail?: string;
@@ -679,7 +1086,7 @@ function draftVerdict(value: DraftVerifyResult | string): {
   const execution = result.execution_class ?? result.failure_class;
   const message = result.error ?? '';
   if (execution === 'PROOF_REJECTED') {
-    return { label: '证明未通过验证', tone: 'error', detail: '验证器已检查草稿并拒绝了该证明（PROOF_REJECTED）。' };
+    return { label: '证明未通过验证', tone: 'error', detail: '验证器已检查提交内容并拒绝了该证明（PROOF_REJECTED）。' };
   }
   if (result.status === 'exhausted' || result.outcome === 'exhausted' || retriesExhausted(message)) {
     return { label: '外部验证重试耗尽', tone: 'info', detail: '已达到重试上限，未得到证明结论。请检查服务后重新验证。' };
@@ -693,7 +1100,16 @@ function draftVerdict(value: DraftVerifyResult | string): {
   if (execution === 'ENV_FAULT' || result.status === 'infra_fault' || result.outcome === 'infra_fault' || result.compiler_checked === false) {
     return { label: '验证环境异常', tone: 'info', detail: '基础设施故障（infra_fault），尚无证明结论。请检查验证环境后重试。' };
   }
-  if (result.ok === true) return { label: '编译通过', tone: 'success', detail: '草稿通过编译，仍为未受信任草稿，不会提交或签署。' };
+  if (result.ok === true) {
+    if (operation === 'submit_proof') {
+      return {
+        label: '正式证明验证通过',
+        tone: 'success',
+        detail: '正式证明已通过 PMEV 验证并提交节点结算。',
+      };
+    }
+    return { label: '编译通过', tone: 'success', detail: '草稿通过编译，仍为未受信任草稿，不会提交或签署。' };
+  }
   if (result.ok === false) return { label: '编译未通过', tone: 'error' };
   return { label: '未返回编译结论', tone: 'info' };
 }

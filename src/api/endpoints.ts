@@ -34,6 +34,7 @@ import type {
   CreateProjectWorkBody,
   CreateProjectWorkResult,
   CreateTaskBody,
+  CreateVerificationJobBody,
   DispatchQueue,
   GithubAccount,
   GithubAdminBody,
@@ -77,6 +78,7 @@ import type {
   TaskProposalsResponse,
   TokenRecord,
   UpdateSettingBody,
+  VerificationJobResponse,
   VerifierPool,
 } from './types';
 
@@ -191,6 +193,8 @@ export const paths = {
   taskProposals: (taskId: string, status?: string) =>
     withQuery(`${paths.task(taskId)}/proposals`, { status }),
   taskPolicy: (taskId: string) => `${paths.task(taskId)}/policy`,
+  verificationJobs: () => '/api/verification-jobs',
+  verificationJob: (jobId: string) => `/api/verification-jobs/${enc(jobId)}`,
   mcp: () => '/mcp',
 
   /* admin console */
@@ -312,6 +316,8 @@ export const reads = {
     api.get<TreePage>(paths.taskNodes(taskId, scope, after), { signal, noCache: true }),
   taskNodePath: (api: Reader, taskId: string, nodeId: string, signal: Signal) =>
     api.get<TreePath>(paths.taskNodePath(taskId, nodeId), { signal, noCache: true }),
+  verificationJob: (api: Reader, jobId: string, signal?: Signal) =>
+    api.get<VerificationJobResponse>(paths.verificationJob(jobId), { signal, noCache: true }),
 
   /* admin console */
   githubMembers: (api: Writer, query: string, offset: number, github_id?: number, signal?: Signal) =>
@@ -365,6 +371,10 @@ export const commands = {
     api.post<ProposalReviewResult>(paths.taskProposalReview(taskId, proposalId), body),
   updatePolicy: (api: Writer, taskId: string, body: TaskPolicyBody) =>
     api.post<TaskPolicyResult>(paths.taskPolicy(taskId), body),
+
+  /** Enqueue a durable verification job (`verify_draft` or `submit_proof`, supports `verifier_channel: "pmev"` & `modules`). */
+  createVerificationJob: (api: Writer, body: CreateVerificationJobBody, signal?: Signal) =>
+    api.post<VerificationJobResponse>(paths.verificationJobs(), body, { signal }),
 
   /** MCP over HTTP (`tools/call`), e.g. `submit_proof`, `update_node`, `replan_node`, `task_notes`. */
   callMcpTool: (api: Writer, name: string, args: Json, signal?: Signal) =>
