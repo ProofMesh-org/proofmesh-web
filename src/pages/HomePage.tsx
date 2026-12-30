@@ -113,7 +113,7 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
   const baseId = useId();
 
   const { scripts: origin, dev } = installerChannel(bootstrap.installer_origin, bootstrap.github_device_pat, bootstrap.installer_channel);
-  const command = bootstrapReady && origin ? installCommand(platform, origin) : null;
+  const command = bootstrapReady && origin ? installCommand(platform, origin, { roles: ['prover'] }) : null;
   const current = PLATFORMS.find((item) => item.id === platform) ?? PLATFORMS[0];
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -137,6 +137,7 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
         <h2 id={`${baseId}-title`}>一键接入</h2>
         <span className="card-meta">Python 3.11+</span>
       </div>
+      <p className="hint">以 Prover 身份参与证明和研究。<Link to="/join">选择其他身份或多选</Link></p>
       {bootstrapReady && dev && <p className="hint">DEV 测试版 · 仅连接预发站，使用独立的安装目录和身份授权。</p>}
       <div ref={tabsRef} className="tabs sliding-tabs" role="tablist" aria-label="操作系统" onKeyDown={onKeyDown}>
         <span className="sliding-indicator" aria-hidden="true" />
@@ -183,8 +184,8 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
         </div>
       </div>
       <p className="hint card-foot">
-        {current.hint}安装器会先校验 client.pyz 的 SHA-256，再由向导完成 GitHub 设备授权，并按角色接入
-        Agent 客户端。
+        {current.hint} 复制上方命令并粘贴运行，按提示完成 GitHub 设备授权即可接入。{' '}
+        <Link to="/join">查看分步指引与 AI 代装提示词 →</Link>
       </p>
     </section>
   );

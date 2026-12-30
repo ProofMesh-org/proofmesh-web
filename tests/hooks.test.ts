@@ -1,7 +1,8 @@
 import { createElement } from 'react';
 import { act, fireEvent, render, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useQuery } from '../src/core/hooks';
+import { ApiError } from '../src/api/client';
+import { useQuery, useRetryCountdown } from '../src/core/hooks';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -275,6 +276,78 @@ describe('useQuery', () => {
       });
       expect(result.current).toMatchObject({ loading: false });
       expect(result.current.error?.message).toBe('request timeout');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('honors HTTP 429 Retry-After across interval polls and visibility changes (#291)', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-30T00:20:00Z'));
+      const rateLimitError = new ApiError('query rate limit exceeded', {
+        status: 429,
+        path: '/api/tasks',
+        retryAfterSeconds: 5,
+        retryAfterAt: Date.now() + 5_000,
+      });
+      const fetcher = vi.fn<(signal: AbortSignal) => Promise<string>>()
+        .mockRejectedValueOnce(rateLimitError)
+        .mockResolvedValueOnce('recovered');
+
+      const { result } = renderHook(() => useQuery({ key: 'tasks', fetcher, interval: 1_000 }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(result.current.error).toBe(rateLimitError);
+
+      // Interval polls and visibility changes during Retry-After must NOT fire new requests.
+      await act(async () => {
+        vi.advanceTimersByTime(3_000);
+        changeVisibility(false);
+        await Promise.resolve();
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+
+      // Once Retry-After elapses, polling resumes and recovers cleanly.
+      await act(async () => {
+        vi.advanceTimersByTime(2_000);
+        await Promise.resolve();
+      });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(result.current.data).toBe('recovered');
+      expect(result.current.error).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('tracks live remaining seconds in useRetryCountdown until Retry-After expires', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-30T00:25:00Z'));
+      const err = new ApiError('query rate limit exceeded', {
+        status: 429,
+        path: '/api/tasks',
+        retryAfterSeconds: 3,
+        retryAfterAt: Date.now() + 3_000,
+      });
+      const { result } = renderHook(() => useRetryCountdown(err));
+      expect(result.current.blocked).toBe(true);
+      expect(result.current.remainingSeconds).toBe(3);
+
+      act(() => {
+        vi.advanceTimersByTime(2_000);
+      });
+      expect(result.current.blocked).toBe(true);
+      expect(result.current.remainingSeconds).toBe(1);
+
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(result.current.blocked).toBe(false);
+      expect(result.current.remainingSeconds).toBe(0);
     } finally {
       vi.useRealTimers();
     }

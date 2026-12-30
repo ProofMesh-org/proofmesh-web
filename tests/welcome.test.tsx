@@ -53,10 +53,10 @@ describe('新手指南', () => {
     vi.stubGlobal('fetch', fetch);
     visit('/welcome');
     await screen.findByRole('heading', { name: '新手指南' });
-    for (const role of ['Prover', 'Researcher', 'Verifier', 'Planner', 'Admin']) {
+    for (const role of ['Prover', 'Verifier', 'Planner', 'Admin']) {
       expect(screen.getByText(role)).toBeVisible();
     }
-    expect(screen.getByText('种协作角色').previousElementSibling).toHaveTextContent('05');
+    expect(screen.getByText('种协作角色').previousElementSibling).toHaveTextContent('04');
     expect(document.body.textContent).not.toContain('邀请链接');
     expect(screen.getByRole('link', { name: '开始接入' })).toHaveAttribute('href', '/join');
     const steps = within(screen.getByRole('region', { name: '三步加入证明' })).getByRole('list');

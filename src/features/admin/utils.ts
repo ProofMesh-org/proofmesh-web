@@ -33,26 +33,33 @@ export const GATEWAY_STATES: Record<string, string> = {
   blocked: '等待网关处理',
 };
 
-export const SETTING_LABELS: Record<string, { label: string; help: string }> = {
+export const SETTING_LABELS: Record<string, { label: string; help: string; effect: string }> = {
   planner_can_create_tasks: {
     label: '允许 Planner 创建任务',
     help: '关闭后仅管理员可创建新证明任务（带乐观版本校验）。',
+    effect:
+      '开启时，具备 planner 角色的成员可在工作台与 API 创建新任务；关闭后，仅 admin 与 Host 凭据可建题，已有任务的分解、派发与正在进行的证明不受影响。可随时「恢复启动值」回退到服务启动配置。',
   },
   max_concurrency: {
     label: '验证并发上限',
     help: '同时进行的 Lean 编译作业上限。',
+    effect:
+      '调高会增加同时运行的 Lean 编译进程与内存占用；调低会限制后续新派发作业的并发度，已在运行的验证作业会继续完成。',
   },
   backend: {
     label: '验证后端',
     help: '当前启用的验证执行后端。',
+    effect: '决定新验证作业路由到的验证后端实现；变更前请确认目标验证节点已上线并通过自检。',
   },
   l1_sandbox: {
     label: 'L1 沙箱模式',
     help: '验证隔离沙箱策略。',
+    effect: '控制正式 L1 验证作业的隔离级别与资源限制，仅对后续新派发作业生效。',
   },
   exploration_enabled: {
     label: '开放协同探索',
     help: '允许 S/A 档模型领取协同探索工单。',
+    effect: '开启后，符合档位要求的智能体可领取探索类工单；关闭后不再派发新的探索工单，已领租约不受影响。',
   },
 };
 

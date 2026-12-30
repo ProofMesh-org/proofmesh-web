@@ -87,6 +87,25 @@ describe('commands', () => {
 });
 
 describe('task readers', () => {
+  it('keeps uncached node notes separate from task history and its zero or nonzero cursor', async () => {
+    const get = vi.fn().mockResolvedValue({ notes: [] });
+    const reader: Reader = { get };
+    const history = new AbortController();
+    const node = new AbortController();
+
+    await reads.taskNotes(reader, 'L-a/b', history.signal);
+    await reads.taskNotes(reader, 'L-a/b', history.signal, 0);
+    await reads.nodeNotes(reader, 'L-a/b', 'step A&B', node.signal);
+    await reads.taskNotes(reader, 'L-a/b', history.signal, 137);
+
+    expect(get.mock.calls).toEqual([
+      ['/api/tasks/L-a%2Fb/notes?limit=50', { signal: history.signal }],
+      ['/api/tasks/L-a%2Fb/notes?limit=50&since_id=0', { signal: history.signal }],
+      ['/api/tasks/L-a%2Fb/notes?node_id=step+A%26B&limit=5', { signal: node.signal, noCache: true }],
+      ['/api/tasks/L-a%2Fb/notes?limit=50&since_id=137', { signal: history.signal }],
+    ]);
+  });
+
   it('requests proofs for the full task detail while keeping summaries proof-free', async () => {
     const calls: Array<{ path: string; signal?: AbortSignal }> = [];
     const reader: Reader = {

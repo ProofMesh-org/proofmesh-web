@@ -141,8 +141,8 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
     const ok = await confirm({
       title: next ? '开启维护模式' : '关闭维护模式',
       body: next
-        ? '开启维护模式后，Host 将暂停新任务派发并在监控与管理页面显示维护提示。确认开启？'
-        : '关闭维护模式后，集群将恢复正常任务派发与调度。确认关闭？',
+        ? '开启维护模式后，Host 将暂停全部 Prover/Planner 新任务派发与写操作，并在首页、监控页与管理控制台展示维护提示（已在验证节点执行的作业会继续结算）。确认开启？'
+        : '关闭维护模式后，集群将恢复正常任务派发、写操作与调度。确认关闭？',
       confirmLabel: next ? '确认开启维护' : '恢复正常运行',
       tone: next ? 'danger' : 'default',
     });
@@ -370,8 +370,8 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
               </div>
             ) : null}
 
-            {builds.length > 0 ? (
-              <div style={{ marginTop: 20 }}>
+            <div style={{ marginTop: 20 }}>
+              {builds.length > 0 ? (
                 <DataTable
                   rows={builds}
                   columns={buildColumns}
@@ -379,8 +379,18 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
                   caption="依赖模块构建状态"
                   pageSize={0}
                 />
-              </div>
-            ) : null}
+              ) : (
+                <details className="admin-details" data-empty="true">
+                  <summary>
+                    <span>依赖模块构建状态</span>
+                    <span className="card-meta">0 项</span>
+                  </summary>
+                  <p className="muted" style={{ padding: '12px 16px', margin: 0 }}>
+                    当前无待构建或异常的依赖模块记录。
+                  </p>
+                </details>
+              )}
+            </div>
           </section>
         )}
         <section className="card panel panel-wide" aria-labelledby="admin-alerts-heading">
@@ -411,12 +421,16 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
         </section>
       </div>
 
-      {deploymentRows.length > 0 ? (
-        <details className="admin-details">
-          <summary>
-            <span>部署配置与生效值</span>
-            <span className="card-meta">{deploymentRows.length} 项</span>
-          </summary>
+      <details className="admin-details" data-empty={deploymentRows.length === 0 ? 'true' : undefined}>
+        <summary>
+          <span>部署配置与生效值</span>
+          <span className="card-meta">{deploymentRows.length} 项</span>
+        </summary>
+        {deploymentRows.length === 0 ? (
+          <p className="muted" style={{ padding: '12px 16px', margin: 0 }}>
+            当前 Host 未返回只读部署配置条目。
+          </p>
+        ) : (
           <DataTable
             rows={deploymentRows}
             columns={deploymentColumns}
@@ -424,8 +438,8 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
             label="部署配置"
             pageSize={0}
           />
-        </details>
-      ) : null}
+        )}
+      </details>
     </div>
   );
 }

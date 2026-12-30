@@ -23,8 +23,9 @@ import {
   type WorkSummary,
 } from './memberReads';
 import { DeliveryReviewControls, WorkActionControls } from './ProjectWorkbenchControls';
-import { verificationLabel } from './verification';
+import { evidenceLabel, researchKindLabel, verificationLabel } from './verification';
 import './ProjectBrowser.css';
+export { evidenceLabel, researchKindLabel };
 
 export function workStatusLabel(status: string): string {
   switch (status) {
@@ -59,10 +60,47 @@ function reviewStatusTone(status: string): BadgeTone {
   return 'flesh';
 }
 
-export function evidenceLabel(level: string): string {
-  if (level === 'numerical') return '数值证据';
-  if (level === 'observation') return '观察记录';
-  return level;
+function eventKindLabel(kind: string): string {
+  switch (kind) {
+    case 'created':
+    case 'work.created': return '创建工单';
+    case 'claimed':
+    case 'work.claimed': return '认领工单';
+    case 'submitted':
+    case 'delivery.submitted': return '提交交付';
+    case 'reviewed':
+    case 'delivery.reviewed': return '复核交付';
+    case 'released':
+    case 'work.released': return '释放租约';
+    case 'expired':
+    case 'work.expired': return '租约到期';
+    case 'paused':
+    case 'work.paused': return '暂停工单';
+    case 'resumed':
+    case 'work.resumed': return '恢复工单';
+    default: return kind;
+  }
+}
+
+function runnerStateLabel(state: string): string {
+  switch (state) {
+    case 'pending_dispatch': return '待派发';
+    case 'dispatched': return '复算中';
+    case 'completed': return '已完成';
+    case 'failed': return '失败';
+    default: return state;
+  }
+}
+
+function runnerOutcomeLabel(outcome: string): string {
+  switch (outcome) {
+    case 'passed': return '通过';
+    case 'matched': return '一致';
+    case 'failed': return '未通过';
+    case 'mismatch': return '不一致';
+    case 'error': return '执行异常';
+    default: return outcome;
+  }
 }
 
 export function workPath(projectId: string, workId: string): string {
@@ -131,7 +169,7 @@ function WorkRow({ projectId, work }: { projectId: string; work: WorkSummary }) 
         </strong>
         <Badge tone={workStatusTone(work.status)}>{workStatusLabel(work.status)}</Badge>
       </div>
-      <p>{work.bench_id} · {work.kind} · 清单 {work.manifest_version}</p>
+      <p>{work.bench_id} · {researchKindLabel(work.kind)} · 清单 {work.manifest_version}</p>
       <p>
         工作版本 {work.work_version} · 租约轮次 {work.lease_epoch} · {work.claimable ? '可认领' : '当前不可认领'}
       </p>
@@ -166,7 +204,7 @@ function DeliveryRow({ projectId, item }: { projectId: string; item: DeliverySum
         </strong>
         <Badge tone={reviewStatusTone(item.review_status)}>{reviewStatusLabel(item.review_status)}</Badge>
       </div>
-      <p>{item.bench_id} · {item.kind} · 作者 {item.author_id}</p>
+      <p>{item.bench_id} · {researchKindLabel(item.kind)} · 作者 {item.author_id}</p>
       <p>{evidenceLabel(item.evidence_level)} · {verificationLabel(item.verification_status)}</p>
       <p className="hint">
         交付 ID <code>{item.delivery_id}</code> · {item.is_current ? '当前版本' : '历史版本'}
@@ -276,10 +314,13 @@ function DeliveryBrowser({ projectId, refreshToken = 0 }: { projectId: string; r
       ) : data.items.length === 0 ? (
         <p role="status">{after ? '本页已无交付' : '暂无交付记录'}</p>
       ) : (
-        <ul>
-          {data.items.map((item) => (
-            <DeliveryRow key={item.delivery_id} projectId={projectId} item={item} />
-          ))}
+        <ul tabIndex={0} aria-label="交付记录滚动列表">
+          {[...data.items]
+            .map((item, index) => ({ item, index }))
+            .sort((a, b) => Number(Boolean(b.item.is_current)) - Number(Boolean(a.item.is_current)) || a.index - b.index)
+            .map(({ item }) => (
+              <DeliveryRow key={item.delivery_id} projectId={projectId} item={item} />
+            ))}
         </ul>
       )}
       {(after || next) && (
@@ -378,7 +419,7 @@ export function WorkDetailView({ projectId, workId }: { projectId: string; workI
       <p className="hint">工单 ID <code>{data.work_id}</code> · 项目 <code>{data.project_id}</code></p>
       <dl className="project-detail-grid">
         <dt>类型</dt>
-        <dd>{data.kind}</dd>
+        <dd>{researchKindLabel(data.kind)}</dd>
         <dt>研究台</dt>
         <dd>{data.bench_id} · 清单 {data.manifest_version}</dd>
         <dt>工作版本</dt>
@@ -422,28 +463,28 @@ export function WorkDetailView({ projectId, workId }: { projectId: string; workI
           ))}
         </section>
       ) : null}
-      <section className="stack project-detail-section" data-gap="xs">
-        <h3>规格（spec）</h3>
-        <pre className="project-json">{JSON.stringify(data.spec ?? null, null, 2)}</pre>
-      </section>
+      <WorkActionControls work={data} onUpdated={refresh} />
+      <details className="project-detail-section">
+        <summary>查看工单规格原始 JSON</summary>
+        <pre className="project-json" style={{ marginTop: 8 }}>{JSON.stringify(data.spec ?? null, null, 2)}</pre>
+      </details>
       {data.manifest !== undefined ? (
         <details className="project-detail-section">
-          <summary>锁定的研究台清单（manifest）</summary>
-          <pre className="project-json">{JSON.stringify(data.manifest, null, 2)}</pre>
+          <summary>查看锁定的研究台清单原始 JSON</summary>
+          <pre className="project-json" style={{ marginTop: 8 }}>{JSON.stringify(data.manifest, null, 2)}</pre>
         </details>
       ) : null}
-      <WorkActionControls work={data} onUpdated={refresh} />
-      <section className="stack project-detail-section" data-gap="xs">
-        <h3>事件记录</h3>
+      <details className="project-detail-section" data-empty={data.events.length === 0 ? 'true' : undefined}>
+        <summary>查看事件历史（{data.events.length} 条）</summary>
         {data.events.length === 0 ? (
-          <p className="hint">暂无事件记录。</p>
+          <p className="hint" style={{ marginTop: 8 }}>暂无事件记录。</p>
         ) : (
-          <ol className="project-event-list">
+          <ol className="project-event-list" tabIndex={0} aria-label="工单事件历史" style={{ marginTop: 8 }}>
             {data.events.map((event, index) => {
               const eventDeliveryId = nonEmptyString(event.delivery_id);
               return (
                 <li key={String(event.event_id ?? index)}>
-                  <strong>{fieldText(event.event_kind)}</strong>
+                  <strong>{eventKindLabel(fieldText(event.event_kind))}</strong>
                   {' '}· 执行者 {fieldText(event.actor_id)}
                   {' '}· 版本 {fieldText(event.work_version)}
                   {' '}· 轮次 {fieldText(event.lease_epoch)}
@@ -461,7 +502,7 @@ export function WorkDetailView({ projectId, workId }: { projectId: string; workI
             })}
           </ol>
         )}
-      </section>
+      </details>
     </article>
   );
 }
@@ -492,7 +533,7 @@ export function DeliveryDetailView({ projectId, deliveryId }: { projectId: strin
         <dt>作者</dt>
         <dd>{data.author_id}</dd>
         <dt>类型</dt>
-        <dd>{data.kind}</dd>
+        <dd>{researchKindLabel(data.kind)}</dd>
         <dt>研究台</dt>
         <dd>{data.bench_id} · 清单 {data.manifest_version}</dd>
         <dt>证据等级</dt>
@@ -509,8 +550,7 @@ export function DeliveryDetailView({ projectId, deliveryId }: { projectId: strin
             <dd>
               {data.runner.mode === 'manual' ? '仅人工复核' : (
                 <>
-                  自动复算 · 派发状态 <code>{data.runner.state}</code>
-                  {data.runner.outcome && <> · 结果 <code>{data.runner.outcome}</code></>}
+                  {`自动复算 · 派发状态 ${runnerStateLabel(data.runner.state)}${data.runner.outcome ? ` · 结果 ${runnerOutcomeLabel(data.runner.outcome)}` : ''}`}
                   {data.runner.state === 'pending_dispatch' || data.runner.state === 'dispatched' ? (
                     <p className="hint">
                       等待复算结果，请稍后刷新。{' '}

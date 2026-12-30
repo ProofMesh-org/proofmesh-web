@@ -472,7 +472,7 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
     expect(await screen.findByText('仅人工复核')).toBeVisible();
     fireEvent.change(await screen.findByLabelText('复核说明'), { target: { value: '核对无误' } });
     fireEvent.click(screen.getByRole('checkbox', { name: /我已查看上方报告原文/ }));
-    fireEvent.click(screen.getByRole('button', { name: '通过（accepted）' }));
+    fireEvent.click(screen.getByRole('button', { name: '通过' }));
     await waitFor(() => expect(screen.getAllByText('已通过').length).toBeGreaterThan(0));
   });
 });

@@ -102,7 +102,7 @@ export function MergedProofTab({ task }: MergedProofTabProps) {
                   任务当前状态为「{statusMeta.label}」，尚未最终合入；以下为当前节点的组装预览源码。
                 </p>
               ) : null}
-              <LeanCode code={source} title={fileName} copyLabel="合并源码" />
+              <LeanCode code={source} title={fileName} copyLabel="合并源码" expandable />
             </>
           ) : (
             <div className="empty">

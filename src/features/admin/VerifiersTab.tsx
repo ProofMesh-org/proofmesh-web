@@ -188,7 +188,23 @@ export function mergeWorkers(
       hardware: w.hardware,
     });
   }
-  return [...byId.values()];
+  return [...byId.values()]
+    .map((worker, index) => ({ worker, index }))
+    .sort((a, b) => {
+      const onlineDelta = Number(isWorkerOnline(b.worker)) - Number(isWorkerOnline(a.worker));
+      if (onlineDelta !== 0) return onlineDelta;
+      const quarantinedDelta = Number(Boolean(a.worker.quarantined)) - Number(Boolean(b.worker.quarantined));
+      if (quarantinedDelta !== 0) return quarantinedDelta;
+      const aCompleted = typeof a.worker.jobs_completed === 'number' && Number.isFinite(a.worker.jobs_completed)
+        ? a.worker.jobs_completed
+        : -1;
+      const bCompleted = typeof b.worker.jobs_completed === 'number' && Number.isFinite(b.worker.jobs_completed)
+        ? b.worker.jobs_completed
+        : -1;
+      if (bCompleted !== aCompleted) return bCompleted - aCompleted;
+      return a.index - b.index;
+    })
+    .map(({ worker }) => worker);
 }
 
 export interface VerifiersTabProps {
@@ -290,6 +306,12 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
           <span>
             {formatInteger(row.active_jobs)} / {formatInteger(row.max_concurrency)}
           </span>
+          {isWorkerOnline(row) && !row.quarantined && row.ready !== false &&
+            (row.available_trusted_slots != null || row.available_draft_slots != null) && (
+              <span className="admin-cell-sub">
+                正式可用 {formatInteger(row.available_trusted_slots)} · 草稿可用 {formatInteger(row.available_draft_slots)}
+              </span>
+            )}
           <span className="admin-cell-sub">
             {row.verification_checks != null && row.environment_faults != null
               ? `有效回执 ${formatInteger(row.verification_checks)} · 环境故障 ${formatInteger(row.environment_faults)}`
@@ -354,7 +376,14 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
     },
   ];
 
-  const jobs = verifiersQuery.data?.jobs ?? {};
+  const pool = verifiersQuery.data;
+  const jobs = pool?.jobs ?? {};
+  const queues = [
+    { name: '正式', available: pool?.available_trusted_slots, waiting: pool?.queued_trusted_jobs },
+    { name: '草稿', available: pool?.available_draft_slots, waiting: pool?.queued_draft_jobs },
+  ];
+  const hasBreakdown = queues.some(({ available, waiting }) => available != null || waiting != null);
+  const waitingForSlots = queues.filter(({ available, waiting }) => available === 0 && (waiting ?? 0) > 0);
   const onlineCount = verifiersQuery.data?.online_workers ?? workers.filter((w) => isWorkerOnline(w)).length;
   const totalCount = verifiersQuery.data?.total_workers ?? workers.length;
   const coolingCount = workers.filter((w) => isWorkerCooling(w)).length;
@@ -390,9 +419,18 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
           <div className="stat">
             <dt>排队作业</dt>
             <dd>
-              <span className="stat-value">{formatInteger(jobs.QUEUED ?? 0)}</span>
+              <span className="stat-value">{formatInteger(jobs.QUEUED)}</span>
             </dd>
           </div>
+          {hasBreakdown && queues.map(({ name, available, waiting }) => (
+            <div className="stat" key={name}>
+              <dt>{name}可用槽位</dt>
+              <dd>
+                <span className="stat-value">{formatInteger(available)}</span>
+                <small>{name}排队 {formatInteger(waiting)}</small>
+              </dd>
+            </div>
+          ))}
           <div className="stat">
             <dt>执行中</dt>
             <dd>
@@ -408,6 +446,14 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
             </dd>
           </div>
         </dl>
+        {hasBreakdown && (
+          <p className="hint">
+            {waitingForSlots.map(({ name }) => (
+              <strong key={name}>{name}作业正在排队，当前没有可用的{name}槽位。 </strong>
+            ))}
+            正式与草稿可能共用槽位，可用数不能相加。正式作业只能由符合条件的可信节点领取，草稿可用数包含可能优先留给正式作业的槽位。
+          </p>
+        )}
 
         <div style={{ marginTop: 22 }}>
           {verifiersQuery.error && workers.length === 0 ? (
@@ -429,7 +475,7 @@ export function VerifiersTab({ overview, onRefreshOverview }: VerifiersTabProps)
               }
               loading={verifiersQuery.loading && !verifiersQuery.data && workers.length === 0}
               empty={workers.length === 0 ? EMPTY_VERIFIER_POOL_HINT : undefined}
-              pageSize={20}
+              pageSize={10}
             />
           )}
         </div>

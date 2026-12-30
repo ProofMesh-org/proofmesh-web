@@ -85,6 +85,7 @@ export interface LiveOutcomes {
   tasks_preflight_passed?: number;
   open_nodes?: number;
   leased_nodes?: number;
+  verifying_nodes?: number;
   needs_replan_nodes?: number;
   paused_count?: number;
   pending_replan_proposals?: number;
@@ -145,6 +146,7 @@ export interface LiveTaskRow {
   total_leaves?: number;
   open_nodes?: number;
   leased_nodes?: number;
+  verifying_nodes?: number;
   needs_replan_nodes?: number;
   paused_count?: number;
   dispatch_enabled?: boolean;

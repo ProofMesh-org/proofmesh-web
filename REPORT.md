@@ -42,6 +42,7 @@ pages/ & App.tsx (路由装配、懒加载与预取)
   - `NodeInspector` 使用 `TaskDetail.server_time` 计算 `clockOffsetMs` 对齐租约倒计时，并按需调用 `GET /api/tasks/{id}/nodes/{nid}` 加载已验证证明片段与实时指引；
   - 强制释放和暂停并释放使用确认时读到的 `lease_epoch`。提交 `expected_lease_epoch` 后若收到 `stale_lease`，工作台刷新并要求重新确认。旧 Host 缺少代次时仍可普通暂停，强制释放需先更新 Host。
   - `AdminPage` 提供节点归属查询与更正页签（`GET /api/admin/nodes/{id}`、`POST /api/admin/nodes/{id}/contributor`，404 区分 `node_not_found` 与接口不可用）以及超过 1000 成员时的 GitHub 团队服务端搜索分页（`POST /api/admin/github { action: 'search' }`）。
+  - 验证节点页从 `GET /api/verifiers` 读取 `queued_trusted_jobs`、`queued_draft_jobs`、`available_trusted_slots` 和 `available_draft_slots`，分开展示排队数和共享槽位余量。只有某类作业有排队且该类可用数明确为零时提示等待。旧 Host 仅显示已有汇总，缺失值不推算为零。
 - **v4 研究项目**：`/projects` 与 `/projects/:projectId*` 完全基于 `/api/v4/projects*`（公开只读、私有 404 隔离、成员态支持创建项目/工单/交付/非作者复核/知识库），所有读取通过 `reads.member*` 经 `retryTransientRead` 封装，草稿按已确认成员作用域隔离。
 
 ---

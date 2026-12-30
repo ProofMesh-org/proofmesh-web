@@ -390,8 +390,11 @@ describe('ConfigTab optimistic concurrency (CAS) & reset draft preservation', ()
       expect(settingsGets).toBe(2);
       expect(input).not.toBeDisabled();
     });
-    // Card still displays stale prop v1 while GET #2 is in flight.
-    expect(within(card).getByText('v1')).toBeInTheDocument();
+    // The POST already confirmed v2. Keep the displayed value and the next CAS base in sync.
+    expect(within(card).getByText('v2')).toBeVisible();
+    expect(within(card).queryByText('v1')).toBeNull();
+    expect(within(card).getByText('当前：20')).toBeVisible();
+    expect(input.value).toBe('20');
 
     // Admin immediately edits to 25 (dirty = true) BEFORE GET #2 resolves.
     fireEvent.change(input, { target: { value: '25' } });

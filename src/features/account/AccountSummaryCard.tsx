@@ -171,7 +171,11 @@ export function AccountSummaryCard({
       </dl>
 
       <CreditsBreakdown credits={account.credits} />
-      <WorkNodesSummary solved={account.work?.solved} active={account.work?.active} />
+      <WorkNodesSummary
+        solved={account.work?.solved}
+        active={account.work?.active}
+        showWhenEmpty={Boolean(account.member_id)}
+      />
     </section>
   );
 }
@@ -234,47 +238,78 @@ function CreditsBreakdown({ credits }: { credits: GithubAccount['credits'] }) {
   );
 }
 
-function WorkNodesSummary({ solved, active }: { solved?: WorkGroup; active?: WorkGroup }) {
+function WorkNodesSummary({
+  solved,
+  active,
+  showWhenEmpty = false,
+}: {
+  solved?: WorkGroup;
+  active?: WorkGroup;
+  showWhenEmpty?: boolean;
+}) {
   const solvedNodes = solved?.nodes ?? [];
   const activeNodes = active?.nodes ?? [];
-  if (solvedNodes.length === 0 && activeNodes.length === 0) return null;
+  const solvedTotal = solved?.total ?? solvedNodes.length;
+  const activeTotal = active?.total ?? activeNodes.length;
+  if (!showWhenEmpty && solvedNodes.length === 0 && activeNodes.length === 0) return null;
 
   return (
     <div className="account-work" aria-label="参与节点">
       <div className="account-subhead">
         <h3>参与节点</h3>
+        <span className="hint">展示你正在处理与已解决的证明节点，长列表支持滚动查看</span>
       </div>
       <div className="account-work-grid">
-        {activeNodes.length > 0 ? (
-          <div className="account-work-group">
-            <div className="account-work-group-head">
-              <span>进行中</span>
-              {(active?.total ?? 0) > activeNodes.length ? <span>显示前 {activeNodes.length} 个</span> : null}
-            </div>
-            <ul className="account-work-list">
+        <div className="account-work-group" data-empty={activeNodes.length === 0 ? 'true' : undefined}>
+          <div className="account-work-group-head">
+            <span>进行中</span>
+            <span>
+              {activeNodes.length === 0
+                ? '0 项'
+                : activeTotal > activeNodes.length
+                  ? `显示前 ${activeNodes.length} / 共 ${activeTotal} 个`
+                  : `${activeNodes.length} 个`}
+            </span>
+          </div>
+          {activeNodes.length > 0 ? (
+            <ul className="account-work-list" tabIndex={0} aria-label="进行中的参与节点">
               {activeNodes.map((node) => (
                 <li key={`active-${node.task_id}-${node.node_id}`} className="account-work-chip">
                   {`${node.task_id} / ${node.node_id}`}
                 </li>
               ))}
             </ul>
+          ) : (
+            <p className="hint" style={{ margin: 0 }}>
+              暂无进行中的证明节点，认领节点后会显示于此。
+            </p>
+          )}
+        </div>
+        <div className="account-work-group" data-empty={solvedNodes.length === 0 ? 'true' : undefined}>
+          <div className="account-work-group-head">
+            <span>已解决</span>
+            <span>
+              {solvedNodes.length === 0
+                ? '0 项'
+                : solvedTotal > solvedNodes.length
+                  ? `显示前 ${solvedNodes.length} / 共 ${solvedTotal} 个`
+                  : `${solvedNodes.length} 个`}
+            </span>
           </div>
-        ) : null}
-        {solvedNodes.length > 0 ? (
-          <div className="account-work-group">
-            <div className="account-work-group-head">
-              <span>已解决</span>
-              {(solved?.total ?? 0) > solvedNodes.length ? <span>显示前 {solvedNodes.length} 个</span> : null}
-            </div>
-            <ul className="account-work-list">
+          {solvedNodes.length > 0 ? (
+            <ul className="account-work-list" tabIndex={0} aria-label="已解决的参与节点">
               {solvedNodes.map((node) => (
                 <li key={`solved-${node.task_id}-${node.node_id}`} className="account-work-chip">
                   {`${node.task_id} / ${node.node_id}`}
                 </li>
               ))}
             </ul>
-          </div>
-        ) : null}
+          ) : (
+            <p className="hint" style={{ margin: 0 }}>
+              暂无已解决的证明节点，通过验证的贡献会显示于此。
+            </p>
+          )}
+        </div>
       </div>
     </div>
   );

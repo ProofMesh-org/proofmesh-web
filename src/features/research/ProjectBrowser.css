@@ -101,6 +101,17 @@
   font-size: var(--fs-body);
 }
 
+details.project-detail-section > summary {
+  cursor: pointer;
+  color: var(--accent-text);
+  font-weight: 500;
+}
+
+details.project-detail-section[data-empty='true'] > summary {
+  color: var(--subtle);
+  opacity: 0.72;
+}
+
 .project-json,
 .project-delivery-content {
   margin: 0;
@@ -117,7 +128,12 @@
 
 .project-event-list {
   margin: 0;
-  padding-left: 20px;
+  padding: 6px 8px 6px 24px;
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--well);
   font-size: var(--fs-sm);
 }
 

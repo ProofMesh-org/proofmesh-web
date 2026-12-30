@@ -93,7 +93,7 @@ describe('public read-only project browsing (#878)', () => {
 
     const link = await screen.findByRole('link', { name: 'Synthetic' });
     expect(link).toHaveAttribute('href', '/projects/sample');
-    expect(screen.getByText('公开 · public')).toBeInTheDocument();
+    expect(screen.getByText('公开')).toBeInTheDocument();
     const notice = screen.getByLabelText('公开只读说明');
     expect(within(notice).getByRole('heading', { name: '公开只读浏览' })).toBeInTheDocument();
     expect(within(notice).getByRole('link', { name: '使用 GitHub 登录' })).toHaveAttribute(
@@ -139,11 +139,13 @@ describe('public read-only project browsing (#878)', () => {
     const articleEl = await screen.findByLabelText('工单详情');
     const article = within(articleEl);
     expect(article.getByRole('heading', { name: '复查样本间距' })).toBeInTheDocument();
-    expect(article.getByText('hypothesis_probe')).toBeInTheDocument();
+    expect(article.getByText('假设探针')).toBeInTheDocument();
     expect(article.getByText('parity-725 · 清单 0.1.0')).toBeInTheDocument();
     expect(article.getByText('开放')).toBeInTheDocument();
     expect(article.getByText('未获可信确认')).toBeInTheDocument();
-    expect(article.getByText('work.created')).toBeInTheDocument();
+    expect(article.getByText('查看工单规格原始 JSON').closest('details')).not.toHaveAttribute('open');
+    expect(article.getByText('查看事件历史（1 条）').closest('details')).not.toHaveAttribute('open');
+    expect(article.getByText('创建工单')).toBeInTheDocument();
     expect(article.getByText(/执行者 Plan/)).toBeInTheDocument();
     expect(article.getByText(/版本 1 · 轮次 0/)).toBeInTheDocument();
     expect(articleEl).toHaveTextContent('"hypothesis": "样本间距在小 N 下稳定"');
@@ -192,12 +194,12 @@ describe('public read-only project browsing (#878)', () => {
       }),
     }));
     renderAt('/projects/sample/deliveries/delivery-01');
-    expect(await screen.findByText('pending_dispatch')).toBeVisible();
-    expect(screen.queryByText('passed')).toBeNull();
+    expect(await screen.findByText(/派发状态 待派发/)).toBeVisible();
+    expect(screen.queryByText(/结果 通过/)).toBeNull();
     done = true;
     fireEvent.click(screen.getByRole('button', { name: '刷新复算状态' }));
-    expect(await screen.findByText('completed')).toBeVisible();
-    expect(screen.getByText('passed')).toBeVisible();
+    expect(await screen.findByText(/派发状态 已完成/)).toBeVisible();
+    expect(screen.getByText(/结果 通过/)).toBeVisible();
     expect(screen.getByText('未获可信确认')).toBeVisible();
     expect(screen.getAllByText('待复核').length).toBeGreaterThan(0);
     expect(screen.queryByText('刷新复算状态')).toBeNull();
@@ -284,7 +286,7 @@ describe('public read-only project browsing (#878)', () => {
     await waitFor(() => expect(created).toHaveLength(1));
     expect(created[0]).toEqual({ project_id: 'private-lab', title: 'Private Lab', visibility: 'private' });
     expect(await screen.findByText('Private Lab')).toBeInTheDocument();
-    expect(screen.getByText('私有 · private')).toBeInTheDocument();
+    expect(screen.getByText('私有')).toBeInTheDocument();
     expect(screen.getByText('已创建项目 Private Lab（私有）。')).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: '新建项目' })).not.toBeInTheDocument();
 
@@ -299,7 +301,7 @@ describe('public read-only project browsing (#878)', () => {
     await waitFor(() => expect(created).toHaveLength(2));
     expect(created[1]).toEqual({ project_id: 'public-lab', title: 'Public Lab', visibility: 'public' });
     expect(await screen.findByText('Public Lab')).toBeInTheDocument();
-    expect(screen.getByText('公开 · public')).toBeInTheDocument();
+    expect(screen.getByText('公开')).toBeInTheDocument();
     expect(calls.filter((call) => call.method === 'POST' && call.path === '/api/v4/projects')).toHaveLength(2);
   });
 
@@ -351,7 +353,8 @@ describe('public read-only project browsing (#878)', () => {
     renderAt('/projects');
 
     expect(await screen.findByText('Hidden Lab')).toBeInTheDocument();
-    expect(screen.getByText('私有 · private')).toBeInTheDocument();
+    expect(screen.getByText('私有')).toBeInTheDocument();
+    expect(screen.queryByText(/网页端只展示读取结果/)).toBeNull();
     expect(screen.queryByRole('button', { name: '新建项目' })).not.toBeInTheDocument();
   });
 

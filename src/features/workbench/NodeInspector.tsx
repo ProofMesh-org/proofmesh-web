@@ -1,14 +1,15 @@
 /* Node detail inspector panel shown beside (or below on mobile) the proof tree. */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { hasMcpCapability, hasPlannerCapability } from '@/api/config';
 import { useQuery } from '@/core/hooks';
 import { commands, reads } from '@/api/endpoints';
-import type { CountCounterexample, NodeRow, Solvability } from '@/api/types';
+import type { CountCounterexample, NodeDetail, NodeRow, Solvability } from '@/api/types';
 import { MarkdownBody } from '@/components/MarkdownPreview';
-import { Badge, CopyButton, LeanCode, useConfirm, useToast } from '@/components/ui';
-import { formatClock, formatSolvabilityTag } from '@/core/format';
+import { Badge, CopyButton, LeanCode, Modal, useConfirm, useToast } from '@/components/ui';
+import { basePath } from '@/core/base';
+import { formatClock, formatSolvabilityTag, summarizeText } from '@/core/format';
 import { useSessionAccess } from '@/core/session';
 import {
   CounterexampleModal,
@@ -23,11 +24,13 @@ import {
   currentFailureRecords,
   difficultyLabel,
   downloadLeanFile,
+  failureClassLabel,
   formatLeaseRemaining,
   MISSING_LEASE_EPOCH,
   nodeStatusMeta,
   pauseCategoryLabel,
   releaseEpoch,
+  stripUntrustedDelimiter,
   type FlatTreeNode,
 } from './utils';
 
@@ -36,6 +39,69 @@ const HYPOTHESIS_LABELS: Record<string, string> = {
   removed: '移除父级条件',
   weakened: '弱化父级条件',
 };
+
+const STANDARD_READY_TAGS = new Set([
+  'solvable',
+  'imports_ready',
+  'signature_index_ready',
+  'dependencies_ready',
+]);
+
+function buildReadinessReasons(solvability: Solvability | null | undefined, tags: readonly string[]): string[] {
+  const reasons: string[] = [];
+  if (solvability?.dependencies_ready === false) reasons.push('前置依赖尚未就绪');
+  if (solvability?.environment_ready === false) reasons.push('导入或验证环境未就绪');
+  if (solvability?.signature_index_ready === false) reasons.push('签名索引未就绪');
+  if (solvability?.missing_modules?.length) {
+    reasons.push(`缺失模块：${solvability.missing_modules.join(', ')}`);
+  }
+  if (solvability?.missing_signature_indexes?.length) {
+    reasons.push(`缺失签名索引：${solvability.missing_signature_indexes.join(', ')}`);
+  }
+  for (const blocker of solvability?.blockers ?? []) {
+    const trimmed = blocker.trim();
+    if (trimmed && !reasons.includes(trimmed)) reasons.push(trimmed);
+  }
+  if (reasons.length === 0 && solvability?.ready === false) {
+    const extraTags = tags.filter((tag) => tag !== 'no_open_nodes' && !STANDARD_READY_TAGS.has(tag));
+    if (extraTags.length > 0) {
+      reasons.push(`异常标记：${extraTags.map(formatSolvabilityTag).join('、')}`);
+    }
+  }
+  return reasons;
+}
+
+function HandoffNotes({ taskId, nodeId }: { taskId: string; nodeId: string }) {
+  const { client, authEpoch } = useSessionAccess();
+  const [requested, setRequested] = useState(false);
+  const { data, error, loading, refresh } = useQuery({
+    key: requested ? JSON.stringify([authEpoch, taskId, nodeId]) : null,
+    fetcher: async (signal) => {
+      const page = await reads.nodeNotes(client, taskId, nodeId, signal);
+      if (page.task_id !== taskId || !Array.isArray(page.notes) || page.notes.length > 5 ||
+          !page.notes.every((n) => n?.task_id === taskId && n.node_id === nodeId && typeof n.content === 'string')) {
+        throw new Error('笔记与当前节点不匹配，请刷新。');
+      }
+      return page;
+    },
+  });
+  return (
+    <div className="stack" data-gap="sm">
+      <button type="button" className="button button-small" disabled={loading}
+        onClick={() => requested ? refresh() : setRequested(true)}>
+        {requested ? '刷新节点笔记' : '查看节点笔记（最多 5 条）'}
+      </button>
+      {error ? <p role="alert">{errorMessage(error)}</p> : data ? (
+        data.notes.length ? data.notes.map((note) => (
+          <div key={note.note_id} style={{ overflowWrap: 'anywhere' }}>
+            <span className="hint">成员笔记 #{note.note_id} · {note.author_member}</span>
+            <div style={{ whiteSpace: 'pre-wrap' }}>{stripUntrustedDelimiter(note.content, data.untrusted_data_delimiter)}</div>
+          </div>
+        )) : <p className="hint">该节点还没有笔记。</p>
+      ) : null}
+    </div>
+  );
+}
 
 export interface NodeInspectorProps {
   taskId: string;
@@ -49,6 +115,7 @@ export interface NodeInspectorProps {
   isPlannerNonOwner: boolean;
   onSelectNode: (nodeId: string) => void;
   onOpenDraft: (nodeId: string) => void;
+  onObserveNodeDetail?: (detail: NodeDetail) => void;
   onMutated: () => void;
 }
 
@@ -64,14 +131,33 @@ export function NodeInspector({
   isPlannerNonOwner,
   onSelectNode,
   onOpenDraft,
+  onObserveNodeDetail,
   onMutated,
 }: NodeInspectorProps) {
   const { client, authEpoch, bootstrap } = useSessionAccess();
   const hasPlanner = hasPlannerCapability(bootstrap);
   const hasMcp = hasMcpCapability(bootstrap);
   const selected = item?.node;
+  const lastObservedRef = useRef<{
+    taskId: string;
+    taskUpdatedAt: number;
+    nodeId: string;
+    version: number;
+    fromStatus: string;
+    toStatus: string;
+  } | null>(null);
+  const keyStatus =
+    selected &&
+    lastObservedRef.current &&
+    lastObservedRef.current.taskId === taskId &&
+    lastObservedRef.current.taskUpdatedAt === taskUpdatedAt &&
+    lastObservedRef.current.nodeId === selected.node_id &&
+    lastObservedRef.current.version === selected.version &&
+    lastObservedRef.current.toStatus === selected.status
+      ? lastObservedRef.current.fromStatus
+      : selected?.status;
   const detail = useQuery({
-    key: selected ? JSON.stringify([authEpoch, taskId, taskUpdatedAt, selected.node_id, selected.version, selected.status]) : null,
+    key: selected ? JSON.stringify([authEpoch, taskId, taskUpdatedAt, selected.node_id, selected.version, keyStatus]) : null,
     fetcher: async (signal) => {
       const current = await reads.taskNode(client, taskId, selected!.node_id, signal);
       if (current.task_id !== taskId || current.node_id !== selected!.node_id ||
@@ -96,7 +182,15 @@ export function NodeInspector({
   const [dispatchTarget, setDispatchTarget] = useState<{ taskId: string; node: NodeRow } | null>(null);
   const [replanOpen, setReplanOpen] = useState(false);
   const [reviewingCe, setReviewingCe] = useState<CountCounterexample | null>(null);
+  const [viewingCe, setViewingCe] = useState<CountCounterexample | null>(null);
+  const [statementOpen, setStatementOpen] = useState(false);
+  const [verifiedOpen, setVerifiedOpen] = useState(false);
   const [releasing, setReleasing] = useState(false);
+
+  useEffect(() => {
+    setStatementOpen(false);
+    setVerifiedOpen(false);
+  }, [selected?.node_id]);
 
   const [clockOffsetMs, setClockOffsetMs] = useState(() =>
     typeof serverTime === 'number' && Number.isFinite(serverTime)
@@ -109,7 +203,9 @@ export function NodeInspector({
     }
   }, [serverTime]);
 
-  const hasActiveLease = Boolean(item?.node.claimed_by && typeof item.node.lease_expires_at === 'number');
+  const hasActiveLease =
+    item?.node.status === 'LEASED' &&
+    Boolean(item.node.claimed_by && typeof item.node.lease_expires_at === 'number');
   const [nowMs, setNowMs] = useState(() => Date.now() + clockOffsetMs);
   useEffect(() => {
     setNowMs(Date.now() + clockOffsetMs);
@@ -120,6 +216,36 @@ export function NodeInspector({
     return () => window.clearInterval(timer);
   }, [hasActiveLease, clockOffsetMs, item?.node.node_id, item?.node.lease_expires_at]);
 
+  const current = detail.error ? null : detail.data;
+
+  useEffect(() => {
+    if (!selected || !current || !onObserveNodeDetail) return;
+    if (current.task_id !== taskId || current.node_id !== selected.node_id) return;
+    if (typeof selected.version === 'number' && current.version < selected.version) return;
+    const statusChanged = current.status !== selected.status;
+    const versionAdvanced = typeof selected.version === 'number' && current.version > selected.version;
+    const staleVerifyingLease =
+      current.status === 'VERIFYING' &&
+      Boolean(
+        selected.claimed_by != null ||
+          selected.lease_epoch != null ||
+          selected.lease_expires_at != null ||
+          selected.draft_lease_matches,
+      );
+    if (!statusChanged && !versionAdvanced && !staleVerifyingLease) return;
+    if (statusChanged) {
+      lastObservedRef.current = {
+        taskId,
+        taskUpdatedAt,
+        nodeId: current.node_id,
+        version: current.version,
+        fromStatus: keyStatus ?? selected.status,
+        toStatus: current.status,
+      };
+    }
+    onObserveNodeDetail(current);
+  }, [selected, current, onObserveNodeDetail, taskId, taskUpdatedAt, keyStatus]);
+
   if (!item) {
     return (
       <aside className="card wb-inspector" aria-label="节点详检">
@@ -129,10 +255,10 @@ export function NodeInspector({
   }
 
   const { depth, overflowDepth, hasFailures } = item;
-  const current = detail.error ? null : detail.data;
   const node = current ? {
     ...item.node,
-    // A formal submission can arrive between the path and detail reads.
+    version: current.version,
+    // A formal submission or transition can arrive between summary/path and detail reads.
     status: current.status === 'VERIFYING' ? current.status : item.node.status,
     statement: current.statement ?? item.node.statement,
     depends_on: current.depends_on ?? item.node.depends_on,
@@ -140,6 +266,13 @@ export function NodeInspector({
     pause_category: current.pause_category,
   } : item.node;
   const status = nodeStatusMeta(node.status);
+  // Build a clean link without copying private query parameters or proof text.
+  const handoff = current && Array.isArray(node.depends_on) ? [
+    new URL(`${basePath()}/workbench/${encodeURIComponent(taskId)}?node=${encodeURIComponent(node.node_id)}`, window.location.origin).href,
+    `任务 ${taskId} · 节点 ${node.node_id} · v${current.version} · ${current.status}`,
+    `直接依赖　${node.depends_on.join('、') || '无'}`,
+    '接手前请核对当前版本、租约和节点笔记。',
+  ].join('\n') : null;
   const cache = currentFailureRecords(node, node.negative_cache);
   const counterexamples = currentFailureRecords(node, node.count_counterexamples);
   const verified = node.status === 'VERIFIED' && current?.status === 'VERIFIED' ? current : null;
@@ -149,6 +282,19 @@ export function NodeInspector({
     verified.verified_body,
   ].filter(Boolean).join('\n\n') : null;
   const tags = solvability?.tags?.length ? solvability.tags : solvabilityTags ?? [];
+  // Host (`pm-service/src/workbench/mod.rs`) emits `tags: ["no_open_nodes"]` with
+  // `ready/dependencies_ready/environment_ready/signature_index_ready = false` when
+  // no open leaves exist; check this terminal state before treating false flags as faults.
+  const isNoOpenNodesTerminal =
+    tags.length > 0 &&
+    tags.every((tag) => tag === 'no_open_nodes') &&
+    !(solvability?.missing_modules?.length) &&
+    !(solvability?.missing_signature_indexes?.length) &&
+    !(solvability?.blockers?.length);
+  const readinessReasons = isNoOpenNodesTerminal ? [] : buildReadinessReasons(solvability, tags);
+  const hasReadinessAnomaly =
+    !isNoOpenNodesTerminal && (readinessReasons.length > 0 || solvability?.ready === false);
+  const hasReadinessBlock = Boolean(solvability || tags.length);
   const canReplanStatus = ['OPEN', 'LEASED', 'NEEDS_REPLAN', 'DECOMPOSED'].includes(node.status);
 
   const epoch = releaseEpoch(node);
@@ -160,7 +306,7 @@ export function NodeInspector({
       title: `强制释放 ${nodeId} 的租约？`,
       body: (
         <p className="hint">
-          当前持有者 <strong className="wb-mono">{holder}</strong>（第 {epoch} 轮）未提交的进度将被中断，节点将重新变为开放（OPEN）。
+          当前持有者 <strong className="wb-mono">{holder}</strong>（第 {epoch} 轮）未提交的进度将被中断，节点将重新变为待认领状态。
         </p>
       ),
       confirmLabel: '确认强制释放',
@@ -223,6 +369,19 @@ export function NodeInspector({
             </button>
           ) : null}
         </div>
+
+        {handoff ? (
+          <details key={JSON.stringify([authEpoch, taskId, node.node_id, node.version])}>
+            <summary>交接节点</summary>
+            <div className="cluster">
+              <strong>接手信息</strong>
+              <CopyButton text={handoff} label="接手信息" />
+            </div>
+            <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{handoff}</div>
+            <p>复制不会释放租约。要补充进展，请在「笔记与公告」中关联该节点，填写交接模板。</p>
+            <HandoffNotes taskId={taskId} nodeId={node.node_id} />
+          </details>
+        ) : null}
 
         {/* Pause banner */}
         {node.dispatch_paused ? (
@@ -313,15 +472,48 @@ export function NodeInspector({
             </>
           ) : null}
 
-          {tags.length ? (
+          {hasReadinessBlock ? (
             <>
-              <dt>可解性标签</dt>
-              <dd className="cluster" style={{ gap: 6 }}>
-                {tags.map((tag) => (
-                  <Badge key={tag} tone={solvability?.ready === false && tag !== 'no_open_nodes' ? 'pit' : 'muted'}>
-                    {formatSolvabilityTag(tag)}
-                  </Badge>
-                ))}
+              <dt>就绪检查</dt>
+              <dd>
+                {hasReadinessAnomaly ? (
+                  <details className="wb-readiness-details">
+                    <summary className="cluster" style={{ gap: 6, cursor: 'pointer' }}>
+                      <Badge tone="pit">就绪异常</Badge>
+                      <span className="hint">展开查看原因</span>
+                    </summary>
+                    <div className="stack" data-gap="xs" style={{ marginTop: 6 }}>
+                      {readinessReasons.length > 0 ? (
+                        <ul className="hint" style={{ margin: 0, paddingLeft: 18 }}>
+                          {readinessReasons.map((reason) => (
+                            <li key={reason}>{reason}</li>
+                          ))}
+                        </ul>
+                      ) : null}
+                      {tags.length > 0 ? (
+                        <div className="cluster" style={{ gap: 6 }}>
+                          {tags.map((tag) => (
+                            <Badge key={tag} tone={tag === 'no_open_nodes' ? 'muted' : 'pit'}>
+                              {formatSolvabilityTag(tag)}
+                            </Badge>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  </details>
+                ) : (
+                  <div className="cluster" style={{ gap: 6 }}>
+                    {solvability?.ready === true ? <Badge tone="flesh">就绪正常</Badge> : null}
+                    {(solvability?.ready === true
+                      ? tags.filter((tag) => !STANDARD_READY_TAGS.has(tag))
+                      : tags
+                    ).map((tag) => (
+                      <Badge key={tag} tone="muted">
+                        {formatSolvabilityTag(tag)}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
               </dd>
             </>
           ) : null}
@@ -428,22 +620,68 @@ export function NodeInspector({
           <p className="hint">仅任务负责 Planner、协作者或管理员可执行节点管理操作。</p>
         ) : null}
 
-        {/* Frozen statement */}
+        {/* Frozen statement — collapsed by default; expand or download on demand */}
         <section className="wb-section" aria-label="节点命题">
+          <div className="wb-section-bar">
+            <h3>冻结命题</h3>
+            {!(bootstrap.task_tree_pages === true && !current) && node.statement ? (
+              <button
+                type="button"
+                className="button button-small button-quiet"
+                onClick={() => downloadLeanFile(`${node.node_id}-statement.lean`, node.statement!)}
+              >
+                下载命题 (.lean)
+              </button>
+            ) : null}
+          </div>
           {bootstrap.task_tree_pages === true && !current ? (
             <p className="hint">{detail.error ? '未读取完整命题' : '正在读取完整命题…'}</p>
           ) : (
-            <LeanCode code={node.statement || ''} title={`${node.node_id} · 冻结命题`} maxHeight={260} />
+            <details
+              key={`stmt:${node.node_id}`}
+              className="wb-disclosure"
+              onToggle={(event) => setStatementOpen(event.currentTarget.open)}
+            >
+              <summary>查看完整冻结命题</summary>
+              {statementOpen ? (
+                <div style={{ marginTop: 10 }}>
+                  <LeanCode
+                    code={node.statement || ''}
+                    title={`${node.node_id} · 冻结命题`}
+                    maxHeight={320}
+                    expandable
+                  />
+                </div>
+              ) : null}
+            </details>
           )}
         </section>
 
         {verified && (fragment ? (
           <section className="wb-section" aria-label="已验证证明代码">
-            <LeanCode code={fragment} title="已验证证明片段" maxHeight={280} />
-            <p className="hint">按顺序导出已保存的导入、辅助引理和证明体。片段依赖任务上下文，不能代替合并证明。</p>
-            <button type="button" className="button button-small" onClick={() => downloadLeanFile(`${node.node_id}.lean`, fragment)}>
-              下载证明片段 (.lean)
-            </button>
+            <div className="wb-section-bar">
+              <h3>已验证证明代码</h3>
+              <button
+                type="button"
+                className="button button-small button-quiet"
+                onClick={() => downloadLeanFile(`${node.node_id}.lean`, fragment)}
+              >
+                下载证明片段 (.lean)
+              </button>
+            </div>
+            <details
+              key={`verified:${node.node_id}`}
+              className="wb-disclosure"
+              onToggle={(event) => setVerifiedOpen(event.currentTarget.open)}
+            >
+              <summary>查看已验证证明代码</summary>
+              {verifiedOpen ? (
+                <div className="stack" data-gap="sm" style={{ marginTop: 10 }}>
+                  <LeanCode code={fragment} title="已验证证明片段" maxHeight={280} expandable />
+                  <p className="hint">按顺序导出已保存的导入、辅助引理和证明体；片段依赖任务上下文，不能代替合并证明。</p>
+                </div>
+              ) : null}
+            </details>
           </section>
         ) : <p className="hint">此节点未保存证明体。</p>)}
 
@@ -478,67 +716,129 @@ export function NodeInspector({
               <h3>失败历史与反例记录</h3>
               <Badge tone="muted">非权威参考</Badge>
             </div>
-            <p className="hint">以下记录来自过往尝试缓存与计数反例报告，仅作非权威参考，仍以 Lean 核验为准。</p>
+            <p className="hint">以下记录仅作非权威参考，仍以 Lean 核验为准。</p>
 
-            {cache?.length ? (
-              <div className="stack" data-gap="sm">
-                {cache.map((entry, idx) => {
-                  const attempts = typeof entry.attempts === 'number' ? ` · ${entry.attempts} 次` : '';
-                  return (
-                    <div key={`${entry.failure_class}-${entry.strategy_fingerprint}-${idx}`} className="wb-subcard">
-                      <div className="cluster" style={{ justifyContent: 'space-between' }}>
-                        <Badge tone="pit">{entry.failure_class}</Badge>
-                        <span className="wb-mono hint">
-                          {entry.strategy_fingerprint}
-                          {attempts}
-                        </span>
+            <div className="stack wb-history-scroll" data-gap="sm" tabIndex={0} aria-label="失败历史滚动列表">
+              {cache?.length ? (
+                <div className="stack" data-gap="sm">
+                  {cache.map((entry, idx) => {
+                    const attempts = typeof entry.attempts === 'number' ? ` · ${entry.attempts} 次` : '';
+                    return (
+                      <div key={`${entry.failure_class}-${entry.strategy_fingerprint}-${idx}`} className="wb-subcard">
+                        <div className="cluster" style={{ justifyContent: 'space-between' }}>
+                          <Badge tone="pit" title={entry.failure_class}>
+                            {failureClassLabel(entry.failure_class)}
+                          </Badge>
+                          <span className="wb-mono hint">
+                            {entry.strategy_fingerprint}
+                            {attempts}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
+                    );
+                  })}
+                </div>
+              ) : null}
 
-            {counterexamples?.length ? (
-              <div className="stack" data-gap="sm">
-                {counterexamples.map((ce) => {
-                  const disp = counterexampleDispositionMeta(ce.disposition);
-                  return (
-                    <div key={ce.failure_id} className="wb-subcard">
-                      <div className="cluster" style={{ justifyContent: 'space-between' }}>
-                        <span className="wb-mono">反例 #{ce.failure_id}</span>
-                        <Badge tone={disp.tone}>{disp.label}</Badge>
-                      </div>
-                      <p className="wb-mono wb-ce-line">{ce.instance}</p>
-                      <p className="hint">
-                        左界 {ce.lhs_lower_bound} &gt; 右界 {ce.rhs_upper_bound} · 复现：
-                        <code className="wb-mono">{ce.reproduction}</code>
-                      </p>
-                      {ce.review_note ? (
+              {counterexamples?.length ? (
+                <div className="stack" data-gap="sm">
+                  {counterexamples.map((ce) => {
+                    const disp = counterexampleDispositionMeta(ce.disposition);
+                    const instancePreview = summarizeText(ce.instance, 100, 2);
+                    const notePreview = ce.review_note ? summarizeText(ce.review_note, 90, 2) : null;
+                    const reproPreview = ce.reproduction ? summarizeText(ce.reproduction, 72, 1) : null;
+                    return (
+                      <div key={ce.failure_id} className="wb-subcard">
+                        <div className="cluster" style={{ justifyContent: 'space-between' }}>
+                          <span className="wb-mono">反例 #{ce.failure_id}</span>
+                          <Badge tone={disp.tone}>{disp.label}</Badge>
+                        </div>
+                        <p className="wb-mono wb-ce-line">{instancePreview.summary}</p>
                         <p className="hint">
-                          复核：{ce.reviewed_by ? `${ce.reviewed_by} · ` : ''}
-                          {ce.review_note}
+                          左界 {ce.lhs_lower_bound} &gt; 右界 {ce.rhs_upper_bound}
+                          {reproPreview && !reproPreview.truncated ? (
+                            <>
+                              {' '}· 复现：<code className="wb-mono">{reproPreview.summary}</code>
+                            </>
+                          ) : null}
                         </p>
-                      ) : null}
-                      {canManage && hasPlanner && ce.disposition === 'PENDING' && node.status !== 'PRUNED' ? (
-                        <div>
+                        {notePreview ? (
+                          <p className="hint">
+                            复核：{ce.reviewed_by ? `${ce.reviewed_by} · ` : ''}
+                            {notePreview.summary}
+                          </p>
+                        ) : null}
+                        <div className="cluster" style={{ gap: 8 }}>
                           <button
                             type="button"
                             className="button button-small button-quiet"
-                            onClick={() => setReviewingCe(ce)}
+                            onClick={() => setViewingCe(ce)}
                           >
-                            复核反例
+                            查看详情
                           </button>
+                          {canManage && hasPlanner && ce.disposition === 'PENDING' && node.status !== 'PRUNED' ? (
+                            <button
+                              type="button"
+                              className="button button-small button-quiet"
+                              onClick={() => setReviewingCe(ce)}
+                            >
+                              复核反例
+                            </button>
+                          ) : null}
                         </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
           </section>
         ) : null}
       </div>
+
+      <Modal
+        open={Boolean(viewingCe)}
+        onClose={() => setViewingCe(null)}
+        title={viewingCe ? `反例详情 #${viewingCe.failure_id}` : '反例详情'}
+        size="md"
+        footer={
+          <button type="button" className="button button-small button-primary" onClick={() => setViewingCe(null)}>
+            关闭
+          </button>
+        }
+      >
+        {viewingCe ? (() => {
+          const disp = counterexampleDispositionMeta(viewingCe.disposition);
+          return (
+            <div className="stack" data-gap="sm">
+              <div className="cluster" style={{ gap: 8 }}>
+                <Badge tone={disp.tone}>{disp.label}</Badge>
+                <span className="hint">
+                  左界 {viewingCe.lhs_lower_bound} &gt; 右界 {viewingCe.rhs_upper_bound}
+                </span>
+              </div>
+              <div>
+                <span className="field-label">反例实例</span>
+                <pre className="wb-pre-plain wb-scroll-pre">{viewingCe.instance}</pre>
+              </div>
+              {viewingCe.reproduction ? (
+                <div>
+                  <span className="field-label">复现命令 / 过程</span>
+                  <pre className="wb-pre-plain wb-scroll-pre">{viewingCe.reproduction}</pre>
+                </div>
+              ) : null}
+              {viewingCe.review_note ? (
+                <div>
+                  <span className="field-label">
+                    复核记录{viewingCe.reviewed_by ? `（${viewingCe.reviewed_by}）` : ''}
+                  </span>
+                  <pre className="wb-pre-plain wb-scroll-pre">{viewingCe.review_note}</pre>
+                </div>
+              ) : null}
+            </div>
+          );
+        })() : null}
+      </Modal>
 
       {/* Action modals */}
       <GuidanceModal

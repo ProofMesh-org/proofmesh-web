@@ -22,10 +22,10 @@ import type {
   SiteNotice,
   SiteNoticesResponse,
 } from '@/api/types';
-import { Badge, DataTable, useConfirm, useToast, type DataColumn } from '@/components/ui';
-import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
+import { Badge, DataTable, Modal, useConfirm, useToast, type DataColumn } from '@/components/ui';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
+import { useUnsavedDraft } from './configDrafts';
 import {
   formatSettingValue,
   formatTimestamp,
@@ -55,29 +55,68 @@ function noticeLevelTone(level: string): 'flesh' | 'skin' | 'pit' | 'muted' {
   return 'muted';
 }
 
+const NOTICE_SUMMARY_MAX_CHARS = 72;
+
+function summarizeNoticeBody(body: string): { summary: string; truncated: boolean } {
+  const trimmed = body.trim();
+  const lines = trimmed.split(/\r?\n/);
+  const firstLine = lines[0]?.trim() ?? '';
+  const hasMultipleLines = lines.length > 1;
+  if (!hasMultipleLines && firstLine.length <= NOTICE_SUMMARY_MAX_CHARS) {
+    return { summary: trimmed, truncated: false };
+  }
+  const clipped =
+    firstLine.length > NOTICE_SUMMARY_MAX_CHARS
+      ? `${firstLine.slice(0, NOTICE_SUMMARY_MAX_CHARS).trimEnd()}…`
+      : `${firstLine}…`;
+  return { summary: clipped, truncated: true };
+}
+
+function SettingHelpTip({ label, text }: { label: string; text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="admin-help-inline">
+      <button
+        type="button"
+        className="admin-help-btn"
+        aria-expanded={open}
+        aria-label={`查看${label}效果说明`}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        {open ? '收起说明' : '说明'}
+      </button>
+      {open ? (
+        <span className="admin-help-box" role="note">
+          {text}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 function noticeStatus(
   row: MergedNoticeRow,
   scheduleGeneration?: number,
-): { label: string; tone: 'flesh' | 'skin' | 'pit' | 'muted'; canRevoke: boolean } {
+): { label: string; tone: 'flesh' | 'skin' | 'pit' | 'muted'; canRevoke: boolean; isHistory: boolean } {
   const nowSec = Date.now() / 1000;
-  if (row.revoked_at) return { label: '已撤销', tone: 'muted', canRevoke: false };
-  if (row.expires_at && row.expires_at <= nowSec) return { label: '已过期', tone: 'muted', canRevoke: false };
+  if (row.revoked_at) return { label: '已撤销', tone: 'muted', canRevoke: false, isHistory: true };
+  if (row.expires_at && row.expires_at <= nowSec) return { label: '已过期', tone: 'muted', canRevoke: false, isHistory: true };
   if (row.action !== 'inform') {
     if (scheduleGeneration && row.id < scheduleGeneration) {
-      return { label: '已替代', tone: 'muted', canRevoke: false };
+      return { label: '已替代', tone: 'muted', canRevoke: false, isHistory: true };
     }
     if (row.starts_at && row.starts_at > nowSec) {
-      return { label: '待生效', tone: 'skin', canRevoke: false };
+      return { label: '待生效', tone: 'skin', canRevoke: false, isHistory: false };
     }
     if (row.action === 'pause' || row.action === 'focus') {
-      return { label: '调度生效中', tone: 'pit', canRevoke: false };
+      return { label: '调度生效中', tone: 'pit', canRevoke: false, isHistory: false };
     }
-    return { label: '生效中', tone: 'flesh', canRevoke: false };
+    return { label: '生效中', tone: 'flesh', canRevoke: false, isHistory: false };
   }
   if (row.starts_at && row.starts_at > nowSec) {
-    return { label: '待生效', tone: 'skin', canRevoke: true };
+    return { label: '待生效', tone: 'skin', canRevoke: true, isHistory: false };
   }
-  return { label: '生效中', tone: 'flesh', canRevoke: true };
+  return { label: '生效中', tone: 'flesh', canRevoke: true, isHistory: false };
 }
 
 function mergeNotices(broadcasts: BroadcastNotice[] | undefined, siteNotices: SiteNotice[] | undefined): MergedNoticeRow[] {
@@ -162,6 +201,7 @@ function isConfigSnapshot(data: AdminSettingsResponse | null | undefined): boole
 }
 
 export interface ConfigTabProps {
+  active?: boolean;
   overview: AdminOverview | null;
   /** True once the overview request has settled (data or error). */
   overviewReady: boolean;
@@ -169,7 +209,7 @@ export interface ConfigTabProps {
   onRefreshOverview: () => void;
 }
 
-export function ConfigTab({ overview, overviewReady, overviewError, onRefreshOverview }: ConfigTabProps) {
+export function ConfigTab({ active = true, overview, overviewReady, overviewError, onRefreshOverview }: ConfigTabProps) {
   const { client, authEpoch } = useSession();
 
   /* Track which authEpoch a payload was fetched for. `useQuery` keeps the previous
@@ -180,6 +220,7 @@ export function ConfigTab({ overview, overviewReady, overviewError, onRefreshOve
 
   const siteNoticesQuery = useQuery<SiteNoticesResponse>({
     key: `admin-site-notices:${authEpoch}`,
+    enabled: active,
     fetcher: (signal) => {
       siteDataEpochRef.current = authEpoch;
       return reads.siteNotices(client, signal);
@@ -188,6 +229,7 @@ export function ConfigTab({ overview, overviewReady, overviewError, onRefreshOve
 
   const settingsQuery = useQuery<AdminSettingsResponse>({
     key: `admin-settings:${authEpoch}`,
+    enabled: active,
     fetcher: (signal) => reads.adminSettings(client, signal),
   });
 
@@ -391,9 +433,24 @@ function NoticesSection({
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
   const [revokingId, setRevokingId] = useState<number | null>(null);
+  const [viewingNotice, setViewingNotice] = useState<MergedNoticeRow | null>(null);
   const requestKeyRef = useRef('');
 
-  useUnsavedDraftGuard(Boolean(body.trim()));
+  const { activeNotices, historyNotices } = useMemo(() => {
+    const activeList: MergedNoticeRow[] = [];
+    const historyList: MergedNoticeRow[] = [];
+    for (const row of notices) {
+      const st = noticeStatus(row, schedule?.generation);
+      if (st.isHistory) historyList.push(row);
+      else activeList.push(row);
+    }
+    return { activeNotices: activeList, historyNotices: historyList };
+  }, [notices, schedule?.generation]);
+
+  useUnsavedDraft(Boolean(
+    body || taskId || startsAt || expiresAt || deadline || isPublic ||
+    audience !== 'human' || level !== 'info' || action !== 'inform'
+  ));
 
   const scheduling = action !== 'inform';
 
@@ -419,6 +476,15 @@ function NoticesSection({
       setFormError('聚焦模式必须填写目标任务 ID。');
       return;
     }
+    if (action === 'pause') {
+      const confirmed = await confirm({
+        title: '发布暂停接单调度广播',
+        body: '确认向所有已接入智能体发布 pause 调度广播？生效后智能体将暂停领取新的证明节点（正在进行的租约会按截止时间完成或交接），需后续发布 normal 广播恢复常规调度。',
+        confirmLabel: '确认发布暂停广播',
+        tone: 'danger',
+      });
+      if (!confirmed) return;
+    }
     if (!requestKeyRef.current) requestKeyRef.current = generateRequestKey();
     setBusy(true);
     try {
@@ -434,6 +500,10 @@ function NoticesSection({
         body: trimmedBody,
         request_key: requestKeyRef.current,
       });
+      toast.show('站点公告已发布', { tone: 'success' });
+      onChanged();
+      // Editing during the request invalidates its key. Keep the newer draft.
+      if (!requestKeyRef.current) return;
       requestKeyRef.current = '';
       setAudience('human');
       setIsPublic(false);
@@ -444,8 +514,6 @@ function NoticesSection({
       setExpiresAt('');
       setDeadline('');
       setBody('');
-      toast.show('站点公告已发布', { tone: 'success' });
-      onChanged();
     } catch (err) {
       const msg = errorMessage(err);
       setFormError(msg);
@@ -457,9 +525,16 @@ function NoticesSection({
 
   const handleRevoke = async (row: MergedNoticeRow) => {
     if (revokingId !== null) return;
+    const targetScope =
+      row.audience === 'agent'
+        ? '所有已接入智能体将不再接收该广播'
+        : row.public
+          ? '首页匿名访客与全体团队成员都将不再看到该公告'
+          : '全体登录成员将不再看到该公告';
+    const preview = summarizeNoticeBody(row.body).summary;
     const ok = await confirm({
       title: '撤销公告',
-      body: `确认撤销公告 #${row.id}？撤销后访客与成员将不再看到该公告。`,
+      body: `确认撤销公告 #${row.id}（「${preview}」）？撤销后${targetScope}，该记录会归入历史公告区且不可恢复。`,
       confirmLabel: '确认撤销',
       tone: 'danger',
     });
@@ -492,19 +567,31 @@ function NoticesSection({
     { key: 'action', header: '动作', mono: true, render: (row) => row.action },
     {
       key: 'body',
-      header: '公告正文',
-      render: (row) => (
-        <div className="admin-cell-wrap">
-          <span>{row.body}</span>
-          {row.starts_at || row.expires_at ? (
-            <span className="admin-cell-sub">
-              {row.starts_at ? `生效 ${formatTimestamp(row.starts_at)}` : ''}
-              {row.starts_at && row.expires_at ? ' · ' : ''}
-              {row.expires_at ? `截止 ${formatTimestamp(row.expires_at)}` : ''}
-            </span>
-          ) : null}
-        </div>
-      ),
+      header: '公告摘要',
+      render: (row) => {
+        const { summary, truncated } = summarizeNoticeBody(row.body);
+        return (
+          <div className="admin-cell-wrap admin-notice-summary-cell">
+            <span>{summary}</span>
+            {truncated ? (
+              <button
+                type="button"
+                className="admin-link-button"
+                onClick={() => setViewingNotice(row)}
+              >
+                查看全文
+              </button>
+            ) : null}
+            {row.starts_at || row.expires_at ? (
+              <span className="admin-cell-sub">
+                {row.starts_at ? `生效 ${formatTimestamp(row.starts_at)}` : ''}
+                {row.starts_at && row.expires_at ? ' · ' : ''}
+                {row.expires_at ? `截止 ${formatTimestamp(row.expires_at)}` : ''}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       key: 'stats',
@@ -528,14 +615,23 @@ function NoticesSection({
       render: (row) => {
         const st = noticeStatus(row, schedule?.generation);
         return (
-          <button
-            type="button"
-            className="button button-small button-quiet"
-            disabled={!st.canRevoke || revokingId === row.id}
-            onClick={() => void handleRevoke(row)}
-          >
-            {revokingId === row.id ? '撤销中…' : '撤销'}
-          </button>
+          <div className="admin-cell-actions">
+            <button
+              type="button"
+              className="button button-small button-quiet"
+              onClick={() => setViewingNotice(row)}
+            >
+              详情
+            </button>
+            <button
+              type="button"
+              className="button button-small button-danger"
+              disabled={!st.canRevoke || revokingId === row.id}
+              onClick={() => void handleRevoke(row)}
+            >
+              {revokingId === row.id ? '撤销中…' : '撤销'}
+            </button>
+          </div>
         );
       },
     },
@@ -587,9 +683,16 @@ function NoticesSection({
             </select>
           </label>
 
-          <label className="field">
-            <span className="field-label">动作</span>
+          <div className="field">
+            <div className="admin-field-label-row">
+              <label className="field-label" htmlFor="admin-notice-action">动作</label>
+              <SettingHelpTip
+                label="广播动作"
+                text="inform 仅发布文字通知；focus 引导所有已接入智能体优先聚焦目标任务；pause 暂停智能体领取新节点（需随后发 normal 恢复）；normal 恢复常规调度。"
+              />
+            </div>
             <select
+              id="admin-notice-action"
               className="select"
               value={action}
               onChange={(event) => {
@@ -602,7 +705,7 @@ function NoticesSection({
               <option value="pause">pause（暂停接单）</option>
               <option value="normal">normal（恢复正常调度）</option>
             </select>
-          </label>
+          </div>
 
           <label className="field">
             <span className="field-label">目标任务 ID（仅 focus）</span>
@@ -662,20 +765,26 @@ function NoticesSection({
           ) : null}
 
           <div className="field field-wide">
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                role="switch"
-                className="switch"
-                checked={isPublic}
-                disabled={audience !== 'human'}
-                onChange={(event) => {
-                  invalidateKey();
-                  setIsPublic(event.target.checked);
-                }}
+            <div className="admin-field-label-row">
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className="switch"
+                  checked={isPublic}
+                  disabled={audience !== 'human'}
+                  onChange={(event) => {
+                    invalidateKey();
+                    setIsPublic(event.target.checked);
+                  }}
+                />
+                <span>匿名访客可见（仅成员站点公告可公开展示）</span>
+              </label>
+              <SettingHelpTip
+                label="匿名访客可见"
+                text="开启后公告将展示在公开首页顶部与 /notices 页面，未登录访客也可阅读；关闭时仅登录成员可见。调度广播（agent）不支持公开。"
               />
-              <span>匿名访客可见（仅成员站点公告可公开展示）</span>
-            </label>
+            </div>
           </div>
 
           <label className="field field-wide">
@@ -701,7 +810,11 @@ function NoticesSection({
         ) : null}
 
         <div className="cluster">
-          <button type="submit" className="button button-primary button-small" disabled={busy}>
+          <button
+            type="submit"
+            className={`button button-small ${action === 'pause' ? 'button-danger' : 'button-primary'}`}
+            disabled={busy}
+          >
             {busy ? '发布中…' : '发布公告'}
           </button>
         </div>
@@ -743,17 +856,89 @@ function NoticesSection({
               </p>
             ) : null}
             <DataTable
-              rows={notices}
+              rows={activeNotices}
               columns={columns}
               rowKey={(row) => String(row.id)}
               caption="现有公告列表"
               loading={loading}
-              empty="暂无公告"
+              empty={historyNotices.length > 0 ? '当前无生效中的公告（下方历史区有历史记录）' : '暂无公告'}
               pageSize={10}
             />
+            <details
+              className="admin-details"
+              style={{ marginTop: 14 }}
+              data-empty={historyNotices.length === 0 ? 'true' : undefined}
+              open={activeNotices.length === 0 && historyNotices.length > 0}
+            >
+              <summary>
+                <span>历史公告（已过期 / 已撤销 / 已替代）</span>
+                <span className="card-meta">{historyNotices.length} 条</span>
+              </summary>
+              {historyNotices.length === 0 ? (
+                <p className="muted" style={{ padding: '12px 16px', margin: 0 }}>
+                  暂无已过期、已撤销或被新调度替代的历史公告。
+                </p>
+              ) : (
+                <DataTable
+                  rows={historyNotices}
+                  columns={columns}
+                  rowKey={(row) => String(row.id)}
+                  label="历史公告列表"
+                  pageSize={10}
+                />
+              )}
+            </details>
           </>
         )}
       </div>
+
+      <Modal
+        open={Boolean(viewingNotice)}
+        onClose={() => setViewingNotice(null)}
+        title={viewingNotice ? `公告详情 #${viewingNotice.id}` : '公告详情'}
+        size="md"
+        footer={
+          <button type="button" className="button button-small button-primary" onClick={() => setViewingNotice(null)}>
+            关闭
+          </button>
+        }
+      >
+        {viewingNotice ? (() => {
+          const st = noticeStatus(viewingNotice, schedule?.generation);
+          return (
+            <div className="stack">
+              <div className="admin-badge-list">
+                <Badge tone={noticeLevelTone(viewingNotice.level)}>{viewingNotice.level}</Badge>
+                <Badge tone="muted">{viewingNotice.audience === 'agent' ? '智能体' : '成员'}</Badge>
+                {viewingNotice.public ? <Badge tone="skin">公开</Badge> : null}
+                <Badge tone="muted">动作：{viewingNotice.action}</Badge>
+                <Badge tone={st.tone}>{st.label}</Badge>
+              </div>
+              <dl className="kv">
+                <dt>发布者</dt>
+                <dd>{viewingNotice.publisher}</dd>
+                <dt>生效时间</dt>
+                <dd>{formatTimestamp(viewingNotice.starts_at)}</dd>
+                <dt>过期时间</dt>
+                <dd>{viewingNotice.expires_at ? formatTimestamp(viewingNotice.expires_at) : '未设置'}</dd>
+                {viewingNotice.revoked_at ? (
+                  <>
+                    <dt>撤销时间</dt>
+                    <dd>{formatTimestamp(viewingNotice.revoked_at)}</dd>
+                  </>
+                ) : null}
+                {viewingNotice.delivered !== null && viewingNotice.acknowledged !== null ? (
+                  <>
+                    <dt>送达 / 确认</dt>
+                    <dd>{`${viewingNotice.delivered} / ${viewingNotice.acknowledged}`}</dd>
+                  </>
+                ) : null}
+              </dl>
+              <div className="admin-notice-full-body">{viewingNotice.body}</div>
+            </div>
+          );
+        })() : null}
+      </Modal>
     </section>
   );
 }
@@ -812,11 +997,11 @@ function VersionedSettingCardBody({
   // Keep the original value and version together, even if a refetch observes
   // the same value at a newer version. Only an explicit reapply changes the base.
   const [edit, setEdit] = useState<{ base: RuntimeSettingValue; draft: string | boolean } | null>(null);
-  useUnsavedDraftGuard(edit !== null);
   // A read started before the write may return a fresh copy of the old version.
   const baseline = entry.version ?? entry;
   const [saved, setSaved] = useState<{ previous: typeof baseline; next: RuntimeSettingValue } | null>(null);
   const current = saved?.previous === baseline ? saved.next : entry;
+  useUnsavedDraft(edit !== null);
   const base = edit?.base ?? current;
   const changed =
     edit !== null &&
@@ -921,16 +1106,26 @@ function VersionedSettingCardBody({
   return (
     <article className="admin-setting-card" data-setting-key={settingKey}>
       <div className="admin-setting-head">
-        <label htmlFor={inputId}>{meta?.label ?? settingKey}</label>
+        <div className="admin-field-label-row">
+          <label htmlFor={inputId}>{meta?.label ?? settingKey}</label>
+          <SettingHelpTip
+            label={meta?.label ?? settingKey}
+            text={
+              meta?.effect ??
+              meta?.help ??
+              '修改后立即提交至当前 Host 运行时配置（带乐观锁并发保护），可随时点击「恢复启动值」回到启动默认参数。'
+            }
+          />
+        </div>
         <div className="cluster">
-          {typeof entry.version === 'number' ? <Badge tone="muted">v{entry.version}</Badge> : null}
+          {typeof current.version === 'number' ? <Badge tone="muted">v{current.version}</Badge> : null}
           {entry.overridden ? <Badge tone="skin">已覆盖</Badge> : null}
         </div>
       </div>
       <span className="admin-setting-key">{settingKey}</span>
       {meta?.help ? <p className="field-hint">{meta.help}</p> : null}
       <div className="admin-setting-meta">
-        <span>当前：{formatSettingValue(entry.value)}</span>
+        <span>当前：{formatSettingValue(current.value)}</span>
         <span className="dot-sep" aria-hidden="true">·</span>
         <span>启动值：{formatSettingValue(entry.startup)}</span>
       </div>
@@ -1037,7 +1232,7 @@ function ControlSettingCard({
   const [expected, setExpected] = useState<unknown>(expectedToken);
   const [draft, setDraft] = useState<string | boolean>(() => formatDraft(control.value));
   const [dirty, setDirty] = useState(false);
-  useUnsavedDraftGuard(dirty);
+  useUnsavedDraft(dirty);
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -1113,10 +1308,22 @@ function ControlSettingCard({
 
   const inputId = `admin-ctrl-${control.key}`;
 
+  const knownMeta = SETTING_LABELS[control.key];
+
   return (
     <article className="admin-setting-card" data-setting-key={control.key}>
       <div className="admin-setting-head">
-        <label htmlFor={inputId}>{control.label}</label>
+        <div className="admin-field-label-row">
+          <label htmlFor={inputId}>{control.label}</label>
+          <SettingHelpTip
+            label={control.label}
+            text={
+              knownMeta?.effect ??
+              control.help ??
+              '修改后按当前 Host 策略即时生效，可随时点击「恢复启动值」回到启动默认配置。'
+            }
+          />
+        </div>
         {control.overridden ? <Badge tone="skin">已覆盖</Badge> : null}
       </div>
       <span className="admin-setting-key">{control.key}</span>

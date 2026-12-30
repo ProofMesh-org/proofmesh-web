@@ -142,6 +142,16 @@ describe('SubTabs', () => {
     fireEvent.focus(done);
     expect(onPrefetch.mock.calls.map(([id]) => id)).toEqual(['done', 'done']);
   });
+
+  it('marks unselected 0-count tabs as muted with data-empty (#291)', () => {
+    const withZero: Array<{ id: Id; label: string; count?: number }> = [
+      { id: 'open', label: '开放', count: 5 },
+      { id: 'done', label: '已完成', count: 0 },
+    ];
+    render(<SubTabs tabs={withZero} value="open" onChange={() => {}} label="节点状态" idPrefix="zero" />);
+    expect(screen.getByRole('tab', { name: /已完成/ })).toHaveAttribute('data-empty', 'true');
+    expect(screen.getByRole('tab', { name: /开放/ })).not.toHaveAttribute('data-empty');
+  });
 });
 
 describe('DataTable', () => {
@@ -164,24 +174,48 @@ describe('DataTable', () => {
   const bodyRows = (container: HTMLElement) => Array.from(container.querySelectorAll('tbody tr'));
   const firstCell = (container: HTMLElement) => container.querySelector('tbody tr td')?.textContent;
 
-  it('paginates with a pager and page-size select', () => {
+  it('paginates with default 10 rows per page and accepts arbitrary valid page sizes via numeric input (#291)', () => {
     const { container } = render(<DataTable rows={rows} columns={columns} rowKey={(row) => row.id} caption="排行榜" />);
-    expect(bodyRows(container)).toHaveLength(20);
+    expect(bodyRows(container)).toHaveLength(10);
     const status = container.querySelector('.pager-status');
-    expect(status).toHaveTextContent('第 1 / 3 页 · 共 45 条');
+    expect(status).toHaveTextContent('第 1 / 5 页 · 共 45 条');
     expect(screen.getByRole('button', { name: '上一页' })).toBeDisabled();
 
     fireEvent.click(screen.getByRole('button', { name: '下一页' }));
-    expect(status).toHaveTextContent('第 2 / 3 页 · 共 45 条');
-    expect(firstCell(container)).toBe('item 21');
+    expect(status).toHaveTextContent('第 2 / 5 页 · 共 45 条');
+    expect(firstCell(container)).toBe('item 11');
+
+    // Arbitrary page size via numeric input (e.g. 15).
+    const sizeInput = screen.getByLabelText('每页条数') as HTMLInputElement;
+    expect(sizeInput.type).toBe('number');
+    fireEvent.change(sizeInput, { target: { value: '15' } });
+    expect(bodyRows(container)).toHaveLength(15);
+    expect(status).toHaveTextContent('第 1 / 3 页 · 共 45 条');
 
     fireEvent.click(screen.getByRole('button', { name: '下一页' }));
-    expect(bodyRows(container)).toHaveLength(5);
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(bodyRows(container)).toHaveLength(15);
     expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText('每页条数'), { target: { value: '50' } });
+    fireEvent.change(sizeInput, { target: { value: '50' } });
     expect(bodyRows(container)).toHaveLength(45);
     expect(status).toHaveTextContent('第 1 / 1 页 · 共 45 条');
+
+    // Out-of-range inputs clamp on blur/Enter, and empty restores the active size.
+    fireEvent.change(sizeInput, { target: { value: '0' } });
+    fireEvent.blur(sizeInput);
+    expect(sizeInput.value).toBe('1');
+    expect(bodyRows(container)).toHaveLength(1);
+    expect(status).toHaveTextContent('第 1 / 45 页 · 共 45 条');
+
+    fireEvent.change(sizeInput, { target: { value: '999' } });
+    fireEvent.keyDown(sizeInput, { key: 'Enter' });
+    expect(sizeInput.value).toBe('200');
+    expect(bodyRows(container)).toHaveLength(45);
+
+    fireEvent.change(sizeInput, { target: { value: '' } });
+    fireEvent.blur(sizeInput);
+    expect(sizeInput.value).toBe('200');
   });
 
   it('wraps the table in a focusable, labelled scroll region with classed cells', () => {
@@ -200,7 +234,7 @@ describe('DataTable', () => {
       <DataTable rows={rows} columns={columns} rowKey={(row) => row.id} searchable searchPlaceholder="搜索名称" />,
     );
     fireEvent.click(screen.getByRole('button', { name: '下一页' }));
-    expect(container.querySelector('.pager-status')).toHaveTextContent('第 2 / 3 页');
+    expect(container.querySelector('.pager-status')).toHaveTextContent('第 2 / 5 页');
 
     fireEvent.change(screen.getByRole('searchbox', { name: '搜索名称' }), { target: { value: '  ITEM 4 ' } });
     const names = bodyRows(container).map((row) => row.querySelector('td')?.textContent);

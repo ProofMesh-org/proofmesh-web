@@ -199,7 +199,7 @@ describe('routes', () => {
     expect(document.activeElement).toBe(document.getElementById('content'));
   });
 
-  it('shows 管理 back in the original main-navigation position only for admins', async () => {
+  it('keeps the admin navigation free of retired bench routes even when the host advertises them', async () => {
     mockHost({
       'GET /api/web/bootstrap': {
         body: {
@@ -207,6 +207,7 @@ describe('routes', () => {
           github_username: 'ada_gh',
           github_bound: true,
           version: '3.0.0',
+          capabilities: ['admin-control', 'goldbach', 'patrol', 'parity-lab', 'projects'],
         },
       },
       '/api/health': { body: { ok: true, role: 'admin', roles: ['admin', 'planner'], member_id: 'ada' } },
@@ -227,15 +228,9 @@ describe('routes', () => {
     const nav = screen.getByRole('navigation', { name: '主导航' });
     const adminLink = await within(nav).findByRole('link', { name: '管理' });
     expect(adminLink).toHaveAttribute('href', '/admin');
-    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual([
-      '首页',
-      '监控',
-      '工作台',
-      '研究项目',
-      '接入',
-      '文档',
-      '管理',
-    ]);
+    for (const link of within(nav).getAllByRole('link')) {
+      expect(new URL(link.getAttribute('href')!, document.baseURI).pathname).not.toMatch(/^\/(?:patrol|parity-lab)(?:\/|$)/);
+    }
     expect(adminLink).toHaveAttribute('aria-current', 'page');
   });
 

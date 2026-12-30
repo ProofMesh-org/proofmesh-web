@@ -62,7 +62,7 @@ export function VisibilityBadge({ visibility }: { visibility: ProjectSummary['vi
   const tone: BadgeTone = publicProject ? 'skin' : 'pit';
   return (
     <Badge tone={tone} title={publicProject ? '公开项目：所有访客可只读浏览' : '私有项目：仅项目成员可见'}>
-      {publicProject ? '公开 · public' : '私有 · private'}
+      {publicProject ? '公开' : '私有'}
     </Badge>
   );
 }
@@ -360,11 +360,6 @@ function ProjectDetailDirectory({ projectId }: { projectId: string }) {
             <p>
               项目 ID <code>{project.project_id}</code> · 所有者 {project.owner_id}
             </p>
-            <p className="hint">
-              {project.visibility === 'public'
-                ? '公开项目：匿名访客与未绑定 GitHub 账号均可只读浏览本页的工单与交付记录。'
-                : '私有项目：仅项目成员可见；非成员访问返回 404。'}
-            </p>
             <h3>已绑定研究台</h3>
             {project.benches.length === 0 ? (
               <p>尚未绑定研究台。</p>
@@ -379,11 +374,6 @@ function ProjectDetailDirectory({ projectId }: { projectId: string }) {
                 ))}
               </ul>
             )}
-            {canUseMemberControls(session) ? (
-              <p className="hint">
-                绑定研究台、新建工作、认领、提交交付与复核仅限项目内具名成员与对应角色。
-              </p>
-            ) : null}
           </article>
           <ProjectBenchAndWorkControls project={project} onMutated={reloadAll} stale={stale || identityUnverified} />
           {canUseMemberControls(session) ? (

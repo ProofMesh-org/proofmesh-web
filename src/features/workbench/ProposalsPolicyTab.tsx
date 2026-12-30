@@ -8,9 +8,10 @@ import type { ProposalRow, TaskDetail, TaskPolicyBody, TaskPolicyResult } from '
 import { Badge, LeanCode, Modal, useToast } from '@/components/ui';
 import { isGoldbachGapId } from '@/config/domains';
 import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
+import { summarizeText } from '@/core/format';
 import type { QueryResult } from '@/core/hooks';
 import { canApproveProposals, useSession } from '@/core/session';
-import { canManageTask, checkLabel, parseListInput } from './utils';
+import { canManageTask, checkLabel, difficultyLabel, parseListInput } from './utils';
 
 export interface ProposalsPolicyTabProps {
   task: TaskDetail;
@@ -143,7 +144,11 @@ export function ProposalsPolicyTab({
     );
   const canApprove = supportsProposalReview && hasReviewDetails && canManage && canApproveProposals(health);
 
+  const ownProposal = (proposal: ProposalRow) =>
+    Boolean(session.memberId && proposal.proposer_member?.toLowerCase() === session.memberId.toLowerCase());
+
   /* Proposal review modal state */
+  const [viewingProposal, setViewingProposal] = useState<ProposalRow | null>(null);
   const [reviewTarget, setReviewTarget] = useState<{ proposal: ProposalRow; decision: 'approve' | 'reject' } | null>(
     null,
   );
@@ -171,7 +176,7 @@ export function ProposalsPolicyTab({
 
   const submitReview = async (event: FormEvent) => {
     event.preventDefault();
-    if (!canApprove || !reviewTarget || reviewBusy) return;
+    if (!canApprove || !reviewTarget || ownProposal(reviewTarget.proposal) || reviewBusy) return;
     const { proposal, decision } = reviewTarget;
     if (decision === 'reject' && !reviewNote.trim()) {
       setReviewError('驳回提案时必须填写审批说明（review_note）');
@@ -437,6 +442,16 @@ export function ProposalsPolicyTab({
                 proposal.target_version != null &&
                 targetNode?.version != null &&
                 targetNode.version !== proposal.target_version;
+              const rationalePreview = summarizeText(proposal.rationale || '', 160, 3);
+              const detailChips = [
+                proposal.child_specs?.length ? `新子节点 ${proposal.child_specs.length} 个` : null,
+                proposal.keep_children?.length ? `保留 ${proposal.keep_children.length} 个` : null,
+                proposal.shared_child_ids?.length ? `共享复用 ${proposal.shared_child_ids.length} 个` : null,
+                proposal.glue_helpers ? '含辅助引理' : null,
+                proposal.glue_proof ? '含胶水证明' : null,
+              ].filter((item): item is string => Boolean(item));
+              const hasExpandableDetail =
+                rationalePreview.truncated || detailChips.length > 0;
               return (
               <article key={proposal.proposal_id} className="wb-proposal-card">
                 <div className="wb-proposal-head">
@@ -463,7 +478,9 @@ export function ProposalsPolicyTab({
                       <Badge tone="skin">胶水：{checkLabel(proposal.glue_check)}</Badge>
                     ) : null}
                   </div>
-                  {canApprove ? (
+                  {canApprove && ownProposal(proposal) ? (
+                    <span className="muted">你提交的提案需由其他有权限的成员复核。</span>
+                  ) : canApprove ? (
                     <div className="cluster" style={{ gap: 8 }}>
                       <button
                         type="button"
@@ -483,74 +500,26 @@ export function ProposalsPolicyTab({
                   ) : null}
                 </div>
 
-                <p className="wb-proposal-rationale">{proposal.rationale}</p>
-
-                {proposal.keep_children?.length ? (
-                  <div className="cluster" style={{ gap: 6 }}>
-                    <span className="hint">保留子节点：</span>
-                    {proposal.keep_children.map((id) => (
-                      <span key={id} className="wb-chip wb-mono">
-                        {id}
-                      </span>
-                    ))}
-                  </div>
+                {rationalePreview.summary ? (
+                  <p className="wb-proposal-rationale">{rationalePreview.summary}</p>
                 ) : null}
 
-                {proposal.shared_child_ids?.length ? (
-                  <div className="cluster" style={{ gap: 6 }}>
-                    <span className="hint">复用共享子节点：</span>
-                    {proposal.shared_child_ids.map((id) => (
-                      <span key={id} className="wb-chip wb-mono">
-                        {id}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-
-                {proposal.child_specs?.length ? (
-                  <div className="stack" data-gap="sm">
-                    <span className="hint">提议拆分的新子节点（{proposal.child_specs.length}）：</span>
-                    {proposal.child_specs.map((child) => {
-                      const meta = [
-                        child.difficulty,
-                        child.min_tier ? `min:${child.min_tier}` : null,
-                        child.preferred_tier ? `pref:${child.preferred_tier}` : null,
-                        child.depends_on?.length ? `deps:${child.depends_on.join(',')}` : null,
-                        child.leaf_check ? checkLabel(child.leaf_check) : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ');
-                      return (
-                        <div key={child.node_id} className="stack" data-gap="xs">
-                          <LeanCode
-                            code={child.statement}
-                            title={`${child.node_id}${meta ? ` · ${meta}` : ''}`}
-                            maxHeight={180}
-                          />
-                          {child.planner_guidance ? (
-                            <p className="hint">指导说明：{child.planner_guidance}</p>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : null}
-
-                {proposal.glue_helpers ? (
-                  <LeanCode
-                    code={proposal.glue_helpers}
-                    title="辅助引理（glue_helpers）"
-                    maxHeight={180}
-                  />
-                ) : null}
-
-                {proposal.glue_proof ? (
-                  <LeanCode
-                    code={proposal.glue_proof}
-                    title="胶水证明（glue_proof）"
-                    maxHeight={180}
-                  />
-                ) : null}
+                <div className="cluster" style={{ gap: 8 }}>
+                  {detailChips.map((chip) => (
+                    <span key={chip} className="wb-chip">
+                      {chip}
+                    </span>
+                  ))}
+                  {hasExpandableDetail ? (
+                    <button
+                      type="button"
+                      className="button button-small button-quiet"
+                      onClick={() => setViewingProposal(proposal)}
+                    >
+                      查看提案详情
+                    </button>
+                  ) : null}
+                </div>
               </article>
               );
             })}
@@ -671,7 +640,7 @@ export function ProposalsPolicyTab({
                   checked={dispatchEnabled}
                   onChange={(event) => setDispatchEnabled(event.target.checked)}
                 />
-                <span>允许派发此任务（dispatch_enabled）</span>
+                <span>允许派发此任务</span>
               </label>
               {canEditExploration && (
                 <label className="checkbox-row">
@@ -682,7 +651,7 @@ export function ProposalsPolicyTab({
                     checked={explorationEnabled}
                     onChange={(event) => setExplorationEnabled(event.target.checked)}
                   />
-                  <span>开启协同探索（exploration_enabled）</span>
+                  <span>开启协同探索</span>
                 </label>
               )}
               {canEditCataloguePause ? (
@@ -694,7 +663,7 @@ export function ProposalsPolicyTab({
                     checked={cataloguePaused}
                     onChange={(event) => setCataloguePaused(event.target.checked)}
                   />
-                  <span>目录级暂停（catalogue_paused，仅管理员）</span>
+                  <span>目录级暂停（仅管理员）</span>
                 </label>
               ) : null}
             </div>
@@ -734,6 +703,102 @@ export function ProposalsPolicyTab({
           </dl>
         )}
       </section>
+
+      {/* Proposal Detail Modal */}
+      <Modal
+        open={Boolean(viewingProposal)}
+        onClose={() => setViewingProposal(null)}
+        title={viewingProposal ? `提案详情 · ${viewingProposal.proposal_id}` : '提案详情'}
+        size="lg"
+        footer={
+          <button type="button" className="button button-small button-primary" onClick={() => setViewingProposal(null)}>
+            关闭
+          </button>
+        }
+      >
+        {viewingProposal ? (
+          <div className="stack" data-gap="sm">
+            <div className="cluster" style={{ gap: 8 }}>
+              <button
+                type="button"
+                className="wb-chip wb-chip-button wb-mono"
+                onClick={() => {
+                  const targetId = viewingProposal.target_node_id;
+                  setViewingProposal(null);
+                  onJumpNode(targetId);
+                }}
+              >
+                目标节点 {viewingProposal.target_node_id}
+              </button>
+              <Badge tone="flesh">
+                提案人 {viewingProposal.proposer_member}
+                {viewingProposal.proposer_tier ? ` · ${viewingProposal.proposer_tier}` : null}
+              </Badge>
+              {viewingProposal.glue_check ? (
+                <Badge tone="skin">胶水：{checkLabel(viewingProposal.glue_check)}</Badge>
+              ) : null}
+            </div>
+            {viewingProposal.rationale ? (
+              <p className="wb-proposal-rationale">{viewingProposal.rationale}</p>
+            ) : null}
+            {viewingProposal.keep_children?.length ? (
+              <div className="cluster" style={{ gap: 6 }}>
+                <span className="hint">保留子节点：</span>
+                {viewingProposal.keep_children.map((id) => (
+                  <span key={id} className="wb-chip wb-mono">
+                    {id}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {viewingProposal.shared_child_ids?.length ? (
+              <div className="cluster" style={{ gap: 6 }}>
+                <span className="hint">复用共享子节点：</span>
+                {viewingProposal.shared_child_ids.map((id) => (
+                  <span key={id} className="wb-chip wb-mono">
+                    {id}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {viewingProposal.child_specs?.length ? (
+              <div className="stack" data-gap="sm">
+                <span className="hint">提议拆分的新子节点（{viewingProposal.child_specs.length}）：</span>
+                {viewingProposal.child_specs.map((child) => {
+                  const meta = [
+                    child.difficulty ? difficultyLabel(child.difficulty) : null,
+                    child.min_tier ? `最低 ≥${child.min_tier}` : null,
+                    child.preferred_tier ? `推荐 ${child.preferred_tier}` : null,
+                    child.depends_on?.length ? `依赖 ${child.depends_on.join('、')}` : null,
+                    child.leaf_check ? checkLabel(child.leaf_check) : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <div key={child.node_id} className="stack" data-gap="xs">
+                      <LeanCode
+                        code={child.statement}
+                        title={`${child.node_id}${meta ? ` · ${meta}` : ''}`}
+                        maxHeight={200}
+                        expandable
+                      />
+                      {child.planner_guidance ? (
+                        <p className="hint">指导说明：{child.planner_guidance}</p>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+            {viewingProposal.glue_helpers ? (
+              <LeanCode code={viewingProposal.glue_helpers} title="辅助引理" maxHeight={200} expandable />
+            ) : null}
+            {viewingProposal.glue_proof ? (
+              <LeanCode code={viewingProposal.glue_proof} title="胶水证明" maxHeight={200} expandable />
+            ) : null}
+          </div>
+        ) : null}
+      </Modal>
 
       {/* Proposal Review Modal */}
       <Modal

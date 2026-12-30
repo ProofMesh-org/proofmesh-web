@@ -51,7 +51,15 @@ export function ModelTiersTab() {
   const afterWrite = () => {
     client.clearReadCache();
     refresh();
-    channel.current?.postMessage('refresh');
+    if (typeof BroadcastChannel === 'undefined') return;
+    // Switching tabs can close the listener while the write is in flight.
+    const listener = channel.current;
+    const sender = listener ?? new BroadcastChannel('proofmesh-model-tiers');
+    try {
+      sender.postMessage('refresh');
+    } finally {
+      if (!listener) sender.close();
+    }
   };
   const visible = useMemo(
     () =>

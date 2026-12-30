@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
 
-export type Reply = { status?: number; body?: unknown };
+export type Reply = { status?: number; body?: unknown; headers?: Record<string, string> };
 export type Route = Reply | ((init: RequestInit | undefined) => Reply);
 
 /** Installs a fetch stub that answers by "METHOD path" (or just path for GET). */
@@ -15,7 +15,7 @@ export function mockHost(routes: Record<string, Route>) {
     const reply = typeof route === 'function' ? route(init) : route ?? { status: 404, body: { error: 'not found' } };
     return new Response(reply.status === 204 ? null : JSON.stringify(reply.body ?? {}), {
       status: reply.status ?? 200,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(reply.headers ?? {}) },
     });
   });
   vi.stubGlobal('fetch', fetchMock);

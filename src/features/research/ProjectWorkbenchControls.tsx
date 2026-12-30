@@ -40,6 +40,7 @@ import {
   PARITY_LAB_MANIFEST,
   PARITY_LAB_MANIFEST_VERSION,
 } from './parityLab';
+import { evidenceLabel, researchKindLabel, verificationLabel } from './verification';
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -340,7 +341,7 @@ export function ProjectBenchAndWorkControls({
               </select>
             </div>
             <div className="field">
-              <label className="field-label" htmlFor="work-create-kind">工作类型（kind）</label>
+              <label className="field-label" htmlFor="work-create-kind">工作类型</label>
               <select
                 id="work-create-kind"
                 disabled={creating || !activeBench}
@@ -349,7 +350,7 @@ export function ProjectBenchAndWorkControls({
                 onChange={(event) => setKind(event.target.value)}
               >
                 {kindOptions.map((item) => (
-                  <option key={item} value={item}>{item}</option>
+                  <option key={item} value={item}>{researchKindLabel(item)}</option>
                 ))}
               </select>
             </div>
@@ -759,8 +760,8 @@ export function DeliveryReviewControls({
     <section className="stack project-detail-section" data-gap="sm" aria-label="交付复核操作">
       <h3>规划者复核</h3>
       <p className="hint">
-        人工接受只代表认可该实验记录并允许同项目下游工作引用；不会将 <code>{delivery.evidence_level}</code> /{' '}
-        <code>{delivery.verification_status}</code> 自动升级为已证明。
+        人工接受只代表认可该实验记录并允许同项目下游工作引用；不会将「{evidenceLabel(delivery.evidence_level)}」/「
+        {verificationLabel(delivery.verification_status)}」自动升级为已证明。
       </p>
       {error ? <p role="alert" className="notice">{error}</p> : null}
       {notice ? <p role="status" className="hint">{notice}</p> : null}
@@ -796,7 +797,7 @@ export function DeliveryReviewControls({
           disabled={busyDecision !== null || !acceptanceConfirmed}
           onClick={() => void decide('accepted')}
         >
-          {busyDecision === 'accepted' ? '提交中…' : '通过（accepted）'}
+          {busyDecision === 'accepted' ? '提交中…' : '通过'}
         </button>
         <button
           type="button"
@@ -804,7 +805,7 @@ export function DeliveryReviewControls({
           disabled={busyDecision !== null || !note.trim()}
           onClick={() => void decide('needs_revision')}
         >
-          {busyDecision === 'needs_revision' ? '提交中…' : '退修（needs_revision）'}
+          {busyDecision === 'needs_revision' ? '提交中…' : '退修'}
         </button>
       </div>
     </section>
@@ -834,7 +835,7 @@ function KnowledgeRow({
     <li>
       <div className="cluster project-browser-row-head">
         <strong>{item.title}</strong>
-        <Badge>{item.kind}</Badge>
+        <Badge>{researchKindLabel(item.kind)}</Badge>
       </div>
       <p className="hint">
         条目 ID <code>{item.entry_id}</code> · 创建者 {item.created_by} · {createdLabel}

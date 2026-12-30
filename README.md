@@ -94,6 +94,7 @@ tests/                   Vitest 单元/集成/部署契约测试与 Node mock �
 - **社群**：QQ 群号和链接配置在 `src/config/site.ts` 的 `community` 中。二维码使用内置的 `src/assets/qq-group-qr-standardized.svg`。
 - **GitHub 头像**：部署示例的 `img-src` 允许同源、数据图片、`https://github.com` 和 `https://avatars.githubusercontent.com`。头像加载失败时显示用户名首字母。
 - **品牌**：`src/assets/proofmesh-logo.png` 与 `public/favicon.png` 取自 ProofMesh-org 官方标志。
+- **接入身份**：首页默认安装 Prover，可参与证明、研究、寻找反例和提出拆解建议。在 `/join` 可多选 Prover、Planner、Verifier，命令直接传入角色名。
 - **安装命令**：优先使用 Host 公布的安装器地址（bootstrap `installer_origin`，或 `/api/runtime.client_artifacts_hosted` 时的同源地址），否则回退到当前 API 来源或显式配置的 `VITE_FALLBACK_INSTALLER_ORIGIN`；Host 可通过 bootstrap / runtime 的 `installer_channel` 明确告知 `dev` 或 `stable`（非官方自建 Host 可省略）。DEV 普通安装使用固定的 DEV 分发分支，设备 PAT 安装使用 Host 公布的同源安装器；旧 Host 只有显式配置 `VITE_STAGING_ORIGIN` 才按地址选择 DEV。预发部署从组织 Actions 变量 `PROOFMESH_STAGING_ORIGIN` 注入兼容配置、校验部署目标并传给 Client DEV 打包器；缺失或为空立即停止部署。生产部署从组织 Actions 变量 `PROOFMESH_PRODUCTION_ORIGIN` 注入 `VITE_PRODUCTION_ORIGIN`，旧 Host 未明确渠道时仅该站点选择生产同源 v3 安装器；明确 stable 渠道直接使用 Host 公布的安全同源 v3 地址；生产构建与公开验收共用该地址，缺失或不是合法 HTTPS DNS origin 即停止。独立的生产 Web 手动部署仅使用最近一次联合发布 receipt 的 Client 提交，并核对公开稳定 Client 的实际 archive、manifest 与摘要；尚未完成匹配的联合发布则不上传。独立生产 Web 手动部署须先人工安装新版服务器 receiver（`deploy/proofmesh-prod-web-deploy.sh`，与 Host receiver 同步升级）；工作流通过只读 `stable-parity-v1` 检查旧 receiver 并拒绝上传，新 receiver 按联合发布相同顺序持有全局部署锁及 Web 锁，切换前校验候选 receipt 与当前 Host/assets 发布一致，并对比真实 Client bytes。`safeInstallerOrigin` 仅允许 `https://`（本地回环开发主机 `localhost`、`127.0.0.1`、`[::1]` 允许 `http://`）。
 - **反馈链接与页脚**：页脚仅保留 Host 版本号标示（`ProofMesh · Host v<version>`），不再放置反馈或社群链接；首页「用户反馈」（`SITE.feedbackUrl`）与 `/join` 帮助区的问题反馈链接均为静态 URL，不拼接当前路由、查询串或凭据。
 - **运行时注入**：反向代理可覆盖 `/bootstrap.js`，注入 `window.__PROOFMESH_CONFIG__ = { api_base, bootstrap, project_api }`（`project_api` 可显式指定 `'v4'` 或 `'legacy'`，详见 [`docs/RESEARCH_PROJECT_WORKBENCH.md`](docs/RESEARCH_PROJECT_WORKBENCH.md)）。
@@ -105,7 +106,7 @@ MIT（见 `LICENSE`）。GitHub 图标来自 GitHub Octicons（MIT）。
 
 ### 同域设备安装器
 
-预发与正式部署将固定版本的客户端打包到 Web 发布目录的 `client/v3/`。预发沿用已发布 DEV 版本的 Verifier 镜像编号。菜单 4 的验证节点要求站点已部署 ProofMesh-Verifier 的 `pm-verifier-server`（统一验证服务，同时承载草稿验证与正式 L1 验证；旧的 `pm-draft-server` 与 `deploy/pm-draft.nginx` 已退役）；普通参与者节点默认仅处理非正式草稿，经管理员授权后才承接正式 L1。请先上线支持 GitHub Device Flow 和根安装器跳转的 Engine，再切换静态站。
+预发与正式部署将固定版本的客户端打包到 Web 发布目录的 `client/v3/`。预发沿用已发布 DEV 版本的 Verifier 镜像编号。Verifier 验证节点要求站点已部署 ProofMesh-Verifier 的 `pm-verifier-server`（统一验证服务，同时承载草稿验证与正式 L1 验证；旧的 `pm-draft-server` 与 `deploy/pm-draft.nginx` 已退役）；普通参与者节点默认仅处理非正式草稿，经管理员授权后才承接正式 L1。请先上线支持 GitHub Device Flow 和根安装器跳转的 Engine，再切换静态站。
 
 Web 在安装器按站点改写、清单落盘并通过客户端检查后，运行 `node scripts/hosted_checksums.mjs dist/client/v3`。`install.sh`、`install.ps1` 和 `client-bundle.json` 各生成一份同名 `.sha256`，使用最终文件的原始字节。`client.pyz.sha256` 仍由客户端生成。校验文件均为单行小写十六进制摘要，独立于上游五件套的清单。
 

@@ -101,6 +101,11 @@
   cursor: not-allowed;
 }
 
+.wb-pill[data-empty='true'] {
+  color: var(--subtle);
+  opacity: 0.65;
+}
+
 .wb-pill:enabled:hover {
   color: var(--text);
   border-color: var(--line-strong);
@@ -428,7 +433,7 @@
   border-radius: 999px;
 }
 
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .wb-task-card {
     padding: 18px;
   }
@@ -444,6 +449,7 @@
   /* In a column flex container the title's 260px flex-basis would become height. */
   .wb-task-title {
     flex: none;
+    width: 100%;
   }
 }
 
@@ -480,6 +486,7 @@
 }
 
 .wb-hero-title {
+  width: 100%;
   margin: 0;
   color: var(--text);
   font-size: clamp(20px, 2.6vw, 26px);
@@ -487,6 +494,10 @@
   letter-spacing: -0.02em;
   line-height: 1.3;
   overflow-wrap: anywhere;
+}
+
+.wb-hero-badges {
+  align-content: flex-start;
 }
 
 .wb-hero-progress {
@@ -804,6 +815,38 @@
   background: var(--surface-raised);
   color: var(--text);
   font-family: var(--font-mono);
+  font-size: var(--fs-sm, 13px);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wb-scroll-pre {
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.wb-history-scroll {
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.wb-history-scroll-sm {
+  max-height: 120px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.wb-history-scroll-lg {
+  max-height: 540px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.wb-summary-text {
+  margin: 0;
+  color: var(--text);
   font-size: var(--fs-sm, 13px);
   line-height: 1.6;
   white-space: pre-wrap;

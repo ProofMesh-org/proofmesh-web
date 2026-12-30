@@ -15,6 +15,8 @@ export interface ApiErrorOptions {
   status: number;
   path: string;
   reloadStatus?: string;
+  retryAfterSeconds?: number;
+  retryAfterAt?: number;
   body?: unknown;
 }
 
@@ -22,6 +24,8 @@ export class ApiError extends Error {
   readonly status: number;
   readonly path: string;
   readonly reloadStatus?: string;
+  readonly retryAfterSeconds?: number;
+  readonly retryAfterAt?: number;
   readonly body?: unknown;
 
   constructor(message: string, options: ApiErrorOptions) {
@@ -30,11 +34,18 @@ export class ApiError extends Error {
     this.status = options.status;
     this.path = options.path;
     this.reloadStatus = options.reloadStatus;
+    this.retryAfterSeconds = options.retryAfterSeconds;
+    this.retryAfterAt = options.retryAfterAt;
     this.body = options.body;
   }
 
   get unauthorized(): boolean {
     return this.status === 401 || this.status === 403;
+  }
+
+  /** Host or proxy rejected the request due to rate limiting (HTTP 429). */
+  get rateLimited(): boolean {
+    return this.status === 429;
   }
 
   /** Host is reloading deployment configuration or under maintenance. */
@@ -120,7 +131,7 @@ export class ApiClient {
         this.onUnauthorized?.(response.status, path);
       }
       if (!response.ok) {
-        throw toError(response.status, path, parsed.ok ? parsed.value : {});
+        throw toError(response.status, path, parsed.ok ? parsed.value : {}, response.headers);
       }
       if (!parsed.ok) {
         throw new ApiError(NON_JSON_MESSAGE, { status: response.status, path });
@@ -184,7 +195,7 @@ export class ApiClient {
       this.onUnauthorized?.(response.status, path);
     }
     if (!response.ok) {
-      throw toError(response.status, path, parsed.ok ? parsed.value : {});
+      throw toError(response.status, path, parsed.ok ? parsed.value : {}, response.headers);
     }
     if (!parsed.ok) {
       throw new ApiError(NON_JSON_MESSAGE, { status: response.status, path });
@@ -208,20 +219,79 @@ async function readJson(response: Response): Promise<ParsedBody> {
   }
 }
 
-function toError(status: number, path: string, body: unknown): ApiError {
+interface HeaderReader {
+  get(name: string): string | null;
+}
+
+/** Parse RFC 9110 Retry-After (delta-seconds or HTTP-date), falling back to JSON body `retry_after_seconds`. */
+export function parseRetryAfterSeconds(
+  headers: HeaderReader | undefined,
+  body: unknown,
+  nowMs = Date.now(),
+): number | undefined {
+  const rawHeader = headers?.get('Retry-After') ?? headers?.get('retry-after');
+  if (typeof rawHeader === 'string') {
+    const trimmed = rawHeader.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const seconds = Number(trimmed);
+      if (Number.isFinite(seconds) && seconds >= 0) return seconds;
+    } else if (trimmed) {
+      const parsedMs = Date.parse(trimmed);
+      if (Number.isFinite(parsedMs)) {
+        return Math.max(0, Math.ceil((parsedMs - nowMs) / 1000));
+      }
+    }
+  }
+  const record = (body ?? {}) as Record<string, unknown>;
+  if (typeof record.retry_after_seconds === 'number' && Number.isFinite(record.retry_after_seconds) && record.retry_after_seconds >= 0) {
+    return Math.ceil(record.retry_after_seconds);
+  }
+  return undefined;
+}
+
+function toError(status: number, path: string, body: unknown, headers?: HeaderReader): ApiError {
   const record = (body ?? {}) as Record<string, unknown>;
   const message =
     typeof record.error === 'string' && record.error ? record.error : `HTTP ${status}`;
+  const nowMs = Date.now();
+  const retryAfterSeconds = parseRetryAfterSeconds(headers, body, nowMs);
+  const retryAfterAt = retryAfterSeconds !== undefined ? nowMs + retryAfterSeconds * 1000 : undefined;
   return new ApiError(message, {
     status,
     path,
     reloadStatus: typeof record.reload_status === 'string' ? record.reload_status : undefined,
+    retryAfterSeconds,
+    retryAfterAt,
     body,
   });
 }
 
+export function formatRetryTime(retryAfterAt: number): string {
+  const date = new Date(retryAfterAt);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 /** Message helper used by views: never show "undefined". */
 export function errorMessage(error: unknown): string {
+  if (error instanceof ApiError && error.rateLimited) {
+    const base = error.message && error.message !== 'HTTP 429'
+      ? `请求过于频繁（429：${error.message}）`
+      : '请求过于频繁（429）';
+    if (typeof error.retryAfterAt === 'number' && Number.isFinite(error.retryAfterAt)) {
+      const remaining = Math.max(0, Math.ceil((error.retryAfterAt - Date.now()) / 1000));
+      const at = formatRetryTime(error.retryAfterAt);
+      return remaining > 0
+        ? `${base}，请在 ${remaining} 秒后（${at}）重试`
+        : `${base}，冷却已结束，现在可以重试`;
+    }
+    if (typeof error.retryAfterSeconds === 'number' && Number.isFinite(error.retryAfterSeconds)) {
+      return error.retryAfterSeconds > 0
+        ? `${base}，请在 ${error.retryAfterSeconds} 秒后重试`
+        : `${base}，请稍后重试`;
+    }
+    return `${base}，请稍后重试`;
+  }
   if (error instanceof Error && error.message) return error.message;
   if (typeof error === 'string') return error;
   return '操作失败，请重试';

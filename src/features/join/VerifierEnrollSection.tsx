@@ -41,28 +41,27 @@ export function VerifierEnrollSection({ canInstall, dev = false, githubEnabled }
           <h3 className="step-title"><span className="step-num">2</span>授权并启动</h3>
           <p>
             {canInstall
-              ? '运行上方的一键安装命令，在终端选择 4（Verifier），也可同时选择其他身份。'
+              ? '在上方选择 Verifier，也可同时选择其他身份，然后运行生成的安装命令。'
               : '确认支持后，请使用目标站点的 v3 安装器接入。'}
             {githubEnabled ? '完成 GitHub 设备授权后' : '按安装器提示完成凭据配置后'}，安装器会复用或申请个人 <code className="code-inline">draft_verifier</code> 凭据，
             自动启动参与者容器并等待 Lean 自检。无需手动复制或粘贴令牌。
           </p>
         </li>
         <li className="step-item">
-          <h3 className="step-title"><span className="step-num">3</span>自动更新（默认开启）</h3>
+          <h3 className="step-title"><span className="step-num">3</span>更新方式与技术说明</h3>
           {dev ? (
             <p>
-              当前预发通道仅支持固定镜像版本，不支持启用 Watchtower 自动更新；更新时重新运行上方安装命令即可。
+              当前预发通道仅支持固定镜像版本，更新时重新运行上方安装命令即可。
             </p>
           ) : (
             <p>
-              稳定通道默认启用自动更新（也可显式传入{' '}
-              <code className="code-inline">--auto-upgrade</code> / Windows PowerShell{' '}
-              <code className="code-inline">-AutoUpgrade</code>）。启用后会额外启动受限的 Watchtower 容器并挂载{' '}
-              <code className="code-inline">/var/run/docker.sock</code>，按项目作用域每小时检查{' '}
-              <code className="code-inline">participant-v3</code> 稳定标签并配合 <strong>780s</strong> 优雅排空升级，不会擅自拉起已手动停止的容器。
-              如需使用固定不可变镜像手动升级，可在上方一键接入中关闭开关，或传入{' '}
+              稳定通道默认开启自动更新（可传入{' '}
+              <code className="code-inline">--auto-upgrade</code> /{' '}
+              <code className="code-inline">-AutoUpgrade</code>，或传入{' '}
               <code className="code-inline">--no-auto-upgrade</code> /{' '}
-              <code className="code-inline">-NoAutoUpgrade</code> 移除 Watchtower 并切回固定版本（二者互斥）。
+              <code className="code-inline">-NoAutoUpgrade</code> 切回固定镜像版本）。
+              自动更新实现机制、容器权限说明与排空策略详见{' '}
+              <a href={VERIFIER_GUIDE} target="_blank" rel="noreferrer">独立验证节点文档 ↗</a>。
             </p>
           )}
         </li>

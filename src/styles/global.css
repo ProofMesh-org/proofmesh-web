@@ -1961,6 +1961,11 @@ main:focus {
   box-shadow: none;
 }
 
+.subtab[data-empty='true'] {
+  color: var(--subtle);
+  opacity: 0.68;
+}
+
 .subtab:focus-visible {
   border-radius: 999px;
   outline-offset: -2px;
@@ -2149,6 +2154,34 @@ main:focus {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.pager-size-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pager-size-input {
+  width: 72px;
+  height: 30px;
+  padding: 2px 8px;
+  font-size: var(--fs-sm);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.pager-size-unit {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.table-scroll[data-scroll-y='true'] thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
 }
 
 .pager .button:disabled,
@@ -2557,7 +2590,9 @@ main:focus {
 .lean-code-actions {
   grid-column: 2;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   padding: 6px 8px;
 }

@@ -17,6 +17,7 @@ export const ProofTreeRow = memo(function ProofTreeRow({
 }: ProofTreeRowProps) {
   const { node, depth, visualDepth, overflowDepth } = item;
   const status = nodeStatusMeta(node.status);
+  const preview = statementFirstLine(node.statement || '');
 
   return (
     <li
@@ -74,7 +75,7 @@ export const ProofTreeRow = memo(function ProofTreeRow({
             ) : null}
             {item.hasFailures ? <Badge tone="muted">有失败记录</Badge> : null}
           </div>
-          <p className="wb-tree-preview wb-mono">{statementFirstLine(node.statement || '')}</p>
+          {preview ? <p className="wb-tree-preview wb-mono">{preview}</p> : null}
           {path ? <span className="wb-tree-meta wb-node-path">{path}</span> : null}
           {node.status !== 'VERIFYING' && (node.claimed_by || node.planner_guidance) ? (
             <div className="wb-tree-foot">

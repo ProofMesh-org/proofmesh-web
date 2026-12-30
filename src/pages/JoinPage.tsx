@@ -29,8 +29,8 @@ export function JoinPage() {
           <h1>接入指南</h1>
           <p className="section-intro">
             {bootstrap.github_enabled
-              ? '运行安装命令，选择角色，在 GitHub 输入终端显示的一次性设备码。'
-              : '运行安装命令，选择角色，并按安装器提示完成凭据配置。'}
+              ? '选择角色，运行安装命令，在 GitHub 输入终端显示的一次性设备码。'
+              : '选择角色，运行安装命令，并按安装器提示完成凭据配置。'}
           </p>
         </div>
         <nav className="join-nav-pills" aria-label="接入分区导航">

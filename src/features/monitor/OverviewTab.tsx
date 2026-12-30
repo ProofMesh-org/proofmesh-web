@@ -374,18 +374,23 @@ function ProverMembersSection({ members }: { members: LiveProverMember[] }) {
                 ['working', PROVER_STATE_META.working.label, workingCount],
                 ['connected', PROVER_STATE_META.connected.label, connectedCount],
               ] as const
-            ).map(([key, label, count]) => (
-              <button
-                key={key}
-                type="button"
-                className="filter-pill"
-                aria-pressed={activeFilter === key}
-                onClick={() => setFilter(key)}
-              >
-                <span>{label}</span>
-                <span className="filter-pill-count">{formatInteger(count)}</span>
-              </button>
-            ))}
+            ).map(([key, label, count]) => {
+              const isEmpty = key !== 'all' && count === 0 && activeFilter !== key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className="filter-pill"
+                  data-empty={isEmpty ? 'true' : undefined}
+                  title={isEmpty ? `当前暂无「${label}」Prover` : undefined}
+                  aria-pressed={activeFilter === key}
+                  onClick={() => setFilter(key)}
+                >
+                  <span>{label}</span>
+                  <span className="filter-pill-count">{formatInteger(count)}</span>
+                </button>
+              );
+            })}
           </div>
         ) : null}
       </div>
@@ -395,7 +400,7 @@ function ProverMembersSection({ members }: { members: LiveProverMember[] }) {
         rowKey={(row) => row.member}
         label="在线 Prover 成员列表"
         filterKey={activeFilter}
-        pageSize={members.length > 10 ? 10 : 0}
+        pageSize={10}
         empty={emptyMessage}
       />
     </section>

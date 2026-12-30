@@ -590,4 +590,80 @@ describe('account page', () => {
     expect(await within(patSection).findByText('请至少保留一个令牌角色。')).toBeInTheDocument();
     expect(calls.some((call) => call.method === 'POST' && call.path === '/api/me/tokens')).toBe(false);
   });
+
+  it('bounds long PAT/agent/work lists with scroll containers, keeps muted 0-count work entries, orders active PATs first, and confirms stop-all (#291)', async () => {
+    const pats: MemberPatRecord[] = [
+      {
+        token_id: 'pat_revoked_first',
+        token_hint: 'pmt_rv…0001',
+        label: '历史旧令牌',
+        member_id: 'octo',
+        role: 'prover',
+        roles: ['prover'],
+        created_at: 1796000000,
+        expires_at: null,
+        revoked_at: 1796100000,
+        last_used_at: null,
+        active: false,
+      },
+      {
+        token_id: 'pat_active_second',
+        token_hint: 'pmt_ac…0002',
+        label: '当前主力令牌',
+        member_id: 'octo',
+        role: 'prover',
+        roles: ['prover'],
+        created_at: 1796200000,
+        expires_at: null,
+        revoked_at: null,
+        last_used_at: 1797000000,
+        active: true,
+      },
+    ];
+    const { calls } = mockHost({
+      ...signedInBootstrap,
+      'POST /auth/github/account': {
+        body: sampleAccount({
+          work: { solved: { total: 0, nodes: [] }, active: { total: 0, nodes: [] } },
+        }),
+      },
+      '/api/me/agents?activity=1': { body: sampleAgents() },
+      'GET /api/me/tokens': { body: pats },
+      'POST /api/me/agents': { body: sampleAgents({ desired_count: 0 }) },
+    });
+
+    renderAt('/account');
+    // 0-count participating nodes stay visible and muted with clear explanation.
+    const workSection = await screen.findByLabelText('参与节点');
+    expect(within(workSection).getByText(/暂无进行中的证明节点/)).toBeVisible();
+    expect(within(workSection).getByText(/暂无已解决的证明节点/)).toBeVisible();
+    expect(workSection.querySelectorAll('[data-empty="true"]')).toHaveLength(2);
+
+    // PAT table is scroll-bounded, has numeric page-size input, and sorts active PAT before revoked PAT.
+    const patRegion = await screen.findByRole('region', { name: '个人访问令牌列表' });
+    await within(patRegion).findByText('pmt_ac…0002');
+    expect(patRegion).toHaveAttribute('data-scroll-y', 'true');
+    const patRows = within(patRegion).getAllByRole('row').slice(1);
+    expect(patRows[0].textContent).toContain('pmt_ac…0002');
+    expect(patRows[1].textContent).toContain('pmt_rv…0001');
+
+    // Agents table is scroll-bounded, and "全部停止" uses danger styling + confirmation dialog.
+    const agentsRegion = await screen.findByRole('region', { name: '在线 Prover 节点列表' });
+    expect(agentsRegion).toHaveAttribute('data-scroll-y', 'true');
+    const stopAllBtn = screen.getByRole('button', { name: '全部停止' });
+    expect(stopAllBtn).toHaveClass('button-danger');
+    fireEvent.click(stopAllBtn);
+    const stopDialog = await screen.findByRole('dialog');
+    fireEvent.click(within(stopDialog).getByRole('button', { name: '确认全部停止' }));
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'POST' &&
+            call.path === '/api/me/agents' &&
+            (call.body as { count?: number }).count === 0,
+        ),
+      ).toBe(true);
+    });
+  });
 });

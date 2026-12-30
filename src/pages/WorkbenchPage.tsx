@@ -97,13 +97,13 @@ export function WorkbenchPage() {
   const navigate = useNavigate();
   const session = useSessionAccess();
 
-  const showVerification = hasVerifierPool(session.bootstrap);
   const hasMcp = hasMcpCapability(session.bootstrap);
+  const showDraft = hasVerifierPool(session.bootstrap) || (hasMcp && session.bootstrap.remote_verifier === true);
   const selectedTab = parseWorkbenchTab(searchParams.get('tab'));
   const { verifierOnly, canCreateTask } = session;
   const canLoadWorkbench =
     session.bootstrapReady && session.canOpenWorkbench && session.rolesReady && !verifierOnly;
-  const canVerifyDraft = showVerification && hasMcp && session.connected && session.rolesReady && !verifierOnly;
+  const canVerifyDraft = showDraft && hasMcp && session.connected && session.rolesReady && !verifierOnly;
 
   const [createOpen, setCreateOpen] = useState(false);
   const editorKey = JSON.stringify([taskId, session.memberId, session.authEpoch]);
@@ -116,7 +116,7 @@ export function WorkbenchPage() {
       return next;
     }, { replace });
   }, [setSearchParams]);
-  const hiddenTab = selectedTab === 'draft' && !showVerification;
+  const hiddenTab = selectedTab === 'draft' && !showDraft;
   const activeTab = hiddenTab ? 'tree' : selectedTab;
   useEffect(() => {
     setVisitedTabs(new Set());
@@ -130,10 +130,13 @@ export function WorkbenchPage() {
 
   const needsNodes = activeTab === 'notes' || activeTab === 'proposals' || activeTab === 'draft';
   const {
-    tasksQuery, taskQuery, waitingForNodes, nodeListError, showDirectory, openSwitcher, treeRevision, refreshOverview,
+    tasksQuery, taskQuery, waitingForNodes, nodeListError, showDirectory, openSwitcher, treeRevision, refreshOverview, observeNodeDetail,
   } = useWorkbenchReads(taskId, canLoadWorkbench, needsNodes);
   const tasks: TaskListItem[] = tasksQuery.data ?? [];
   const task = taskQuery.data?.task_id === taskId ? taskQuery.data : null;
+  // Anchor the Host clock when the task arrives, even if the draft tab opens much later.
+  const serverTime = task?.server_time;
+  const clockOffsetMs = useMemo(() => serverTime == null ? 0 : serverTime * 1000 - Date.now(), [serverTime]);
   const policySaveSequenceRef = useRef(0);
   const latestPolicySaveRef = useRef<PolicySaveToken | null>(null);
 
@@ -275,7 +278,7 @@ export function WorkbenchPage() {
     { id: 'proposals', label: '提案与策略', count: pendingProposals?.length },
     { id: 'verifications', label: '任务贡献' },
   ];
-  if (showVerification) subTabs.push({ id: 'draft', label: '草稿验证' });
+  if (showDraft) subTabs.push({ id: 'draft', label: '草稿验证' });
 
   /* Wait for bootstrap before showing auth gate to avoid flashing (#66). */
   if (!session.bootstrapReady) {
@@ -453,10 +456,11 @@ export function WorkbenchPage() {
                       </ErrorBoundary>
                     </div>
                   )}
-                  {showVerification && (activeTab === 'draft' || visitedTabs.has('draft')) && (
+                  {showDraft && (activeTab === 'draft' || visitedTabs.has('draft')) && (
                     <div hidden={activeTab !== 'draft'}>
                       <ErrorBoundary key={editorKey} label="草稿验证">
                         <DraftVerifyTab
+                          clockOffsetMs={clockOffsetMs}
                           task={task}
                           initialNodeId={selectedNodeId}
                           onNodeChange={selectNode}
@@ -478,6 +482,7 @@ export function WorkbenchPage() {
                         canVerifyDraft={canVerifyDraft}
                         isPlannerNonOwner={isPlannerNonOwner}
                         onOpenDraft={openDraftForNode}
+                        onObserveNodeDetail={observeNodeDetail}
                         onMutated={refreshAll}
                       />
                     )}
@@ -553,8 +558,11 @@ function WorkbenchPanel({ waiting, error, retry, children }: {
 }
 
 function TaskHeroCard({ task }: { task: TaskDetail & { tree?: TreeOverview } }) {
-  const verifying = task.tree ? task.tree.counts.VERIFYING :
-    (task.nodes?.filter(node => node.status === 'VERIFYING').length || undefined);
+  const verifying = task.tree
+    ? task.tree.counts.VERIFYING
+    : typeof task.verifying_nodes === 'number'
+      ? task.verifying_nodes
+      : (task.nodes?.filter(node => node.status === 'VERIFYING').length || undefined);
   const status = taskStatusMeta(task.status);
   const progress = taskProgress(task);
   const counts = taskNodeCounts(task);
@@ -564,17 +572,15 @@ function TaskHeroCard({ task }: { task: TaskDetail & { tree?: TreeOverview } }) 
   return (
     <section className="card wb-hero-card" aria-label="任务概览">
       <div className="stack" data-gap="sm">
+        <h1 className="wb-hero-title">{task.module_name}</h1>
         <div className="wb-hero-top">
-          <div className="stack" data-gap="sm">
-            <div className="cluster" style={{ gap: 8 }}>
-              <span className="wb-mono wb-task-id">{task.task_id}</span>
-              <CopyButton text={task.task_id} label="任务 ID" />
-              <Badge tone={status.tone}>{status.label}</Badge>
-              {task.catalogue_paused ? <Badge tone="pit">目录暂停</Badge> : null}
-              {dispatchOff ? <Badge tone="muted">已停派</Badge> : null}
-              <Badge tone="muted">优先级 {task.priority}</Badge>
-            </div>
-            <h1 className="wb-hero-title">{task.module_name}</h1>
+          <div className="cluster wb-hero-badges" style={{ gap: 8 }}>
+            <span className="wb-mono wb-task-id">{task.task_id}</span>
+            <CopyButton text={task.task_id} label="任务 ID" />
+            <Badge tone={status.tone}>{status.label}</Badge>
+            {task.catalogue_paused ? <Badge tone="pit">目录暂停</Badge> : null}
+            {dispatchOff ? <Badge tone="muted">已停派</Badge> : null}
+            <Badge tone="muted">优先级 {task.priority}</Badge>
           </div>
 
           <div className="wb-hero-progress">

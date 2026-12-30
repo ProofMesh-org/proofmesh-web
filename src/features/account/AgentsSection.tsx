@@ -7,7 +7,13 @@ import { formatInteger } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import { Badge, DataTable, useConfirm, useToast, type DataColumn } from '@/components/ui';
-import { agentStatusMeta, formatTimestamp, isFiniteNumber } from './format';
+import {
+  agentStatusMeta,
+  formatTimestamp,
+  isFiniteNumber,
+  normalizeAgentQuotaSummary,
+  verifyingQuotaMeta,
+} from './format';
 
 export interface AgentsSectionProps {
   /** Cache-busting key reflecting current member/session identity. */
@@ -90,6 +96,18 @@ export function AgentsSection({ identityKey }: AgentsSectionProps) {
       return;
     }
     void applyDesiredCount(parsedDraft);
+  };
+
+  const stopAllSlots = async () => {
+    const ok = await confirm({
+      title: '停用全部并行 Prover 槽位',
+      body: `确认将期望并行数设为 0 并停止全部 ${report?.desired_count ?? 0} 个槽位？所有在线 Prover 实例将停止领取新节点，当前活跃租约会按规则释放或结束。`,
+      confirmLabel: '确认全部停止',
+      cancelLabel: '取消',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    await applyDesiredCount(0);
   };
 
   const stopSlot = useCallback(
@@ -241,6 +259,8 @@ export function AgentsSection({ identityKey }: AgentsSectionProps) {
         : null
     : null;
 
+  const quota = useMemo(() => (report ? normalizeAgentQuotaSummary(report) : null), [report]);
+
   const stepBy = (delta: number) => {
     const base = Number.isInteger(parsedDraft) ? parsedDraft : (report?.desired_count ?? 0);
     const next = Math.min(maxInstances, Math.max(0, base + delta));
@@ -299,7 +319,7 @@ export function AgentsSection({ identityKey }: AgentsSectionProps) {
             </p>
           ) : null}
 
-          <dl className="stats">
+          <dl className="stats account-agents-stats">
             <div className="stat">
               <dt>在线节点</dt>
               <dd>
@@ -314,14 +334,49 @@ export function AgentsSection({ identityKey }: AgentsSectionProps) {
                 </span>
               </dd>
             </div>
-            <div className="stat">
-              <dt>活跃租约</dt>
-              <dd>
-                <span className="stat-value">
-                  {`${formatInteger(report.active_leases)} / ${formatInteger(report.lease_limit)}`}
-                </span>
-              </dd>
-            </div>
+            {quota?.supportsVerifyingSplit ? (
+              <>
+                <div className="stat">
+                  <dt>解题中</dt>
+                  <dd>
+                    <span className="stat-value">{formatInteger(quota.solvingCount)}</span>
+                  </dd>
+                </div>
+                <div className="stat">
+                  <dt>验证中</dt>
+                  <dd>
+                    <span className="stat-value">{formatInteger(quota.verifyingCount)}</span>
+                  </dd>
+                </div>
+                <div className="stat">
+                  <dt>可用名额</dt>
+                  <dd>
+                    <span className="stat-value">
+                      {`${formatInteger(quota.remainingLeases)} / ${formatInteger(quota.leaseLimit)}`}
+                    </span>
+                  </dd>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="stat">
+                  <dt>活跃租约</dt>
+                  <dd>
+                    <span className="stat-value">
+                      {`${formatInteger(quota?.activeLeases)} / ${formatInteger(quota?.leaseLimit)}`}
+                    </span>
+                  </dd>
+                </div>
+                <div className="stat">
+                  <dt>可用名额</dt>
+                  <dd>
+                    <span className="stat-value">
+                      {`${formatInteger(quota?.remainingLeases)} / ${formatInteger(quota?.leaseLimit)}`}
+                    </span>
+                  </dd>
+                </div>
+              </>
+            )}
             <div className="stat">
               <dt>近一小时解决</dt>
               <dd>
@@ -329,6 +384,37 @@ export function AgentsSection({ identityKey }: AgentsSectionProps) {
               </dd>
             </div>
           </dl>
+
+          {quota && quota.verifying.length > 0 ? (
+            <div className="account-verifying" aria-label="验证中节点">
+              <div className="account-subhead">
+                <h3>验证中节点</h3>
+                <span className="account-verifying-summary">
+                  {`占名额 ${formatInteger(quota.verifyingOccupiedCount)} · 已归还 ${formatInteger(quota.verifyingReleasedCount)}`}
+                </span>
+              </div>
+              <ul className="account-verifying-list" tabIndex={0} aria-label="验证中节点列表">
+                {quota.verifying.map((entry, idx) => {
+                  const meta = verifyingQuotaMeta(entry.quota_occupied);
+                  const nodeLabel = entry.task_id ? `${entry.task_id} / ${entry.node_id}` : entry.node_id;
+                  return (
+                    <li
+                      key={`${entry.task_id ?? ''}:${entry.node_id}:${entry.claimed_by ?? ''}:${idx}`}
+                      className="account-verifying-row"
+                    >
+                      <div className="account-verifying-node">
+                        <span className="account-verifying-id">{nodeLabel}</span>
+                        {entry.claimed_by ? (
+                          <span className="account-verifying-agent">{entry.claimed_by}</span>
+                        ) : null}
+                      </div>
+                      <Badge tone={meta.tone}>{meta.label}</Badge>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ) : null}
 
           <form className="account-agents-control" onSubmit={onCountSubmit}>
             <div className="account-agents-control-copy">
@@ -397,9 +483,9 @@ export function AgentsSection({ identityKey }: AgentsSectionProps) {
               {report.desired_count > 0 ? (
                 <button
                   type="button"
-                  className="button button-small button-quiet"
+                  className="button button-small button-danger"
                   disabled={submittingCount}
-                  onClick={() => void applyDesiredCount(0)}
+                  onClick={() => void stopAllSlots()}
                 >
                   全部停止
                 </button>
@@ -412,7 +498,8 @@ export function AgentsSection({ identityKey }: AgentsSectionProps) {
             columns={columns}
             rowKey={(row) => `${row.slot}:${row.agent_id}`}
             label="在线 Prover 节点列表"
-            pageSize={report.agents.length > 10 ? 10 : 0}
+            pageSize={10}
+            maxHeight="360px"
             empty="暂无 Prover 节点槽位，可先调整上方并行数量或连接客户端。"
           />
         </>

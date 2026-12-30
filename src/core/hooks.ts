@@ -8,6 +8,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ApiError, formatRetryTime } from '@/api/client';
 
 export interface QueryState<T> {
   data: T | null;
@@ -89,6 +90,27 @@ export function useQuery<T>({
     let controller: AbortController | null = null;
     let disposed = false;
     let staleAbortRetries = 0;
+    let retryBlockedUntil = 0;
+    let retryTimer: number | undefined;
+
+    const clearRetryTimer = () => {
+      if (retryTimer !== undefined) {
+        window.clearTimeout(retryTimer);
+        retryTimer = undefined;
+      }
+    };
+
+    const schedulePostCooldownPoll = () => {
+      clearRetryTimer();
+      if (!interval || interval <= 0 || retryBlockedUntil <= Date.now()) return;
+      const delayMs = Math.max(0, retryBlockedUntil - Date.now());
+      retryTimer = window.setTimeout(() => {
+        retryTimer = undefined;
+        if (disposed || document.hidden || keyRef.current !== requestKey) return;
+        if (Date.now() < retryBlockedUntil) return;
+        void load(false);
+      }, delayMs);
+    };
 
     const load = async (supersede = true, isStaleRetry = false) => {
       // A timer-driven poll must not abort the request it is replacing just
@@ -110,6 +132,8 @@ export function useQuery<T>({
         // A fetcher can still settle after cancellation if it ignores the signal.
         if (disposed || signal.aborted || keyRef.current !== requestKey) return;
         staleAbortRetries = 0;
+        retryBlockedUntil = 0;
+        clearRetryTimer();
         setState((prev) =>
           prev.key === requestKey
             ? { key: requestKey, data, error: null, loading: false, updatedAt: performance.now() }
@@ -130,6 +154,16 @@ export function useQuery<T>({
           }
         } else {
           staleAbortRetries = 0;
+          if (
+            error instanceof ApiError &&
+            error.rateLimited &&
+            typeof error.retryAfterAt === 'number' &&
+            Number.isFinite(error.retryAfterAt) &&
+            error.retryAfterAt > Date.now()
+          ) {
+            retryBlockedUntil = Math.max(retryBlockedUntil, error.retryAfterAt);
+            schedulePostCooldownPoll();
+          }
           setState((prev) =>
             prev.key === requestKey
               ? {
@@ -152,12 +186,17 @@ export function useQuery<T>({
     let timer: number | undefined;
     if (interval && interval > 0) {
       timer = window.setInterval(() => {
-        if (document.hidden) return;
+        if (document.hidden || Date.now() < retryBlockedUntil) return;
         void load(false);
       }, interval);
     }
     const onVisible = () => {
-      if (!document.hidden) void load();
+      if (document.hidden) return;
+      if (Date.now() < retryBlockedUntil) {
+        schedulePostCooldownPoll();
+        return;
+      }
+      void load();
     };
     document.addEventListener('visibilitychange', onVisible);
 
@@ -165,6 +204,7 @@ export function useQuery<T>({
       disposed = true;
       controller?.abort();
       controller = null;
+      clearRetryTimer();
       if (timer) window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
@@ -196,5 +236,49 @@ export function useQuery<T>({
     updatedAt: visible.updatedAt,
     refresh,
     mutate,
+  };
+}
+
+export interface RetryCountdown {
+  blocked: boolean;
+  remainingSeconds: number;
+  retryAtText: string | null;
+}
+
+/** Tracks an active HTTP 429 Retry-After window without creating timers for normal errors. */
+export function useRetryCountdown(error: unknown): RetryCountdown {
+  const retryAfterAt =
+    error instanceof ApiError &&
+    error.rateLimited &&
+    typeof error.retryAfterAt === 'number' &&
+    Number.isFinite(error.retryAfterAt)
+      ? error.retryAfterAt
+      : null;
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (retryAfterAt === null) return;
+    const current = Date.now();
+    setNowMs(current);
+    if (retryAfterAt <= current) return;
+    const timer = window.setInterval(() => {
+      const tick = Date.now();
+      setNowMs(tick);
+      if (tick >= retryAfterAt) {
+        window.clearInterval(timer);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [retryAfterAt]);
+
+  if (retryAfterAt === null) {
+    return { blocked: false, remainingSeconds: 0, retryAtText: null };
+  }
+  const remainingSeconds = Math.max(0, Math.ceil((retryAfterAt - nowMs) / 1000));
+  return {
+    blocked: remainingSeconds > 0,
+    remainingSeconds,
+    retryAtText: formatRetryTime(retryAfterAt),
   };
 }

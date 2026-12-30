@@ -28,6 +28,12 @@ export interface DataTableProps<Row> {
   /** Rows per page; 0 disables paging. */
   pageSize?: number;
   pageSizes?: number[];
+  /** Inclusive lower bound for custom page-size input (default 1). */
+  minPageSize?: number;
+  /** Inclusive upper bound for custom page-size input (default 200). */
+  maxPageSize?: number;
+  /** Optional vertical scroll cap for long tables (e.g. "360px"). */
+  maxHeight?: string;
   empty?: ReactNode;
   loading?: boolean;
   onRowClick?: (row: Row) => void;
@@ -36,7 +42,10 @@ export interface DataTableProps<Row> {
 
 type SortState = { key: string; dir: 'asc' | 'desc' } | null;
 
+const DEFAULT_PAGE_SIZE = 10;
 const DEFAULT_PAGE_SIZES = [10, 20, 50, 100];
+const DEFAULT_MIN_PAGE_SIZE = 1;
+const DEFAULT_MAX_PAGE_SIZE = 200;
 const SKELETON_ROWS = 4;
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 
@@ -52,7 +61,7 @@ export interface Pagination {
 }
 
 /** Client-side paging state; the page is clamped whenever `total` shrinks. */
-export function usePagination(total: number, initialPageSize = 20): Pagination {
+export function usePagination(total: number, initialPageSize = DEFAULT_PAGE_SIZE): Pagination {
   const [rawPage, setRawPage] = useState(1);
   const [pageSize, setSize] = useState(initialPageSize);
   const pageCount = pageSize > 0 ? Math.max(1, Math.ceil(total / pageSize)) : 1;
@@ -70,6 +79,7 @@ export function usePagination(total: number, initialPageSize = 20): Pagination {
     end,
     setPage: (next) => setRawPage(Math.min(Math.max(1, next), pageCount)),
     setPageSize: (size) => {
+      if (!Number.isInteger(size) || size < 1) return;
       setSize(size);
       setRawPage(1);
     },
@@ -82,14 +92,56 @@ export interface PagerProps {
   total: number;
   pageSize: number;
   pageSizes?: number[];
+  minPageSize?: number;
+  maxPageSize?: number;
   onPage: (page: number) => void;
   onPageSize?: (size: number) => void;
 }
 
-/** Previous / next pager with a page-size picker. */
-export function Pager({ page, pageCount, total, pageSize, pageSizes = DEFAULT_PAGE_SIZES, onPage, onPageSize }: PagerProps) {
+/** Previous / next pager with a numeric page-size input (accepts any valid size in range). */
+export function Pager({
+  page,
+  pageCount,
+  total,
+  pageSize,
+  pageSizes = DEFAULT_PAGE_SIZES,
+  minPageSize = DEFAULT_MIN_PAGE_SIZE,
+  maxPageSize = DEFAULT_MAX_PAGE_SIZE,
+  onPage,
+  onPageSize,
+}: PagerProps) {
   const sizeId = useId();
-  const sizes = pageSizes.includes(pageSize) ? pageSizes : [...pageSizes, pageSize].sort((a, b) => a - b);
+  const listId = useId();
+  const [draftSize, setDraftSize] = useState(() => String(pageSize));
+  useEffect(() => {
+    setDraftSize(String(pageSize));
+  }, [pageSize]);
+
+  const presets = useMemo(
+    () =>
+      [...new Set([...pageSizes, pageSize])]
+        .filter((size) => Number.isInteger(size) && size >= minPageSize && size <= maxPageSize)
+        .sort((a, b) => a - b),
+    [pageSizes, pageSize, minPageSize, maxPageSize],
+  );
+
+  const commitDraftSize = () => {
+    if (!onPageSize) return;
+    const raw = draftSize.trim();
+    if (!raw) {
+      setDraftSize(String(pageSize));
+      return;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) {
+      setDraftSize(String(pageSize));
+      return;
+    }
+    const clamped = Math.min(maxPageSize, Math.max(minPageSize, Math.round(parsed)));
+    setDraftSize(String(clamped));
+    if (clamped !== pageSize) onPageSize(clamped);
+  };
+
   return (
     <nav className="pager" aria-label="分页">
       <span className="pager-status" aria-live="polite">
@@ -97,23 +149,49 @@ export function Pager({ page, pageCount, total, pageSize, pageSizes = DEFAULT_PA
       </span>
       <div className="pager-controls">
         {onPageSize ? (
-          <>
+          <span className="pager-size-wrap">
             <label className="sr-only" htmlFor={sizeId}>
               每页条数
             </label>
-            <select
+            <input
               id={sizeId}
-              className="select select-small"
-              value={pageSize}
-              onChange={(event) => onPageSize(Number(event.target.value))}
-            >
-              {sizes.map((size) => (
-                <option key={size} value={size}>
-                  {size} 条/页
-                </option>
+              type="number"
+              inputMode="numeric"
+              min={minPageSize}
+              max={maxPageSize}
+              step={1}
+              list={listId}
+              className="input pager-size-input"
+              value={draftSize}
+              aria-label="每页条数"
+              title={`输入 ${minPageSize} 至 ${maxPageSize} 之间的每页条数`}
+              onChange={(event) => {
+                const next = event.target.value;
+                setDraftSize(next);
+                if (/^\d+$/.test(next.trim())) {
+                  const parsed = Number(next.trim());
+                  if (Number.isInteger(parsed) && parsed >= minPageSize && parsed <= maxPageSize && parsed !== pageSize) {
+                    onPageSize(parsed);
+                  }
+                }
+              }}
+              onBlur={commitDraftSize}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  commitDraftSize();
+                }
+              }}
+            />
+            <datalist id={listId}>
+              {presets.map((size) => (
+                <option key={size} value={size} />
               ))}
-            </select>
-          </>
+            </datalist>
+            <span className="pager-size-unit" aria-hidden="true">
+              条/页
+            </span>
+          </span>
         ) : null}
         <button type="button" className="button button-small button-quiet" disabled={page <= 1} onClick={() => onPage(page - 1)}>
           上一页
@@ -175,8 +253,11 @@ export function DataTable<Row>({
   searchable = false,
   searchText,
   searchPlaceholder = '搜索',
-  pageSize = 20,
+  pageSize = DEFAULT_PAGE_SIZE,
   pageSizes = DEFAULT_PAGE_SIZES,
+  minPageSize = DEFAULT_MIN_PAGE_SIZE,
+  maxPageSize = DEFAULT_MAX_PAGE_SIZE,
+  maxHeight,
   empty,
   loading = false,
   onRowClick,
@@ -248,7 +329,14 @@ export function DataTable<Row>({
           {toolbar ? <div className="data-table-actions">{toolbar}</div> : null}
         </div>
       ) : null}
-      <div className="table-scroll" role="region" aria-label={regionLabel} tabIndex={0}>
+      <div
+        className="table-scroll"
+        role="region"
+        aria-label={regionLabel}
+        tabIndex={0}
+        data-scroll-y={maxHeight ? 'true' : undefined}
+        style={maxHeight ? { maxHeight, overflowY: 'auto' } : undefined}
+      >
         <table className="data-table" aria-busy={loading || undefined}>
           {caption ? <caption>{caption}</caption> : null}
           <thead>
@@ -323,6 +411,8 @@ export function DataTable<Row>({
           total={sorted.length}
           pageSize={pager.pageSize}
           pageSizes={pageSizes}
+          minPageSize={minPageSize}
+          maxPageSize={maxPageSize}
           onPage={pager.setPage}
           onPageSize={pager.setPageSize}
         />

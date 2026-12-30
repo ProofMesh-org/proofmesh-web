@@ -102,6 +102,14 @@ export function PersonalTokensSection({
   }, [autoFocusSection]);
 
   const tokens = tokensQuery.data ?? [];
+  const orderedTokens = useMemo(
+    () =>
+      tokens
+        .map((token, index) => ({ token, index }))
+        .sort((a, b) => Number(b.token.active) - Number(a.token.active) || a.index - b.index)
+        .map(({ token }) => token),
+    [tokens],
+  );
   const activeCount = useMemo(() => tokens.filter((item) => item.active).length, [tokens]);
 
   const toggleRole = (role: string) => {
@@ -468,12 +476,13 @@ export function PersonalTokensSection({
             </div>
           ) : (
             <DataTable
-              rows={tokens}
+              rows={orderedTokens}
               columns={columns}
               rowKey={(row) => row.token_id}
               label="个人访问令牌列表"
               loading={tokensQuery.loading && !tokensQuery.data}
-              pageSize={tokens.length > 10 ? 10 : 0}
+              pageSize={10}
+              maxHeight="360px"
               empty="暂无个人访问令牌。可在上方表单签发 pmt_ 令牌供客户端或脚本接入。"
             />
           )}

@@ -243,18 +243,24 @@ export function TasksTab({
             empty={statusFilter === 'ALL' ? '暂无任务' : '当前筛选状态下暂无任务'}
             toolbar={
               <div className="filter-pills" role="group" aria-label="按状态筛选任务">
-                {STATUS_FILTERS.map((filter) => (
-                  <button
-                    key={filter.id}
-                    type="button"
-                    className="filter-pill"
-                    aria-pressed={statusFilter === filter.id}
-                    onClick={() => setStatusFilter(filter.id)}
-                  >
-                    <span>{filter.label}</span>
-                    <span className="filter-pill-count">{formatInteger(filterCounts[filter.id])}</span>
-                  </button>
-                ))}
+                {STATUS_FILTERS.map((filter) => {
+                  const count = filterCounts[filter.id];
+                  const isEmpty = filter.id !== 'ALL' && count === 0 && statusFilter !== filter.id;
+                  return (
+                    <button
+                      key={filter.id}
+                      type="button"
+                      className="filter-pill"
+                      data-empty={isEmpty ? 'true' : undefined}
+                      title={isEmpty ? `当前暂无「${filter.label}」任务` : undefined}
+                      aria-pressed={statusFilter === filter.id}
+                      onClick={() => setStatusFilter(filter.id)}
+                    >
+                      <span>{filter.label}</span>
+                      <span className="filter-pill-count">{formatInteger(count)}</span>
+                    </button>
+                  );
+                })}
               </div>
             }
           />
@@ -264,24 +270,85 @@ export function TasksTab({
   );
 }
 
+const STANDARD_READY_TAGS = new Set([
+  'ready',
+  'solvable',
+  'imports_ready',
+  'signature_index_ready',
+  'dependencies_ready',
+  'environment_ready',
+]);
+
 function SolvabilityBadges({ row }: { row: MonitorTaskRow }) {
   const tags = row.solvability_tags?.length ? row.solvability_tags : (row.solvability?.tags ?? []);
   const hasReplan = typeof row.needs_replan_nodes === 'number' && row.needs_replan_nodes > 0;
-  const ready = row.solvability?.ready;
+  const solvability = row.solvability;
+  const ready = solvability?.ready;
 
   if (!tags.length && !hasReplan && ready === undefined) {
     return <span className="muted">—</span>;
   }
 
+  const isNoOpenNodesTerminal =
+    tags.length > 0 &&
+    tags.every((tag) => tag === 'no_open_nodes') &&
+    !(solvability?.missing_modules?.length) &&
+    !(solvability?.missing_signature_indexes?.length) &&
+    !(solvability?.blockers?.length);
+
+  const reasons: string[] = [];
+  if (!isNoOpenNodesTerminal) {
+    if (solvability?.dependencies_ready === false) reasons.push('前置依赖尚未就绪');
+    if (solvability?.environment_ready === false) reasons.push('导入或验证环境未就绪');
+    if (solvability?.signature_index_ready === false) reasons.push('签名索引未就绪');
+    if (solvability?.missing_modules?.length) reasons.push(`缺失模块：${solvability.missing_modules.join(', ')}`);
+    if (solvability?.missing_signature_indexes?.length) {
+      reasons.push(`缺失签名索引：${solvability.missing_signature_indexes.join(', ')}`);
+    }
+    for (const blocker of solvability?.blockers ?? []) {
+      const trimmed = blocker.trim();
+      if (trimmed && !reasons.includes(trimmed)) reasons.push(trimmed);
+    }
+  }
+  const anomalyTags = isNoOpenNodesTerminal
+    ? []
+    : tags.filter((tag) => tag !== 'no_open_nodes' && !STANDARD_READY_TAGS.has(tag));
+  const hasAnomaly = !isNoOpenNodesTerminal && (reasons.length > 0 || anomalyTags.length > 0 || ready === false);
+
   return (
     <div className="badge-group">
-      {tags.map((tag) => (
-        <Badge key={tag} tone={solvabilityTagTone(tag)}>
-          {formatSolvabilityTag(tag)}
-        </Badge>
-      ))}
-      {!tags.length && ready !== undefined ? (
-        <Badge tone={ready ? 'flesh' : 'pit'}>{ready ? '可解就绪' : '暂未就绪'}</Badge>
+      {isNoOpenNodesTerminal ? (
+        <Badge tone="muted">{formatSolvabilityTag('no_open_nodes')}</Badge>
+      ) : hasAnomaly ? (
+        <details
+          className="queue-deps-details"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <summary className="badge-group">
+            <Badge tone="pit">就绪异常</Badge>
+            <span className="hint">展开原因</span>
+          </summary>
+          <div className="stack" data-gap="xs" style={{ marginTop: 6 }}>
+            {reasons.length > 0 ? (
+              <ul className="hint" style={{ margin: 0, paddingLeft: 16 }}>
+                {reasons.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+            ) : null}
+            {anomalyTags.length > 0 ? (
+              <div className="badge-group">
+                {anomalyTags.map((tag) => (
+                  <Badge key={tag} tone={solvabilityTagTone(tag)}>
+                    {formatSolvabilityTag(tag)}
+                  </Badge>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </details>
+      ) : ready === true || tags.some((tag) => STANDARD_READY_TAGS.has(tag)) ? (
+        <Badge tone="flesh">就绪正常</Badge>
       ) : null}
       {hasReplan ? (
         <Badge tone="pit">待重规划 {formatInteger(row.needs_replan_nodes)}</Badge>

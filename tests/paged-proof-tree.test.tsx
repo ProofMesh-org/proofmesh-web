@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../src/api/client';
 import { POLL_INTERVAL_MS } from '../src/api/config';
 import { reads } from '../src/api/endpoints';
 import * as treeUtils from '../src/features/workbench/utils';
-import type { TreeOverview, TreePage, TreeRow } from '../src/api/taskTree';
+import type { TreeOverview, TreePage, TreePath, TreeRow } from '../src/api/taskTree';
 import { ConfirmProvider, ToastProvider } from '../src/components/ui';
 import { SessionProvider, writeStoredToken } from '../src/core/session';
 import { WorkbenchPage } from '../src/pages/WorkbenchPage';
@@ -46,8 +47,9 @@ const detail = (node: TreeRow, depends_on: string[] = []) => ({
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 }
 
 function open(extra: Record<string, Route> = {}, search = '') {
@@ -89,6 +91,16 @@ afterEach(() => {
   localStorage.clear();
 });
 
+async function expandFullStatement(nodeId: string) {
+  const aside = await screen.findByRole('complementary', { name: `节点详检 ${nodeId}` });
+  const summary = await within(aside).findByText('查看完整冻结命题');
+  const details = summary.closest('details')!;
+  if (!details.open) fireEvent.click(summary);
+  const region = await within(aside).findByRole('region', { name: new RegExp(`${nodeId} · 冻结命题`) });
+  expect(region).toHaveTextContent(`Full ${nodeId}`);
+  return region;
+}
+
 describe('paged proof tree on the workbench route', () => {
   it('reads exactly one page without row details, uses global counts, and defers context, directory and merged source', async () => {
     const { taskReads } = open({
@@ -104,7 +116,7 @@ describe('paged proof tree on the workbench route', () => {
     expect(screen.getByRole('tab', { name: /证明树/ })).toHaveTextContent('8,723');
     expect(screen.getByRole('region', { name: '任务概览' })).toHaveTextContent('8,306 / 8,462');
     expect(screen.getByRole('button', { name: /含失败记录/ })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /^OPEN/ })).toHaveTextContent('155');
+    expect(screen.getByRole('button', { name: /^待认领/ })).toHaveTextContent('155');
     expect(screen.getByText('第 1 页 · 本页 50 条')).toBeVisible();
 
     fireEvent.click(screen.getByText('查看根冻结命题与共享前置代码'));
@@ -188,6 +200,46 @@ describe('paged proof tree on the workbench route', () => {
     expect(taskReads().filter((p) => p === branch('subtree'))).toHaveLength(4);
   });
 
+  it('does not commit a late response from another shared window after refresh', async () => {
+    const lateShared = deferred<TreePage>();
+    const original = reads.taskNodes;
+    let sharedCalls = 0;
+    let sharedPending: AbortSignal | undefined;
+    vi.spyOn(reads, 'taskNodes').mockImplementation((api, task, scope, after, signal) => {
+      if (scope.parent_node_id === 'subtree') {
+        sharedCalls += 1;
+        if (sharedCalls === 1) return Promise.resolve(page([row('old-child', 'subtree')]).body);
+        if (sharedCalls === 2) {
+          sharedPending = signal;
+          return lateShared.promise;
+        }
+        return Promise.resolve(page([row('new-child', 'subtree')]).body);
+      }
+      return original(api, task, scope, after, signal);
+    });
+    open({
+      [branch('left')]: page([row('subtree', 'left', true)]),
+      [branch('right')]: page([{ ...row('subtree', 'left', true), is_shared: true }]),
+    });
+    await screen.findByText('Preview left');
+    toggle('left');
+    toggle('right');
+    await screen.findByText('共享依赖');
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '展开 subtree 的子节点' })).toHaveLength(2));
+    screen.getAllByRole('button', { name: '展开 subtree 的子节点' }).forEach((button) => fireEvent.click(button));
+    await screen.findByText('Preview old-child');
+    await waitFor(() => expect(sharedCalls).toBe(2));
+
+    const [first] = screen.getAllByRole('group', { name: 'subtree 的子节点分页' });
+    fireEvent.click(within(first).getByRole('button', { name: '刷新' }));
+    await waitFor(() => expect(sharedCalls).toBe(4));
+    await waitFor(() => expect(screen.getAllByText('Preview new-child')).toHaveLength(2));
+    await act(async () => lateShared.resolve(page([row('old-child', 'subtree')]).body));
+
+    expect(sharedPending?.aborted).toBe(true);
+    expect(screen.queryByText('Preview old-child')).toBeNull();
+  });
+
   it('resolves a deep selection by bounded segments, then follows a canonical parent and an unloaded dependency', async () => {
     const target = row('deep', 'parent');
     const parent = row('parent', 'high', true);
@@ -203,7 +255,7 @@ describe('paged proof tree on the workbench route', () => {
       [`${nodes}/parent`]: detail(parent),
       [branch('parent')]: page([target]),
     }, '?node=deep');
-    await screen.findByText('Full deep');
+    await expandFullStatement('deep');
     const inspector = within(screen.getByRole('complementary', { name: '节点详检 deep' }));
     expect(inspector.getByText('L≥2')).toBeVisible();
     expect(taskReads().filter((s) => s.includes('/path'))).toEqual([path('deep')]);
@@ -212,7 +264,7 @@ describe('paged proof tree on the workbench route', () => {
     await screen.findByText('L3');
     expect(taskReads().filter((s) => s.includes('/path'))).toEqual([path('deep'), path('high')]);
     fireEvent.click(inspector.getByRole('button', { name: 'parent' }));
-    await screen.findByText('Full parent');
+    await expandFullStatement('parent');
     expect(router.state.location.search).toBe('?node=parent');
     const list = screen.getByRole('region', { name: '证明树列表' });
     fireEvent.scroll(list, { target: { scrollTop: 120 } });
@@ -220,9 +272,9 @@ describe('paged proof tree on the workbench route', () => {
     await screen.findByText('Preview deep');
     expect(list.scrollTop).toBe(0);
     fireEvent.click(screen.getByText('Preview deep'));
-    await screen.findByText('Full deep');
+    await expandFullStatement('deep');
     fireEvent.click(screen.getByRole('button', { name: 'dep' }));
-    await screen.findByText('Full dep');
+    await expandFullStatement('dep');
     expect(router.state.location.search).toBe('?node=dep');
     fireEvent.click(screen.getByRole('button', { name: '返回根节点' }));
     expect(list.scrollTop).toBe(120);
@@ -243,7 +295,7 @@ describe('paged proof tree on the workbench route', () => {
     const list = screen.getByRole('region', { name: '证明树列表' });
     fireEvent.scroll(list, { target: { scrollTop: 1351 } });
     const request = vi.spyOn(reads, 'taskNodes').mockReturnValueOnce(delayed.promise);
-    fireEvent.click(screen.getByRole('button', { name: /^OPEN/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^待认领/ }));
     expect(list.scrollTop).toBe(0);
     await waitFor(() => expect(request).toHaveBeenCalled());
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: ' needle & % ' } });
@@ -253,7 +305,7 @@ describe('paged proof tree on the workbench route', () => {
     await act(async () => delayed.resolve(page([row('obsolete', 'root')]).body));
     expect(screen.queryByText('obsolete')).toBeNull();
     fireEvent.click(screen.getByText('Preview unseen'));
-    await screen.findByText('Full unseen');
+    await expandFullStatement('unseen');
     fireEvent.click(pager('', '下一页'));
     await screen.findByText('second');
     expect(screen.getByText('Full unseen')).toBeVisible();
@@ -264,6 +316,163 @@ describe('paged proof tree on the workbench route', () => {
     await screen.findByText('left');
     expect(list.scrollTop).toBe(1351);
     expect(taskReads().filter((p) => p.includes('status=OPEN'))).toEqual([search, `${search}&after=s1`, search]);
+  });
+
+  it.each(['resolve', 'reject'])('keeps the VERIFIED cursor when an old OPEN read settles late (%s)', async (outcome) => {
+    const delayed = deferred<TreePage>();
+    const verified = nodes + '?status=VERIFIED&limit=50';
+    const { taskReads } = open({
+      [verified]: page([{ ...row('current', 'root'), status: 'VERIFIED' }], 'fresh'),
+      [verified + '&after=fresh']: page([{ ...row('next', 'root'), status: 'VERIFIED' }]),
+    });
+    await screen.findByText('Preview left');
+    const request = vi.spyOn(reads, 'taskNodes').mockReturnValueOnce(delayed.promise);
+    fireEvent.click(screen.getByRole('button', { name: /^待认领/ }));
+    expect(request.mock.calls[0][2]).toEqual({ q: '', status: 'OPEN' });
+    fireEvent.click(screen.getByRole('button', { name: /^已验证/ }));
+    await screen.findByText('Preview current');
+    await act(async () => {
+      if (outcome === 'resolve') delayed.resolve(page([row('obsolete', 'root')], 'old').body);
+      else delayed.reject(new ApiError('denied', { status: 403, path: nodes }));
+    });
+    expect(request.mock.calls[0][4]?.aborted).toBe(true);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText('Preview obsolete')).toBeNull();
+    expect(screen.getByText('Preview current')).toBeVisible();
+    expect(pager('', '刷新')).toBeEnabled();
+    fireEvent.click(pager('', '下一页'));
+    await screen.findByText('Preview next');
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    await screen.findByText('Preview left');
+    expect(taskReads().filter(p => p === branch('root'))).toHaveLength(1);
+  });
+
+  it.each(['resolve', 'reject'])('retires a pending child read when a parent refresh changes its version (%s)', async (outcome) => {
+    const delayed = deferred<TreePage>();
+    let changed = false;
+    const { taskReads } = open({
+      [branch('root')]: () => page([changed ? { ...left, version: 2, statement: 'Updated left' } : left, right]),
+      [branch('left')]: page([row('replacement', 'left')], 'fresh'),
+      [branch('left', 'fresh')]: page([row('next', 'left')]),
+      [branch('right')]: page([row('unaffected', 'right')]),
+    });
+    await screen.findByText('Preview left');
+    toggle('right');
+    await screen.findByText('Preview unaffected');
+    const request = vi.spyOn(reads, 'taskNodes').mockReturnValueOnce(delayed.promise);
+    toggle('left');
+    expect(request.mock.calls[0][2]).toEqual({ parent_node_id: 'left' });
+    changed = true;
+    fireEvent.click(pager('root', '刷新'));
+    await screen.findByText('Preview replacement');
+    expect(screen.getByText('Updated left')).toBeVisible();
+    await act(async () => {
+      if (outcome === 'resolve') delayed.resolve(page([row('pruned', 'left')], 'old').body);
+      else delayed.reject(new ApiError('pruned', { status: 404, path: branch('left') }));
+    });
+    expect(screen.queryByText('Preview pruned')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(request.mock.calls[0][4]?.aborted).toBe(true);
+    expect(screen.getByText('Preview replacement')).toBeVisible();
+    toggle('left', false);
+    toggle('left');
+    fireEvent.click(pager('left', '下一页'));
+    await screen.findByText('Preview next');
+    expect(taskReads().filter(p => p === branch('left'))).toHaveLength(1);
+    expect(taskReads().filter(p => p === branch('right'))).toHaveLength(1);
+  });
+
+  it.each(['resolve', 'reject'])('keeps page one after a task refresh hits 409 and the old page two settles (%s)', async (outcome) => {
+    const delayed = deferred<TreePage>();
+    let changed = false;
+    const { taskReads } = open({
+      [branch('left')]: () => changed ? page([row('fresh', 'left')]) : page([row('before', 'left')], 'old'),
+      [branch('left', 'old')]: { status: 409, body: { error: 'expired' } },
+    });
+    await screen.findByText('Preview left');
+    toggle('left');
+    await screen.findByText('Preview before');
+    const request = vi.spyOn(reads, 'taskNodes').mockReturnValueOnce(delayed.promise);
+    fireEvent.click(pager('left', '下一页'));
+    expect(request.mock.calls[0][3]).toBe('old');
+    changed = true;
+    fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
+    await screen.findByText('Preview fresh');
+    expect(screen.getByText(/分页位置已失效/)).toBeVisible();
+    expect(request.mock.calls[0][4]?.aborted).toBe(true);
+    await act(async () => {
+      if (outcome === 'resolve') delayed.resolve(page([row('pruned', 'left')], 'obsolete').body);
+      else delayed.reject(new ApiError('expired', { status: 409, path: branch('left', 'old') }));
+    });
+    expect(screen.getByText('Preview fresh')).toBeVisible();
+    expect(screen.queryByText('Preview pruned')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(pager('left', '上一页')).toBeDisabled();
+    expect(pager('left', '下一页')).toBeDisabled();
+    expect(pager('left', '刷新')).toBeEnabled();
+    // Even a late 409 must not start a second recovery.
+    expect(taskReads().filter(p => p === branch('left'))).toHaveLength(2);
+  });
+
+  it.each(['resolve', 'reject'])('keeps the selected path after a local 409 supersedes its lookup (%s)', async (outcome) => {
+    const delayed = deferred<TreePath>();
+    const lookup = vi.spyOn(reads, 'taskNodePath').mockReturnValueOnce(delayed.promise);
+    const kept = row('kept', 'right');
+    let changed = false;
+    const { router, taskReads } = open({
+      [branch('root')]: () => changed ? page([right]) : page([left], 'old'),
+      [branch('root', 'old')]: { status: 409, body: { error: 'expired' } },
+      [path('kept')]: segment([kept, right, root]),
+      [nodes + '/kept']: detail(kept),
+    }, '?node=kept');
+    await screen.findByText('Preview left');
+    expect(lookup).toHaveBeenCalledTimes(1);
+    changed = true;
+    fireEvent.click(pager('root', '下一页'));
+    await expandFullStatement('kept');
+    expect(lookup.mock.calls[0][3]?.aborted).toBe(true);
+    await act(async () => {
+      if (outcome === 'resolve') delayed.resolve(segment([row('kept', 'left'), left, root]).body);
+      else delayed.reject(new ApiError('pruned', { status: 404, path: path('kept') }));
+    });
+    const chain = screen.getByRole('navigation', { name: '所选节点路径' });
+    expect(chain).toHaveTextContent('right');
+    expect(chain).not.toHaveTextContent('left');
+    expect(screen.getByText('Full kept')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(router.state.location.search).toBe('?node=kept');
+    expect(taskReads().filter(p => p === nodes + '/kept')).toHaveLength(1);
+  });
+
+  it('isolates pending pages and paths across tasks with identical node IDs', async () => {
+    const delayedPage = deferred<TreePage>();
+    const delayedPath = deferred<TreePath>();
+    const request = vi.spyOn(reads, 'taskNodes').mockReturnValueOnce(delayedPage.promise);
+    const lookup = vi.spyOn(reads, 'taskNodePath').mockReturnValueOnce(delayedPath.promise);
+    const other = 'T-other';
+    const otherTask = (url: string) => url.replace(taskId, other);
+    const { router } = open({
+      [otherTask(tree)]: { body: { ...overview, task_id: other } },
+      [otherTask(branch('root'))]: { body: { ...page([right]).body, task_id: other } },
+      [otherTask(path('right'))]: { body: { ...segment([right, root]).body, task_id: other } },
+      [otherTask(nodes + '/right')]: { body: { ...detail(right).body, task_id: other } },
+    }, '?node=right');
+    await screen.findByText('Preview root');
+    expect(request.mock.calls[0][1]).toBe(taskId);
+    expect(lookup.mock.calls[0][1]).toBe(taskId);
+    await act(async () => { await router.navigate('/workbench/' + other + '?node=right'); });
+    await expandFullStatement('right');
+    await act(async () => {
+      delayedPage.resolve(page([left], 'old').body);
+      delayedPath.reject(new ApiError('missing', { status: 404, path: path('right') }));
+    });
+    expect(request.mock.calls[0][4]?.aborted).toBe(true);
+    expect(lookup.mock.calls[0][3]?.aborted).toBe(true);
+    expect(screen.queryByText('Preview left')).toBeNull();
+    expect(screen.getByText('Preview right')).toBeVisible();
+    expect(screen.getByText('Full right')).toBeVisible();
+    expect(pager('root', '下一页')).toBeDisabled();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('recovers a stale cursor locally, updates the parent and totals, and keeps another branch and its selection', async () => {
@@ -278,7 +487,7 @@ describe('paged proof tree on the workbench route', () => {
       [path('kept')]: segment([kept, right, root]),
       [`${nodes}/kept`]: detail(kept),
     }, '?node=kept');
-    await screen.findByText('Full kept');
+    await expandFullStatement('kept');
     toggle('right');
     toggle('left');
     await screen.findByText('Preview stale');
@@ -287,7 +496,7 @@ describe('paged proof tree on the workbench route', () => {
     replanned = true;
     fireEvent.click(pager('left', '下一页'));
     await screen.findByText('全题 8,663 节点');
-    await screen.findByText('Full kept');
+    await expandFullStatement('kept');
     expect(await screen.findByText('Preview kept')).toBeVisible();
     expect(screen.queryByRole('button', { name: '展开 left 的子节点' })).toBeNull();
     expect(screen.queryByRole('button', { name: '折叠 left 的子节点' })).toBeNull();
@@ -324,7 +533,7 @@ describe('paged proof tree on the workbench route', () => {
       [`${nodes}/left`]: detail(left),
       [branch('left')]: () => pruned ? missing : page([row('to-prune', 'left')]),
     }, '?node=left');
-    await screen.findByText('Full left');
+    await expandFullStatement('left');
     await screen.findByText('right');
     fireEvent.click(screen.getByRole('button', { name: '浏览此分支' }));
     await screen.findByText('Preview to-prune');
@@ -346,17 +555,20 @@ describe('paged proof tree on the workbench route', () => {
       [path('off-page')]: segment([target, right, root]),
       [`${nodes}/off-page`]: detail(target),
     }, '?node=off-page');
-    expect(await screen.findByRole('region', { name: /off-page · 冻结命题/ })).toHaveTextContent('Full off-page');
+    await expandFullStatement('off-page');
+    expect(screen.getByRole('region', { name: /off-page · 冻结命题/ })).toHaveTextContent('Full off-page');
     expect(taskReads()).not.toContain(summary);
     fireEvent.click(screen.getByRole('tab', { name: '草稿验证' }));
     const editor = await screen.findByLabelText(/草稿 Lean 代码/);
     fireEvent.change(editor, { target: { value: 'unsaved test draft' } });
     expect(screen.getByLabelText(/目标节点/)).toHaveValue('off-page');
     fireEvent.click(screen.getByRole('tab', { name: /证明树/ }));
-    expect(await screen.findByRole('region', { name: /off-page · 冻结命题/ })).toHaveTextContent('Full off-page');
+    await expandFullStatement('off-page');
+    expect(screen.getByRole('region', { name: /off-page · 冻结命题/ })).toHaveTextContent('Full off-page');
     fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
     await waitFor(() => expect(taskReads().filter((p) => p === tree)).toHaveLength(2));
-    expect(await screen.findByRole('region', { name: /off-page · 冻结命题/ })).toHaveTextContent('Full off-page');
+    await expandFullStatement('off-page');
+    expect(screen.getByRole('region', { name: /off-page · 冻结命题/ })).toHaveTextContent('Full off-page');
     expect(taskReads().filter((p) => p === summary)).toHaveLength(1);
     fireEvent.click(screen.getByRole('tab', { name: '草稿验证' }));
     expect(await screen.findByLabelText(/草稿 Lean 代码/)).toHaveValue('unsaved test draft');
@@ -414,7 +626,7 @@ describe('paged proof tree on the workbench route', () => {
     expect(taskReads()).toEqual([tree, branch('root')]);
     expect(previews).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Preview right'));
-    await screen.findByText('Full right');
+    await expandFullStatement('right');
     expect(previews.mock.calls.map(([line]) => line)).toEqual(['Preview right']);
   });
 
@@ -532,7 +744,7 @@ describe('VERIFYING locks in the paged and legacy workbench', () => {
   const head = { ...overview, counts, total_leaves: 2, verified_leaves: 0, open_nodes: 1,
     leased_nodes: 0, needs_replan_nodes: 0, paused_count: 0 };
   const query = nodes + '?status=VERIFYING&limit=50';
-  const filter = () => screen.getByRole('button', { name: /^VERIFYING/ });
+  const filter = () => screen.getByRole('button', { name: /^核验中/ });
 
   it('shows and filters the lock without treating it as OPEN, LEASED or VERIFIED', async () => {
     const { taskReads } = open({
@@ -593,7 +805,7 @@ describe('VERIFYING locks in the paged and legacy workbench', () => {
     await screen.findByText('没有匹配当前筛选条件的节点');
     previous = true;
     fireEvent(document, new Event('visibilitychange'));
-    await waitFor(() => expect(screen.queryByRole('button', {name: /^VERIFYING/})).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', {name: /^核验中/})).toBeNull());
     expect(await screen.findByText('Preview free')).toBeVisible();
     expect(taskReads().filter(p => p === query)).toHaveLength(1);
   });
@@ -601,7 +813,7 @@ describe('VERIFYING locks in the paged and legacy workbench', () => {
   it('keeps the old paged host free of unsupported filters and guessed counts', async () => {
     const { taskReads } = open();
     await screen.findByText('Preview left');
-    expect(screen.queryByRole('button', { name: /^VERIFYING/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^核验中/ })).toBeNull();
     expect(screen.getByRole('region',{name:'任务概览'})).not.toHaveTextContent('核验中');
     expect(taskReads()).toEqual([tree, branch('root')]);
   });
@@ -621,5 +833,61 @@ describe('VERIFYING locks in the paged and legacy workbench', () => {
     expect(screen.queryByText('Preview free')).toBeNull();
     expect(screen.getByText('Preview waiting')).toBeVisible();
     expect(taskReads().some(p => p.includes('/nodes?'))).toBe(false);
+  });
+
+  it('obeys Retry-After on HTTP 429 during manual paging and re-enables retry after cooldown (#291)', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-30T00:30:00Z'));
+      let pageTwoAttempts = 0;
+      open({
+        [branch('root')]: page([left], 'cursor-p2'),
+        [branch('root', 'cursor-p2')]: () => {
+          pageTwoAttempts += 1;
+          if (pageTwoAttempts === 1) {
+            return {
+              status: 429,
+              headers: { 'Retry-After': '4' },
+              body: { error: 'query rate limit exceeded', retry_after_seconds: 4 },
+            };
+          }
+          return page([right]);
+        },
+      });
+
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.getByText('Preview left')).toBeVisible();
+
+      const pager = screen.getByRole('group', { name: 'root 的子节点分页' });
+      fireEvent.click(within(pager).getByRole('button', { name: '下一页' }));
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('429');
+      expect(alert).toHaveTextContent('4 秒后');
+      expect(within(alert).getByRole('button', { name: /请等待 4 秒后重试/ })).toBeDisabled();
+      expect(within(pager).getByRole('button', { name: '下一页' })).toBeDisabled();
+
+      // Advance past Retry-After cooldown -> retry button unlocks and succeeds.
+      await act(async () => {
+        vi.advanceTimersByTime(4_000);
+      });
+      const retryBtn = within(alert).getByRole('button', { name: '重试' });
+      expect(retryBtn).toBeEnabled();
+      fireEvent.click(retryBtn);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.getByText('Preview right')).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

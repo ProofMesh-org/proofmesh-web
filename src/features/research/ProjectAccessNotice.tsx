@@ -19,7 +19,7 @@ export function ProjectAccessNotice() {
       <section className="card project-access" aria-label="协作权限说明">
         <p className="hint">
           {session.bootstrap.github_bound ? '已绑定成员身份' : '已使用成员令牌登录'}
-          ：公开项目对所有访客只读开放；新建工作、绑定研究台、认领、提交交付与复核仅限项目内具名成员及对应角色，网页端只展示读取结果。
+          ：可在网页端新建工作、绑定研究台、认领、提交交付与复核（按项目成员与角色授权）。
         </p>
       </section>
     );

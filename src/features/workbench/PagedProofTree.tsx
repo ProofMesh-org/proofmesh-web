@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ApiError, errorMessage } from '@/api/client';
 import { reads } from '@/api/endpoints';
 import type { TreeFilter, TreeRow, TreeScope } from '@/api/taskTree';
-import { useQuery } from '@/core/hooks';
+import { useQuery, useRetryCountdown } from '@/core/hooks';
 import { useSessionAccess } from '@/core/session';
 import { NodeInspector, type NodeInspectorProps } from './NodeInspector';
 import { ProofTreeRow } from './ProofTreeRow';
@@ -71,7 +71,9 @@ function pathItem(rows: TreeRow[]) {
 export function PagedProofTree({
   root, total, query, filter, clearFilters, refreshOverview, selectedNodeId, inspector,
 }: TreeProps) {
-  const [memory] = useState<BranchMemory>(() => ({ expanded: new Map(), pages: new Map() }));
+  const [memory] = useState<BranchMemory>(() => ({
+    expanded: new Map(), pages: new Map(), activePages: new Map(),
+  }));
   const [changes, setChanges] = useState(() => ({ serial: 0, pages: new Map<string, number>() }));
   const revision = JSON.stringify([inspector.taskUpdatedAt, changes.serial]);
   const selection = useNodePath(inspector.taskId, selectedNodeId, revision);
@@ -101,12 +103,18 @@ export function PagedProofTree({
     selectedNodeId, select: inspector.onSelectNode,
     pageVersions: changes.pages,
     invalidate: (parent, source) => {
+      if (source) memory.activePages.delete(source);
       // Update summaries on incoming edges and other windows of the same
-      // shared subtree. The source has just loaded fresh data. An expired
+      // shared subtree, including another occurrence whose first request is
+      // still pending. The source has just loaded fresh data. An expired
       // search has no parent scope, so invalidate all hidden windows.
-      const affected = [...memory.pages].filter(([key, view]) =>
+      const cached = [...memory.pages].filter(([key, view]) =>
         key !== source && (!parent || view.parent === parent || view.page.items.some((row) => row.node_id === parent)),
       ).map(([key]) => key);
+      const active = [...memory.activePages].filter(([key, pageParent]) =>
+        key !== source && (!parent || pageParent === parent),
+      ).map(([key]) => key);
+      const affected = new Set([...cached, ...active]);
       setChanges(({ serial, pages }) => {
         const next = new Map(pages);
         for (const key of affected) next.set(key, serial + 1);
@@ -219,6 +227,7 @@ function Branch({ tree, item, ancestors, shared }: {
             tree={tree}
             branch={branch}
             parent={id}
+            parentVersion={item.node.version}
             ancestors={path}
             depth={item.depth + 1}
             depthLowerBound={item.depthLowerBound}
@@ -230,10 +239,11 @@ function Branch({ tree, item, ancestors, shared }: {
 }
 
 function NodePage({
-  tree, parent, branch, ancestors = [], depth = 0, depthLowerBound, q = '', status = 'ALL',
+  tree, parent, parentVersion, branch, ancestors = [], depth = 0, depthLowerBound, q = '', status = 'ALL',
 }: {
   tree: TreeView;
   parent?: string;
+  parentVersion?: number;
   branch?: string;
   ancestors?: string[];
   depth?: number;
@@ -242,10 +252,21 @@ function NodePage({
   status?: TreeFilter;
 }) {
   const scope = useMemo<TreeScope>(() => parent ? { parent_node_id: parent } : { q, status }, [parent, q, status]);
-  const revision = JSON.stringify([tree.revision, branch && tree.pageVersions.get(branch)]);
+  // A parent refresh can keep the same node ID while replacing its children.
+  // Retire that version's pending and cached pages without disturbing siblings.
+  const revision = JSON.stringify([tree.revision, parentVersion, branch && tree.pageVersions.get(branch)]);
   const { view, loading, error, retry, request } = useTreePage(
     tree.taskId, revision, scope, tree.memory.pages, () => tree.invalidate(parent, branch), branch,
   );
+  const rateLimit = useRetryCountdown(error);
+  const pagingDisabled = loading || rateLimit.blocked;
+  useEffect(() => {
+    if (!branch || !parent || !loading) return;
+    tree.memory.activePages.set(branch, parent);
+    return () => {
+      if (tree.memory.activePages.get(branch) === parent) tree.memory.activePages.delete(branch);
+    };
+  }, [tree.memory, branch, parent, loading]);
   const next = view?.page.next_cursor;
   const history = view?.history ?? [];
   // Keep the object passed to each memoized row stable on a selection or
@@ -266,18 +287,20 @@ function NodePage({
         <span className="hint" role="status">
           {loading ? '加载中…' : view ? `第 ${history.length + 1} 页 · 本页 ${items.length} 条` : '读取失败'}
         </span>
-        <button type="button" className="button button-small button-quiet" disabled={loading || !history.length}
+        <button type="button" className="button button-small button-quiet" disabled={pagingDisabled || !history.length}
           onClick={() => request(history.slice(0, -1))}>上一页</button>
-        <button type="button" className="button button-small button-quiet" disabled={loading || !next}
+        <button type="button" className="button button-small button-quiet" disabled={pagingDisabled || !next}
           onClick={() => next && request([...history, next])}>下一页</button>
-        <button type="button" className="button button-small button-quiet" disabled={loading}
+        <button type="button" className="button button-small button-quiet" disabled={pagingDisabled}
           onClick={() => request(history, true)}>刷新</button>
       </div>
       {view?.reset && <p className="hint" role="status">分页位置已失效，已重新读取第一页。</p>}
       {error && (
         <div role="alert" className="notice">
           读取节点失败：{errorMessage(error)}
-          <button type="button" className="button button-small" onClick={retry}>重试</button>
+          <button type="button" className="button button-small" disabled={rateLimit.blocked} onClick={retry}>
+            {rateLimit.blocked ? `请等待 ${rateLimit.remainingSeconds} 秒后重试` : '重试'}
+          </button>
         </div>
       )}
       {view && !items.length && (

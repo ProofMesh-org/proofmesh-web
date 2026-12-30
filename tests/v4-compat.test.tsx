@@ -81,7 +81,7 @@ describe('v4.0.0 compatibility fixes', () => {
 
     const wizard = screen.getByRole('region', { name: '一键接入向导' });
     expect(await within(wizard).findByRole('checkbox', { name: /Verifier/ })).toBeEnabled();
-    expect(screen.getByRole('region', { name: '独立 Verifier 节点' })).toHaveTextContent('选择 4');
+    expect(screen.getByRole('region', { name: '独立 Verifier 节点' })).toHaveTextContent('选择 Verifier');
     expect(calls.some((call) => call.path === '/client-bundle.json')).toBe(false);
     const nav = screen.getByRole('navigation', { name: '主导航' });
     expect(within(nav).queryByRole('link', { name: '巡检' })).not.toBeInTheDocument();
@@ -342,7 +342,15 @@ describe('v4.0.0 compatibility fixes', () => {
       '/api/site-notices': { body: { notices: [] } },
       '/api/admin/settings': { status: 404, body: { error: 'not found' } },
       'POST /api/admin/settings': { body: { ok: true } },
-      '/api/verifiers': { body: { verifier_mode: 'remote', jobs: {}, workers: [] } },
+      '/api/verifiers': { body: {
+        verifier_mode: 'remote', jobs: { QUEUED: 9, CLAIMED: 8 },
+        available_trusted_slots: 0, available_draft_slots: 36,
+        queued_trusted_jobs: 9, queued_draft_jobs: 0,
+        workers: [{
+          worker_id: 'shared', status: 'ONLINE', trusted: true, ready: true, active_jobs: 1,
+          max_concurrency: 4, available_trusted_slots: 0, available_draft_slots: 3,
+        }],
+      } },
       '/api/admin/verifiers/health-events': { status: 404, body: { error: 'route_not_taken_over' } },
       'POST /api/admin/github': (init) => {
         const body = JSON.parse(String(init?.body ?? '{}')) as { action?: string; roles?: string[] };
@@ -367,7 +375,18 @@ describe('v4.0.0 compatibility fixes', () => {
     /* VerifiersTab reads /api/verifiers without calling retired health-events. */
     fireEvent.click(screen.getByRole('tab', { name: '验证节点' }));
     expect(await screen.findByRole('heading', { name: '验证节点池' })).toBeInTheDocument();
+    expect(await screen.findByText('正式排队 9')).toBeInTheDocument();
+    expect(screen.getByText('草稿可用槽位').parentElement).toHaveTextContent('36草稿排队 0');
+    expect(screen.getByText('正式可用 0 · 草稿可用 3')).toBeInTheDocument();
+    expect(screen.getByText(/正式作业正在排队，当前没有可用的正式槽位/)).toBeInTheDocument();
+    expect(screen.getByText(/可用数不能相加/)).toHaveTextContent(/优先留给正式作业/);
     expect(calls.some((call) => call.path.includes('health-events'))).toBe(false);
+
+    routes['/api/verifiers'] = { body: { verifier_mode: 'remote', jobs: { QUEUED: 7 }, workers: [] } };
+    fireEvent.click(screen.getByRole('button', { name: '刷新节点' }));
+    await waitFor(() => expect(screen.getByText('排队作业').parentElement).toHaveTextContent('7'));
+    expect(screen.queryByText('正式可用槽位')).not.toBeInTheDocument();
+    expect(screen.queryByText(/作业正在排队/)).not.toBeInTheDocument();
 
     /* GithubTab sends expected_roles without retired member_id or promote-verifier. */
     fireEvent.click(screen.getByRole('tab', { name: 'GitHub 团队' }));

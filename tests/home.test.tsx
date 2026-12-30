@@ -98,12 +98,12 @@ describe('landing page', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Windows' }));
     await waitFor(() => expect(document.querySelector('.install-command')).toHaveTextContent(
-      `irm ${origin}/install.ps1 | iex`,
+      `& ([scriptblock]::Create((irm ${origin}/install.ps1))) prover`,
     ));
 
     fireEvent.click(screen.getByRole('tab', { name: 'macOS' }));
     await waitFor(() => expect(document.querySelector('.install-command')).toHaveTextContent(
-      `curl -fsSL ${origin}/install.sh | sh`,
+      `curl -fsSL ${origin}/install.sh | sh -s -- prover`,
     ));
 
     fireEvent.click(screen.getByRole('tab', { name: 'Linux / WSL' }));
@@ -112,7 +112,7 @@ describe('landing page', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '复制安装命令' }));
     });
-    expect(writeText).toHaveBeenCalledWith(`curl -fsSL ${origin}/install.sh | sh`);
+    expect(writeText).toHaveBeenCalledWith(`curl -fsSL ${origin}/install.sh | sh -s -- prover`);
     expect(screen.getByText('安装命令已复制')).toBeInTheDocument();
   });
 
@@ -286,9 +286,9 @@ describe.each(['/', '/join'])('installer on %s', (path) => {
     const copy = await screen.findByRole('button', { name: '复制安装命令' });
     expect(Boolean(screen.queryByText(/DEV 测试版/))).toBe(expectDev);
     for (const [tab, command] of [
-      ['Windows', `irm ${scripts}/install.ps1 | iex`],
-      ['Linux / WSL', `curl -fsSL ${scripts}/install.sh | sh`],
-      ['macOS', `curl -fsSL ${scripts}/install.sh | sh`],
+      ['Windows', `& ([scriptblock]::Create((irm ${scripts}/install.ps1))) prover`],
+      ['Linux / WSL', `curl -fsSL ${scripts}/install.sh | sh -s -- prover`],
+      ['macOS', `curl -fsSL ${scripts}/install.sh | sh -s -- prover`],
     ]) {
       fireEvent.click(screen.getByRole('tab', { name: tab }));
       expect(document.querySelector('.install-command')?.textContent).toBe(command);
@@ -297,7 +297,7 @@ describe.each(['/', '/join'])('installer on %s', (path) => {
       if (path === '/join') {
         const prompt = screen.getByText(/请帮我接入 ProofMesh/).textContent;
         expect(prompt).toContain(`使用安装命令 ${command}。`);
-        await act(async () => { fireEvent.click(screen.getByRole('button', { name: '复制开工提示词' })); });
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: '复制AI 代装提示词' })); });
         expect(writeText).toHaveBeenLastCalledWith(prompt);
       }
     }

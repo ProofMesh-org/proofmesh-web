@@ -1,7 +1,7 @@
 /* Sub-tab 1: Proof Tree with depth <= 4 visual indentation cap (#69) + side NodeInspector. */
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { TaskDetail } from '@/api/types';
+import type { NodeDetail, TaskDetail } from '@/api/types';
 import type { TreeFilter, TreeOverview } from '@/api/taskTree';
 import { formatInteger } from '@/core/format';
 import { NodeInspector } from './NodeInspector';
@@ -11,13 +11,13 @@ import { buildFlatTree, type FlatTreeNode } from './utils';
 
 const NODE_FILTERS: Array<{ id: TreeFilter; label: string }> = [
   { id: 'ALL', label: '全部' },
-  { id: 'OPEN', label: 'OPEN' },
-  { id: 'LEASED', label: 'LEASED' },
-  { id: 'VERIFYING', label: 'VERIFYING 核验中' },
-  { id: 'VERIFIED', label: 'VERIFIED' },
-  { id: 'DECOMPOSED', label: 'DECOMPOSED' },
-  { id: 'NEEDS_REPLAN', label: 'NEEDS_REPLAN' },
-  { id: 'PAUSED', label: 'PAUSED' },
+  { id: 'OPEN', label: '待认领' },
+  { id: 'LEASED', label: '证明中' },
+  { id: 'VERIFYING', label: '核验中' },
+  { id: 'VERIFIED', label: '已验证' },
+  { id: 'DECOMPOSED', label: '已拆解' },
+  { id: 'NEEDS_REPLAN', label: '待重规划' },
+  { id: 'PAUSED', label: '已暂停' },
   { id: 'FAILED_HISTORY', label: '含失败记录' },
 ];
 
@@ -31,6 +31,7 @@ export interface ProofTreeTabProps {
   canVerifyDraft: boolean;
   isPlannerNonOwner: boolean;
   onOpenDraft: (nodeId: string) => void;
+  onObserveNodeDetail?: (detail: NodeDetail) => void;
   onMutated: () => void;
 }
 
@@ -44,6 +45,7 @@ export function ProofTreeTab({
   canVerifyDraft,
   isPlannerNonOwner,
   onOpenDraft,
+  onObserveNodeDetail,
   onMutated,
 }: ProofTreeTabProps) {
   const [requestedFilter, setFilter] = useState<TreeFilter>('ALL');
@@ -171,7 +173,7 @@ export function ProofTreeTab({
   const inspector = {
     taskId: task.task_id, taskUpdatedAt, serverTime: task.server_time,
     solvability: task.solvability, solvabilityTags: task.solvability_tags,
-    canManage, canVerifyDraft, isPlannerNonOwner, onSelectNode: select, onOpenDraft, onMutated,
+    canManage, canVerifyDraft, isPlannerNonOwner, onSelectNode: select, onOpenDraft, onObserveNodeDetail, onMutated,
   };
 
   return (
@@ -214,23 +216,30 @@ export function ProofTreeTab({
           </div>
 
           <div className="wb-pills" role="group" aria-label="按节点状态筛选">
-            {NODE_FILTERS.filter(item => item.id !== 'VERIFYING' || hasVerifying).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="wb-pill"
-                aria-pressed={filter === item.id}
-                disabled={item.id === 'FAILED_HISTORY' && missingHistory > 0}
-                onClick={() => setFilter(item.id)}
-              >
-                <span>{item.label}</span>
-                <span className="wb-pill-count">
-                  {item.id === 'FAILED_HISTORY' && missingHistory > 0
-                    ? tree || missingHistory === flatNodes.length ? '未提供' : '部分未提供'
-                    : formatInteger(counts[item.id])}
-                </span>
-              </button>
-            ))}
+            {NODE_FILTERS.filter(item => item.id !== 'VERIFYING' || hasVerifying).map((item) => {
+              const count = counts[item.id];
+              const unavailableHistory = item.id === 'FAILED_HISTORY' && missingHistory > 0;
+              const isEmpty = !unavailableHistory && item.id !== 'ALL' && count === 0 && filter !== item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="wb-pill"
+                  data-empty={isEmpty ? 'true' : undefined}
+                  title={isEmpty ? `当前暂无「${item.label}」节点` : undefined}
+                  aria-pressed={filter === item.id}
+                  disabled={unavailableHistory}
+                  onClick={() => setFilter(item.id)}
+                >
+                  <span>{item.label}</span>
+                  <span className="wb-pill-count">
+                    {unavailableHistory
+                      ? tree || missingHistory === flatNodes.length ? '未提供' : '部分未提供'
+                      : formatInteger(count)}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>

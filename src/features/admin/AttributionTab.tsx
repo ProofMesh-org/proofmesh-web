@@ -1,26 +1,16 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, reads } from '@/api/endpoints';
 import type { ContributorChange, ContributorCorrectionBody, NodeAttribution } from '@/api/types';
 import { Badge, DataTable, Modal, type DataColumn } from '@/components/ui';
+import { summarizeText } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
+import { difficultyLabel, nodeStatusMeta } from '@/core/proofLabels';
 import { formatTimestamp } from './utils';
 
 /** Matches Host `member_identifier`: 1–32 ASCII chars starting with alnum. */
 const MEMBER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
-
-const historyColumns: DataColumn<ContributorChange>[] = [
-  { key: 'id', header: '审计 ID', mono: true, render: (row) => row.id },
-  { key: 'at', header: '时间', render: (row) => formatTimestamp(row.at) },
-  { key: 'actor', header: '操作人', render: (row) => row.actor },
-  {
-    key: 'change',
-    header: '贡献归属',
-    render: (row) => <div className="admin-cell-wrap">{row.old_contributor ?? '未归属'} → {row.new_contributor}</div>,
-  },
-  { key: 'reason', header: '原因', render: (row) => <div className="admin-cell-wrap">{row.reason}</div> },
-];
 
 /** 404 needs splitting: a missing node (Host `error: node_not_found`) is not
  * the same as a route an older Host or a misconfigured proxy never served. */
@@ -57,7 +47,60 @@ export function AttributionTab() {
   const [contributor, setContributor] = useState('');
   const [reason, setReason] = useState('');
   const [pending, setPending] = useState<PendingCorrection | null>(null);
+  const [viewingHistory, setViewingHistory] = useState<ContributorChange | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const historyColumns = useMemo<DataColumn<ContributorChange>[]>(
+    () => [
+      { key: 'id', header: '审计 ID', mono: true, render: (row) => row.id },
+      { key: 'at', header: '时间', render: (row) => formatTimestamp(row.at) },
+      { key: 'actor', header: '操作人', render: (row) => row.actor },
+      {
+        key: 'change',
+        header: '贡献归属',
+        render: (row) => (
+          <div className="admin-cell-wrap">
+            {row.old_contributor ?? '未归属'} → {row.new_contributor}
+          </div>
+        ),
+      },
+      {
+        key: 'reason',
+        header: '原因摘要',
+        render: (row) => {
+          const preview = summarizeText(row.reason, 72, 2);
+          return (
+            <div className="admin-cell-wrap admin-notice-summary-cell">
+              <span>{preview.summary}</span>
+              {preview.truncated ? (
+                <button
+                  type="button"
+                  className="admin-link-button"
+                  onClick={() => setViewingHistory(row)}
+                >
+                  查看全文
+                </button>
+              ) : null}
+            </div>
+          );
+        },
+      },
+      {
+        key: 'actions',
+        header: '操作',
+        render: (row) => (
+          <button
+            type="button"
+            className="button button-small button-quiet"
+            onClick={() => setViewingHistory(row)}
+          >
+            详情
+          </button>
+        ),
+      },
+    ],
+    [],
+  );
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
@@ -160,12 +203,12 @@ export function AttributionTab() {
             <section className="card" aria-labelledby="attribution-current">
               <div className="card-head">
                 <h2 id="attribution-current">当前归属</h2>
-                <Badge tone={editable ? 'flesh' : 'muted'}>{node.status}</Badge>
+                <Badge tone={editable ? 'flesh' : 'muted'}>{nodeStatusMeta(node.status).label}</Badge>
               </div>
               <dl className="kv">
                 <dt>节点 ID</dt><dd>{node.node_id}</dd>
                 <dt>任务 ID</dt><dd>{node.task_id}</dd>
-                <dt>难度</dt><dd>{node.difficulty}</dd>
+                <dt>难度</dt><dd>{difficultyLabel(node.difficulty)}</dd>
                 <dt>贡献者</dt><dd>{node.contributor ?? '未归属'}</dd>
                 <dt>排行榜成员</dt><dd>{node.canonical_member ?? '未归属'}</dd>
               </dl>
@@ -174,7 +217,9 @@ export function AttributionTab() {
             <section className="card stack" aria-labelledby="attribution-edit">
               <h2 id="attribution-edit">更正归属</h2>
               {!editable ? (
-                <p className="notice">当前状态为 {node.status}，仅 VERIFIED 和 DECOMPOSED 节点可更正归属。</p>
+                <p className="notice">
+                  当前状态为「{nodeStatusMeta(node.status).label}」，仅「已验证」和「已拆解」节点可更正归属。
+                </p>
               ) : null}
               <form className="stack" onSubmit={review}>
                 <div className="field">
@@ -209,11 +254,41 @@ export function AttributionTab() {
           </div>
           <section className="card" aria-labelledby="attribution-history">
             <div className="card-head"><h2 id="attribution-history">最近变更记录</h2></div>
-            <DataTable rows={node.history} rowKey={(row) => String(row.id)} columns={historyColumns}
-              caption="节点归属变更记录" empty="暂无归属变更记录" pageSize={0} />
+            <DataTable
+              rows={node.history}
+              rowKey={(row) => String(row.id)}
+              columns={historyColumns}
+              caption="节点归属变更记录"
+              empty="暂无归属变更记录"
+              pageSize={10}
+              maxHeight="360px"
+            />
           </section>
         </>
       ) : null}
+
+      <Modal
+        open={Boolean(viewingHistory)}
+        onClose={() => setViewingHistory(null)}
+        title={viewingHistory ? `归属变更详情 #${viewingHistory.id}` : '归属变更详情'}
+        size="md"
+        footer={
+          <button type="button" className="button button-small button-primary" onClick={() => setViewingHistory(null)}>
+            关闭
+          </button>
+        }
+      >
+        {viewingHistory ? (
+          <div className="stack" data-gap="sm">
+            <dl className="kv">
+              <dt>时间</dt><dd>{formatTimestamp(viewingHistory.at)}</dd>
+              <dt>操作人</dt><dd>{viewingHistory.actor}</dd>
+              <dt>贡献归属</dt><dd>{viewingHistory.old_contributor ?? '未归属'} → {viewingHistory.new_contributor}</dd>
+            </dl>
+            <div className="admin-notice-full-body">{viewingHistory.reason}</div>
+          </div>
+        ) : null}
+      </Modal>
 
       {pending ? (
         <Modal

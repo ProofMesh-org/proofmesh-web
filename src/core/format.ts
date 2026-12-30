@@ -74,9 +74,47 @@ export function formatDateTime(unixSeconds: number | null | undefined): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+const SOLVABILITY_TAG_LABELS: Record<string, string> = {
+  no_open_nodes: '无开放节点',
+  ready: '就绪正常',
+  solvable: '可解',
+  not_solvable: '暂不可解',
+  'not-solvable': '暂不可解',
+  imports_ready: '导入就绪',
+  imports_unavailable: '导入不可用',
+  missing_imports: '缺少导入模块',
+  missing_modules: '缺少依赖模块',
+  signature_index_ready: '签名索引就绪',
+  signature_index_unavailable: '签名索引不可用',
+  missing_signature_index: '缺少签名索引',
+  environment_ready: '验证环境就绪',
+  environment_unavailable: '验证环境不可用',
+  dependencies_ready: '前置依赖就绪',
+  dependencies_waiting: '等待前置依赖',
+  dependencies_unready: '前置依赖未就绪',
+};
+
 /** A finished task with no open leaves does not indicate an environment failure. */
 export function formatSolvabilityTag(tag: string): string {
-  return tag === 'no_open_nodes' ? '无开放节点' : tag;
+  return SOLVABILITY_TAG_LABELS[tag] ?? tag;
+}
+
+/** Condenses long multi-line text into a concise preview with truncation signal. */
+export function summarizeText(
+  raw: string,
+  maxChars = 140,
+  maxLines = 3,
+): { summary: string; truncated: boolean } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { summary: '', truncated: false };
+  const lines = trimmed.split(/\r?\n/);
+  const visibleLines = lines.slice(0, maxLines);
+  const joined = visibleLines.join('\n').trimEnd();
+  if (lines.length <= maxLines && joined.length <= maxChars) {
+    return { summary: trimmed, truncated: false };
+  }
+  const clipped = joined.length > maxChars ? `${joined.slice(0, maxChars).trimEnd()}…` : `${joined}…`;
+  return { summary: clipped, truncated: true };
 }
 
 function trim(value: number, digits: number): string {

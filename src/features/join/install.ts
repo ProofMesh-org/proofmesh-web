@@ -13,10 +13,25 @@ export { safeInstallerOrigin } from '@/core/base';
 
 export type Platform = 'windows' | 'linux' | 'macos';
 
-export const PLATFORMS: Array<{ id: Platform; label: string; hint: string }> = [
-  { id: 'windows', label: 'Windows', hint: '在 PowerShell 中运行。' },
-  { id: 'linux', label: 'Linux / WSL', hint: '在终端中运行，WSL 同样适用。' },
-  { id: 'macos', label: 'macOS', hint: '在「终端」中运行。' },
+export const PLATFORMS: Array<{ id: Platform; label: string; hint: string; openTerminal: string }> = [
+  {
+    id: 'windows',
+    label: 'Windows',
+    hint: '按 Win + R，输入 powershell 后回车打开 PowerShell。',
+    openTerminal: '按 Win + R，输入 powershell 后回车，打开 Windows PowerShell 窗口。',
+  },
+  {
+    id: 'linux',
+    label: 'Linux / WSL',
+    hint: '打开桌面「终端」；若使用 WSL，请打开对应的 Linux 发行版。',
+    openTerminal: '打开桌面「终端」；使用 WSL 的用户请打开对应的 Linux 发行版窗口。',
+  },
+  {
+    id: 'macos',
+    label: 'macOS',
+    hint: '用 Spotlight（Command + Space）搜索「终端」并打开。',
+    openTerminal: '打开 Spotlight（Command + Space），搜索「终端」并回车打开。',
+  },
 ];
 
 export function detectPlatform(): Platform {
@@ -80,7 +95,10 @@ export function installerChannel(
 
 export type AutoUpgradeFlag = 'enable' | 'disable';
 
+export type InstallRole = 'prover' | 'planner' | 'verifier';
+
 export interface InstallCommandOptions {
+  roles?: InstallRole[];
   autoUpgrade?: AutoUpgradeFlag;
 }
 
@@ -89,23 +107,17 @@ export function installCommand(
   origin: string,
   options?: InstallCommandOptions,
 ): string {
-  const autoUpgrade = options?.autoUpgrade;
+  const args: string[] = [...(options?.roles ?? [])];
+  if (options?.autoUpgrade) {
+    const enable = options.autoUpgrade === 'enable';
+    args.push(platform === 'windows'
+      ? (enable ? '-AutoUpgrade' : '-NoAutoUpgrade')
+      : (enable ? '--auto-upgrade' : '--no-auto-upgrade'));
+  }
   if (platform === 'windows') {
     const scriptUrl = `${origin}${paths.installPs1()}`;
-    if (autoUpgrade === 'enable') {
-      return `& ([scriptblock]::Create((irm ${scriptUrl}))) -AutoUpgrade`;
-    }
-    if (autoUpgrade === 'disable') {
-      return `& ([scriptblock]::Create((irm ${scriptUrl}))) -NoAutoUpgrade`;
-    }
-    return `irm ${scriptUrl} | iex`;
+    return args.length ? `& ([scriptblock]::Create((irm ${scriptUrl}))) ${args.join(' ')}` : `irm ${scriptUrl} | iex`;
   }
   const scriptUrl = quotePosixUrl(`${origin}${paths.installSh()}`);
-  if (autoUpgrade === 'enable') {
-    return `curl -fsSL ${scriptUrl} | sh -s -- --auto-upgrade`;
-  }
-  if (autoUpgrade === 'disable') {
-    return `curl -fsSL ${scriptUrl} | sh -s -- --no-auto-upgrade`;
-  }
-  return `curl -fsSL ${scriptUrl} | sh`;
+  return `curl -fsSL ${scriptUrl} | sh${args.length ? ' -s -- ' + args.join(' ') : ''}`;
 }

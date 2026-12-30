@@ -447,6 +447,17 @@ describe('workbench reads', () => {
     assert.equal((await get(baseUrl + '/work/missing', null)).status, 404);
   });
 
+  it('includes merged source for full planner reads and omits it from summaries', async () => {
+    const path = '/api/tasks/L-task-001';
+    const full = await get(path + '?include_proofs=1', 'dev-planner');
+    const summary = await get(path + '?include_proofs=0', 'dev-planner');
+    assert.equal(full.status, 200);
+    assert.equal(summary.status, 200);
+    assert.match(full.body.merged_source, /\S/);
+    assert.ok(!('merged_source' in summary.body));
+    assert.notEqual(full.headers.get('etag'), summary.headers.get('etag'));
+  });
+
   it('lists tasks and a task detail with server_time, nodes, notes envelope and proposals', async () => {
     const list = await get('/api/tasks');
     assert.equal(list.status, 200);
@@ -1095,8 +1106,8 @@ describe('v2 · workbench writes', () => {
     assert.ok(payload.note_id);
     const envelope = (await api.get('/api/tasks/L-task-003/notes', 'dev-prover')).body;
     assert.equal(envelope.untrusted_data_delimiter, 'untrusted_peer_data');
-    assert.equal(envelope.notes[0].note_id, payload.note_id);
-    assert.equal(envelope.notes[0].author_member, 'bob');
+    assert.equal(envelope.notes.at(-1).note_id, payload.note_id);
+    assert.equal(envelope.notes.at(-1).author_member, 'bob');
 
     const handoffErr = await api.post('/mcp', rpc('task_notes', { action: 'post', task_id: 'L-task-003', kind: 'handoff', content: 'retired kind' }), 'dev-prover');
     assert.equal(handoffErr.body.result.isError, true);
@@ -1104,6 +1115,53 @@ describe('v2 · workbench writes', () => {
     const plannerBroadcast = await api.post('/mcp', rpc('task_notes', { action: 'post', task_id: 'L-task-003', kind: 'planner_broadcast', content: 'authoritative note' }), 'dev-planner');
     assert.equal(plannerBroadcast.body.result.isError, false);
     assert.equal(toolPayload(plannerBroadcast).note.authority, 'authoritative');
+  });
+
+  it('filters node notes before limiting and pages task history from zero without gaps', async (t) => {
+    const local = client(await startMockServer({}, (stop) => t.after(stop)));
+    const task = 'L-task-003';
+    const path = `/api/tasks/${task}/notes`;
+    const read = async (query) => {
+      const response = await local.get(`${path}?${query}`, 'dev-prover');
+      assert.equal(response.status, 200);
+      assert.equal(response.body.task_id, task);
+      return response.body;
+    };
+    const ids = (page) => page.notes.map((note) => note.note_id);
+    const initial = ids(await read('limit=50'));
+    const posted = [];
+    for (let i = 0; i < 52; i++) {
+      if (i === 8) {
+        // Create an ID gap so the cursor cannot accidentally work as a row offset.
+        const other = await local.post('/mcp', rpc('task_notes', {
+          action: 'post', task_id: 'L-task-001', node_id: 'child-1', content: 'another task',
+        }), 'dev-prover');
+        assert.equal(other.body.result.isError, false);
+      }
+      const reply = await local.post('/mcp', rpc('task_notes', {
+        action: 'post', task_id: task, node_id: i < 7 ? 'child-1' : 'child-2', content: `progress ${i}`,
+      }), 'dev-prover');
+      posted.push(toolPayload(reply).note_id);
+    }
+    const all = [...initial, ...posted];
+    assert.ok(all.every((id, i) => Number.isSafeInteger(id) && (i === 0 || id > all[i - 1])));
+    const node = await read('node_id=child-1&limit=5');
+    assert.deepEqual(ids(node), posted.slice(2, 7));
+    assert.ok(node.notes.every((note) => note.task_id === task && note.node_id === 'child-1'));
+    assert.equal(node.latest_note_id, posted.at(-1));
+    assert.deepEqual(ids(await read('')), all.slice(-20));
+    assert.deepEqual(ids(await read('limit=50')), all.slice(-50));
+    const first = ids(await read('since_id=0&limit=50'));
+    assert.equal(first.length, 50);
+    const next = ids(await read(`since_id=${first.at(-1)}&limit=50`));
+    assert.deepEqual([...first, ...next], all);
+    assert.deepEqual(ids(await read(`since_id=${all.at(-1)}&limit=50`)), []);
+    assert.deepEqual(ids(await read('since_id=9223372036854775807')), []);
+    for (const query of ['since_id=-1', 'since_id=9223372036854775808', 'limit=0', 'limit=51', 'limit=1&limit=2']) {
+      assert.equal((await local.get(`${path}?${query}`, 'dev-prover')).status, 400, query);
+    }
+    const list = await local.post('/mcp', rpc('task_notes', { action: 'list', task_id: task }), 'dev-prover');
+    assert.equal(toolPayload(list).notes[0].note_id, posted.at(-1));
   });
 
   it('rejects stale release and pause confirmations after a reclaim on the same node', async (t) => {
@@ -1178,10 +1236,48 @@ describe('v2 · workbench writes', () => {
     const badProof = await api.post('/mcp', rpc('replan_node', { action: 'execute', task_id: task, node_id: 'deep-4-side', proof_body: 'trivial' }), 'dev-admin');
     assert.equal(badProof.body.result.isError, true);
 
-    const reopened = await api.post('/mcp', rpc('replan_node', { action: 'execute', task_id: task, node_id: 'deep-4-side' }), 'dev-admin');
+    const reopened = await api.post('/mcp', rpc('replan_node', {
+      action: 'execute',
+      task_id: task,
+      node_id: 'deep-4-side',
+      operation_id: 'op-reopen-deep-4-side',
+      expected_version: before.version,
+    }), 'dev-admin');
     assert.equal(reopened.body.result.isError, false);
     assert.equal(toolPayload(reopened).version, before.version + 1);
     assert.equal((await node('deep-4-side')).status, 'OPEN');
+
+    // Retrying with the same operation_id is idempotent and does not bump version again.
+    const replayed = await api.post('/mcp', rpc('replan_node', {
+      action: 'execute',
+      task_id: task,
+      node_id: 'deep-4-side',
+      operation_id: 'op-reopen-deep-4-side',
+      expected_version: before.version,
+    }), 'dev-admin');
+    assert.equal(replayed.body.result.isError, false);
+    assert.equal(toolPayload(replayed).version, before.version + 1);
+
+    // Stale expected_version with a new operation_id fails with conflict.
+    const staleReopen = await api.post('/mcp', rpc('replan_node', {
+      action: 'execute',
+      task_id: task,
+      node_id: 'deep-4-side',
+      operation_id: 'op-reopen-stale',
+      expected_version: before.version,
+    }), 'dev-admin');
+    assert.equal(staleReopen.body.result.isError, true);
+
+    // Passing operation_id/expected_version to decompose mode is rejected (matches Rust Host).
+    const badDecompose = await api.post('/mcp', rpc('replan_node', {
+      action: 'execute',
+      task_id: task,
+      node_id: 'deep-4-side',
+      operation_id: 'op-bad-decomp',
+      child_specs: [{ node_id: 'deep-4-side-sub0', statement: 'lemma sub0 : True := trivial' }],
+      glue_proof: 'exact sub0',
+    }), 'dev-admin');
+    assert.equal(badDecompose.body.result.isError, true);
 
     const decomposed = await api.post('/mcp', rpc('replan_node', {
       action: 'execute',
@@ -1193,6 +1289,14 @@ describe('v2 · workbench writes', () => {
     assert.equal(decomposed.body.result.isError, false);
     assert.deepEqual(toolPayload(decomposed).children, ['deep-4-side-sub1']);
     assert.equal((await node('deep-4-side')).status, 'DECOMPOSED');
+
+    // Non-empty shared_prelude on POST /api/tasks is rejected just like Rust Host.
+    const badPrelude = await api.post('/api/tasks', {
+      module_name: 'BadPrelude.Task',
+      frozen_statement: 'theorem bad_prelude : True := trivial',
+      shared_prelude: 'def forbidden : Nat := 1',
+    }, 'dev-admin');
+    assert.equal(badPrelude.status, 400);
 
     // Canonical MCP update_node(action: 'dispatch')
     const paused = await api.post('/mcp', rpc('update_node', { action: 'dispatch', task_id: task, node_ids: ['deep-6-side'], paused: true, reason: '等待复核', category: 'MANUAL', force_release: false }), 'dev-planner');
@@ -1260,7 +1364,8 @@ describe('v2 · deep proof tree fixture (upstream #69)', () => {
   });
 
   it('seeds a task whose tree is >= 6 deep with long statements and every node status', async () => {
-    const overview = (await api.get('/api/tasks/L-deep-tree-069')).body;
+    const fullPath = '/api/tasks/L-deep-tree-069?include_proofs=1';
+    const overview = (await api.get(fullPath)).body;
     const depths = nodeDepths(overview.nodes);
     assert.ok(Math.max(...depths.values()) >= 6);
     assert.equal(depths.get('deep-8'), 8);
@@ -1277,7 +1382,7 @@ describe('v2 · deep proof tree fixture (upstream #69)', () => {
     assert.ok(overview.nodes.every((node) => !node.parent_node_id || ids.has(node.parent_node_id)));
     assert.ok(overview.pending_proposals.length > 0 && ids.has(overview.pending_proposals[0].target_node_id));
     for (const key of ['server_time', 'frozen_statement', 'co_planners', 'catalogue_paused', 'paused_count', 'imports', 'merged_source', 'merge_error']) assert.ok(key in overview, `overview missing ${key}`);
-    assert.equal('merged_source' in (await api.get('/api/tasks/L-deep-tree-069', 'dev-prover')).body, false);
+    assert.equal('merged_source' in (await api.get(fullPath, 'dev-prover')).body, false);
     const row = (await api.get('/api/tasks')).body[0];
     assert.equal(row.task_id, 'L-deep-tree-069');
     assert.equal(row.counts.FAILED, 1);

@@ -186,6 +186,89 @@
   font-variant-numeric: tabular-nums;
 }
 
+.admin-filter-select {
+  display: inline-flex;
+  align-items: center;
+}
+
+.admin-member-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 112px;
+  overflow-y: auto;
+  padding: 2px 0;
+}
+
+.admin-field-label-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-help-inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.admin-help-btn {
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--fs-xs, 12px);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.admin-help-btn:hover,
+.admin-help-btn[aria-expanded='true'] {
+  color: var(--text);
+  border-color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+.admin-help-box {
+  flex: 1 0 100%;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--fs-xs, 12px);
+  line-height: 1.55;
+}
+
+.admin-notice-summary-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.admin-notice-full-body {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--well);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.admin-details[data-empty='true'] > summary {
+  color: var(--subtle);
+  opacity: 0.72;
+}
+
 /* Role checkboxes group */
 
 .admin-role-group {

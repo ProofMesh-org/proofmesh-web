@@ -383,7 +383,7 @@ describe('Admin node attribution', () => {
     renderAdmin();
     fireEvent.click(await screen.findByRole('tab', { name: '归属更正' }));
     await lookup();
-    for (const text of ['p375', 'VERIFIED', 'hard', 'Proxy:cli', 'Proxy', '暂无归属变更记录']) {
+    for (const text of ['p375', '已验证', '困难攻坚', 'Proxy:cli', 'Proxy', '暂无归属变更记录']) {
       expect(screen.getByText(text)).toBeInTheDocument();
     }
     const submit = screen.getByRole('button', { name: '提交更正' });
@@ -418,13 +418,35 @@ describe('Admin node attribution', () => {
     }));
     renderAdmin(tab);
     await lookup();
-    expect(screen.getByText(/仅 VERIFIED 和 DECOMPOSED/)).toBeInTheDocument();
+    expect(screen.getByText(/仅「已验证」和「已拆解」/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '提交更正' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('节点 ID'), { target: { value: 'gone' } });
     expect(screen.queryByText('Proxy:cli')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '查询节点' }));
     expect(await screen.findByText(/未找到节点/)).toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('summarizes long 1000-char attribution reasons with full-text modal and scroll-bounded history (#291)', async () => {
+    const longReason = `${'核对原始对话记录与代交提交哈希，确认该引理由原作者独立推导并委托提交。'.repeat(12)}[END_MARKER]`;
+    mockHost(adminBaseRoutes({
+      [path]: {
+        body: {
+          ...node,
+          history: [
+            { id: 88, at: 1744000100, actor: 'ops', old_contributor: 'Proxy:cli', new_contributor: 'Alice:claude', reason: longReason },
+          ],
+        },
+      },
+    }));
+    renderAdmin(tab);
+    await lookup();
+    const historyRegion = screen.getByRole('region', { name: '节点归属变更记录' });
+    expect(historyRegion).toHaveAttribute('data-scroll-y', 'true');
+    expect(within(historyRegion).queryByText(/\[END_MARKER\]/)).toBeNull();
+    fireEvent.click(within(historyRegion).getByRole('button', { name: '查看全文' }));
+    const dialog = await screen.findByRole('dialog', { name: '归属变更详情 #88' });
+    expect(within(dialog).getByText(/\[END_MARKER\]/)).toBeInTheDocument();
   });
 
   it('distinguishes a missing node from an unavailable route on 404', async () => {
@@ -718,6 +740,113 @@ describe('Tab 2: Member tokens (web#78, invites retired in v4)', () => {
       expect(calls.some((c) => c.method === 'POST' && c.path === '/api/admin/tokens/tok_dyn1/revoke')).toBe(true);
     });
   });
+
+  it('displays label and expires_at, separates active vs historical tokens, distinguishes expired/inactive from revoked, and filters by role and member (#291)', async () => {
+    const richTokens: TokenRecord[] = [
+      {
+        token_id: 'tok_active_1',
+        token_hint: 'pmt_a1…1111',
+        label: '主力工作站',
+        member_id: 'alice',
+        role: 'planner',
+        roles: ['planner'],
+        active: true,
+        source: 'pat',
+        created_at: NOW - 3600,
+        expires_at: null,
+        revoked_at: null,
+      },
+      {
+        token_id: 'tok_active_2',
+        token_hint: 'pmt_b2…2222',
+        label: '验证容器',
+        member_id: 'bob',
+        role: 'verifier',
+        roles: ['verifier'],
+        active: true,
+        source: 'pat',
+        created_at: NOW - 1800,
+        expires_at: NOW + 86400,
+        revoked_at: null,
+      },
+      {
+        token_id: 'tok_expired',
+        token_hint: 'pmt_e3…3333',
+        label: '短期测试令牌',
+        member_id: 'alice',
+        role: 'prover',
+        roles: ['prover'],
+        active: false,
+        source: 'pat',
+        created_at: NOW - 90000,
+        expires_at: NOW - 600,
+        revoked_at: null,
+      },
+      {
+        token_id: 'tok_revoked',
+        token_hint: 'pmt_r4…4444',
+        label: '已撤回旧令牌',
+        member_id: 'bob',
+        role: 'prover',
+        roles: ['prover'],
+        active: false,
+        source: 'pat',
+        created_at: NOW - 100000,
+        expires_at: null,
+        revoked_at: NOW - 1200,
+      },
+      {
+        token_id: 'tok_inactive',
+        token_hint: 'pmt_i5…5555',
+        label: '替代令牌',
+        member_id: 'carol',
+        role: 'prover',
+        roles: ['prover'],
+        active: false,
+        source: 'pat',
+        created_at: NOW - 50000,
+        expires_at: null,
+        revoked_at: null,
+      },
+    ];
+
+    mockHost(adminBaseRoutes({ '/api/admin/tokens': { body: richTokens } }));
+    renderAdmin('/admin?tab=access');
+
+    const activeRegion = await screen.findByRole('region', { name: '成员令牌列表' });
+    expect(await within(activeRegion).findByText('备注 主力工作站')).toBeVisible();
+    expect(within(activeRegion).getByText('永不过期')).toBeVisible();
+    expect(within(activeRegion).getByText('备注 验证容器')).toBeVisible();
+    // Inactive tokens belong in the historical section, not mixed ahead of active ones.
+    expect(within(activeRegion).queryByText('pmt_e3…3333')).toBeNull();
+    expect(within(activeRegion).queryByText('pmt_r4…4444')).toBeNull();
+
+    // Expand historical tokens and check truthful status badges (never falsely "已吊销").
+    fireEvent.click(screen.getByText(/历史 \/ 已失效令牌/));
+    const historyRegion = screen.getByRole('region', { name: '历史成员令牌列表' });
+    const expiredRow = within(historyRegion).getByText('pmt_e3…3333').closest('tr')!;
+    expect(within(expiredRow).getByText('已过期')).toBeVisible();
+    expect(within(expiredRow).queryByText('已吊销')).toBeNull();
+
+    const revokedRow = within(historyRegion).getByText('pmt_r4…4444').closest('tr')!;
+    expect(within(revokedRow).getByText('已吊销')).toBeVisible();
+
+    const inactiveRow = within(historyRegion).getByText('pmt_i5…5555').closest('tr')!;
+    expect(within(inactiveRow).getByText('已失效')).toBeVisible();
+    expect(within(inactiveRow).queryByText('已吊销')).toBeNull();
+
+    // Role filter narrows to verifier tokens only.
+    fireEvent.change(screen.getByLabelText('按角色筛选令牌'), { target: { value: 'verifier' } });
+    expect(within(activeRegion).getByText('bob')).toBeVisible();
+    expect(within(activeRegion).queryByText('alice')).toBeNull();
+
+    // Clear role filter, then select member "alice" via quick-pick pills.
+    fireEvent.change(screen.getByLabelText('按角色筛选令牌'), { target: { value: '' } });
+    const memberGroup = screen.getByRole('group', { name: '按成员查看 PAT' });
+    fireEvent.click(within(memberGroup).getByRole('button', { name: /alice/ }));
+    expect(within(activeRegion).getByText('alice')).toBeVisible();
+    expect(within(activeRegion).queryByText('bob')).toBeNull();
+  });
 });
 
 describe('Tab 3: Notices & settings (409 conflict, contract-only payloads)', () => {
@@ -790,6 +919,12 @@ describe('Tab 3: Notices & settings (409 conflict, contract-only payloads)', () 
     const settingCard = screen.getByText('planner_can_create_tasks').closest('article')!;
     const toggle = within(settingCard).getByRole('switch');
     fireEvent.click(toggle);
+    fireEvent.change(screen.getByLabelText('公告正文'), { target: { value: '未发布的通知' } });
+    fireEvent.click(screen.getByRole('tab', { name: /GitHub 团队/ }));
+    expect(await screen.findByText(/2 项未保存/)).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: '公告与设置' }));
+    expect(screen.getByLabelText('公告正文')).toHaveValue('未发布的通知');
+    expect(toggle).not.toBeChecked();
     fireEvent.click(within(settingCard).getByRole('button', { name: '保存设置' }));
 
     await waitFor(() => {
@@ -2498,6 +2633,7 @@ describe('Tab 5: GitHub team management', () => {
 describe('Tab 6: Goldbach sync & catalogue', () => {
   it.each([
     ['generic non-Goldbach core+admin-control Host', ['health', 'runtime', 'live', 'tiers', 'notices', 'tasks', 'metrics', 'mcp', 'planner', 'admin-control']],
+    ['sync health without admin control', ['tasks', 'planner', 'sync-health']],
     ['missing capabilities manifest', undefined],
   ])('hides Goldbach tab and clamps ?tab=goldbach to overview on %s (X02 SEAM-04)', async (_label, capabilities) => {
     const { calls } = mockHost(
@@ -2626,6 +2762,176 @@ describe('Tab 6: Goldbach sync & catalogue', () => {
   });
 });
 
+describe('#291 Parts 1 & 2 admin enhancements', () => {
+  it('separates active vs historical notices, shows summary with full-text modal, offers clickable help tips, and confirms dangerous pause broadcasts', async () => {
+    const longBody = `${'这是一条超长维护公告说明，用于验证表格摘要截断并支持点开查看全文。'.repeat(3)}\n第二行补充细节。`;
+    const overview = sampleOverview({
+      broadcasts: {
+        schedule: { mode: 'normal', generation: 5, task_id: null, deadline: null },
+        notices: [
+          {
+            id: 6,
+            publisher: 'ada',
+            body: longBody,
+            audience: 'human',
+            level: 'warning',
+            public: true,
+            action: 'inform',
+            delivered: 12,
+            acknowledged: 8,
+            starts_at: NOW - 600,
+            expires_at: NOW + 86400,
+            revoked_at: null,
+          },
+          {
+            id: 4,
+            publisher: 'ada',
+            body: '已被替代的旧调度广播',
+            audience: 'agent',
+            level: 'info',
+            public: false,
+            action: 'focus',
+            delivered: 5,
+            acknowledged: 5,
+            starts_at: NOW - 7200,
+            expires_at: null,
+            revoked_at: null,
+          },
+          {
+            id: 3,
+            publisher: 'ada',
+            body: '已撤销的历史公告',
+            audience: 'human',
+            level: 'info',
+            public: false,
+            action: 'inform',
+            delivered: 3,
+            acknowledged: 2,
+            starts_at: NOW - 9000,
+            expires_at: null,
+            revoked_at: NOW - 1800,
+          },
+        ],
+        leases: [],
+      },
+    });
+
+    const { calls } = mockHost(
+      adminBaseRoutes({
+        '/api/admin/overview': { body: overview },
+        '/api/site-notices': { body: { notices: [] } },
+        '/api/admin/settings': {
+          body: { planner_can_create_tasks: { value: true, startup: true, overridden: false, version: 0 } },
+        },
+        'POST /api/admin/notices': { body: { id: 7 } },
+      }),
+    );
+
+    renderAdmin('/admin?tab=config');
+
+    const activeRegion = await screen.findByRole('region', { name: '现有公告列表' });
+    expect(await within(activeRegion).findByRole('button', { name: '查看全文' })).toBeVisible();
+    // Expired / revoked / superseded notices belong in the collapsible historical section.
+    expect(within(activeRegion).queryByText('已被替代的旧调度广播')).toBeNull();
+    expect(within(activeRegion).queryByText('已撤销的历史公告')).toBeNull();
+    // Destructive revoke button uses danger styling.
+    expect(within(activeRegion).getByRole('button', { name: '撤销' })).toHaveClass('button-danger');
+
+    // Clicking "查看全文" opens a modal containing the full notice text.
+    fireEvent.click(within(activeRegion).getByRole('button', { name: '查看全文' }));
+    const detailDialog = await screen.findByRole('dialog');
+    expect(within(detailDialog).getByText(/第二行补充细节/)).toBeVisible();
+    const closeBtns = within(detailDialog).getAllByRole('button', { name: '关闭' });
+    fireEvent.click(closeBtns[closeBtns.length - 1]);
+
+    // Historical section holds revoked & superseded notices.
+    fireEvent.click(screen.getByText(/历史公告（已过期 \/ 已撤销 \/ 已替代）/));
+    const historyRegion = screen.getByRole('region', { name: '历史公告列表' });
+    expect(within(historyRegion).getByText('已被替代的旧调度广播')).toBeVisible();
+    expect(within(historyRegion).getByText('已撤销的历史公告')).toBeVisible();
+
+    // Clickable explanation toggles explain setting and broadcast action effects.
+    const settingHelpBtn = screen.getByRole('button', { name: '查看允许 Planner 创建任务效果说明' });
+    expect(settingHelpBtn).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(settingHelpBtn);
+    expect(settingHelpBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(/可随时「恢复启动值」回退到服务启动配置/)).toBeVisible();
+
+    // Publishing a high-impact pause broadcast uses danger button and asks for confirmation.
+    fireEvent.change(screen.getByLabelText('动作'), { target: { value: 'pause' } });
+    fireEvent.change(screen.getByLabelText('公告正文'), { target: { value: '紧急暂停新接单' } });
+    const publishBtn = screen.getByRole('button', { name: '发布公告' });
+    expect(publishBtn).toHaveClass('button-danger');
+    fireEvent.click(publishBtn);
+
+    const pauseDialog = await screen.findByRole('dialog');
+    expect(within(pauseDialog).getByText(/暂停领取新的证明节点/)).toBeVisible();
+    fireEvent.click(within(pauseDialog).getByRole('button', { name: '确认发布暂停广播' }));
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === 'POST' &&
+            c.path === '/api/admin/notices' &&
+            (c.body as Record<string, unknown>).action === 'pause',
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('orders online verifiers before offline verifiers by default and retains muted 0-count audit entry in GithubTab', async () => {
+    const overview = sampleOverview({
+      live: {
+        ...sampleOverview().live,
+        workers: [
+          { worker_id: 'w-offline-1', status: 'OFFLINE', active_jobs: 0, max_concurrency: 4, trusted: true },
+          { worker_id: 'w-online-1', status: 'ONLINE', active_jobs: 1, max_concurrency: 4, trusted: true },
+        ],
+      },
+      github: {
+        deadline: null,
+        requests: [],
+        members: [{ github_id: 101, login: 'ada', member_id: 'ada', roles: ['admin'] }],
+        legacy: [],
+        audit: [],
+      },
+    });
+    mockHost(
+      adminBaseRoutes({
+        '/api/admin/overview': { body: overview },
+        '/api/verifiers': {
+          body: {
+            verifier_mode: 'remote',
+            online_workers: 1,
+            total_workers: 2,
+            workers: [
+              { worker_id: 'w-offline-1', status: 'OFFLINE', backend: 'lean', active_jobs: 0, max_concurrency: 4, jobs_completed: 99, jobs_failed: 0, trusted: true },
+              { worker_id: 'w-online-1', status: 'ONLINE', backend: 'lean', active_jobs: 1, max_concurrency: 4, jobs_completed: 5, jobs_failed: 0, trusted: true },
+            ],
+            jobs: { QUEUED: 0, CLAIMED: 1, DONE: 104, FAILED: 0 },
+          },
+        },
+      }),
+    );
+
+    renderAdmin('/admin?tab=verifiers');
+    const workersTable = await screen.findByRole('region', { name: '已登记验证节点' });
+    await within(workersTable).findByText('w-online-1');
+    const rows = within(workersTable).getAllByRole('row').slice(1);
+    expect(rows[0].textContent).toContain('w-online-1');
+    expect(rows[1].textContent).toContain('w-offline-1');
+
+    // Switch to GitHub tab: 0-count audit log remains visible & muted, and deactivate button uses danger styling.
+    fireEvent.click(screen.getByRole('tab', { name: 'GitHub 团队' }));
+    const auditSummary = await screen.findByText('最近团队管理审计日志');
+    const auditDetails = auditSummary.closest('details')!;
+    expect(auditDetails).toHaveAttribute('data-empty', 'true');
+    expect(within(auditDetails).getByText('0 条')).toBeVisible();
+    const membersRegion = screen.getByRole('region', { name: '已绑定 GitHub 成员' });
+    expect(within(membersRegion).getByRole('button', { name: '停用成员' })).toHaveClass('button-danger');
+  });
+});
+
 describe('Model directory management', () => {
   const row = { version: 'v1', model_id: 'example-model', tier: 'B', aliases: ['example-alias'] };
   const routes = (extra: Record<string, MockRoute> = {}) => adminBaseRoutes({
@@ -2677,6 +2983,27 @@ describe('Model directory management', () => {
     expect(screen.getByRole('button', { name: '保存修改' })).toBeDisabled();
     fireEvent.submit(aliases.closest('form')!);
     expect(calls.some((call) => call.method === 'PUT')).toBe(false);
+  });
+
+  it('notifies other tabs if the save completes after leaving the model panel', async () => {
+    const sent = vi.fn();
+    vi.stubGlobal('BroadcastChannel', class {
+      closed = false;
+      postMessage(value: string) { if (!this.closed) sent(value); }
+      close() { this.closed = true; }
+    });
+    const { fetchMock } = mockHost(routes());
+    renderAdmin('/admin?tab=models');
+    fireEvent.click(await screen.findByRole('button', { name: '编辑' }));
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { finish = resolve; });
+    fetchMock.mockReturnValueOnce(pending);
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    fireEvent.click(screen.getByRole('tab', { name: '总览与运维' }));
+    await waitFor(() => expect(screen.queryByLabelText('规范 model_id')).toBeNull());
+    expect(sent).not.toHaveBeenCalled();
+    finish(new Response(JSON.stringify({ ...row, version: 'v2' })));
+    await waitFor(() => expect(sent).toHaveBeenCalledWith('refresh'));
   });
 
   it('preserves a draft rejected by the Host after the last read', async () => {

@@ -4,7 +4,7 @@ import { CopyButton } from '@/components/ui';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import { readCollection, type ClaimableWork, type MemberCollection, type PendingDelivery } from './memberReads';
-import { verificationLabel } from './verification';
+import { evidenceLabel, researchKindLabel, verificationLabel } from './verification';
 import './MemberQueues.css';
 
 function Identifier({ label, id }: { label: string; id: string }) {
@@ -21,7 +21,7 @@ function WorkRow({ work }: { work: ClaimableWork }) {
   return (
     <li>
       <strong><Link state={state} to={`/projects/${encodeURIComponent(work.project_id)}/work/${encodeURIComponent(work.work_id)}`}>{work.title}</Link></strong>
-      <p>{work.bench_id} · {work.kind} · 清单 {work.manifest_version}</p>
+      <p>{work.bench_id} · {researchKindLabel(work.kind)} · 清单 {work.manifest_version}</p>
       <p>版本 {work.work_version} · 租约轮次 {work.lease_epoch}</p>
       {work.sources.length === 1 ? (
         <p>来源交付 <code>{work.sources[0].delivery_id}</code> · 版本 {work.sources[0].version}</p>
@@ -33,11 +33,11 @@ function WorkRow({ work }: { work: ClaimableWork }) {
 
 function DeliveryRow({ item }: { item: PendingDelivery }) {
   const { state } = useLocation();
-  const evidence = item.evidence_level === 'numerical' ? '数值证据' : item.evidence_level;
+  const evidence = evidenceLabel(item.evidence_level);
   return (
     <li>
       <strong><Link state={state} to={`/projects/${encodeURIComponent(item.project_id)}/deliveries/${encodeURIComponent(item.delivery_id)}`}>{item.work_id} · 版本 {item.version}</Link></strong>
-      <p>{item.bench_id} · {item.kind} · 作者 {item.author_id}</p>
+      <p>{item.bench_id} · {researchKindLabel(item.kind)} · 作者 {item.author_id}</p>
       <p>{evidence} · 复核状态：待复核 · 验证状态：{verificationLabel(item.verification_status)}</p>
       <Identifier label="交付" id={item.delivery_id} />
     </li>

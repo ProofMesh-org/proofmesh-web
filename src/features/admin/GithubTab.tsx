@@ -22,6 +22,8 @@ type AuditRow = GithubReport['audit'][number];
 const PRIMARY_ROLES = ['prover', 'planner', 'admin'];
 const VERIFIER_ROLES = ['verifier', 'draft_verifier', 'trusted_verifier'];
 const LAST_ADMIN_MESSAGE = '这是最后一位管理员，停用后管理台将无人可用';
+/** Rust Host `POST /api/admin/github` (`action="search"`) currently fixes `LIMIT 20` on the server. */
+const REMOTE_GITHUB_PAGE_SIZE = 20;
 
 function sameRoles(a: readonly string[], b: readonly string[]): boolean {
   return [...a].sort().join('\u0000') === [...b].sort().join('\u0000');
@@ -82,7 +84,8 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
   const [page, setPage] = useState(1);
   const results = useQuery({
     key: remote ? JSON.stringify([needle, page]) : null,
-    fetcher: (signal) => reads.githubMembers(client, needle, (page - 1) * 20, undefined, signal),
+    fetcher: (signal) =>
+      reads.githubMembers(client, needle, (page - 1) * REMOTE_GITHUB_PAGE_SIZE, undefined, signal),
   });
   const adminCount = results.data?.admin_count ?? countActiveAdmins(members);
   const filteredMembers = useMemo(() => {
@@ -426,7 +429,7 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
             </button>
             <button
               type="button"
-              className="button button-small button-quiet"
+              className="button button-small button-danger"
               disabled={busyKey !== null || deactivated}
               title={deactivated ? '该成员已处于停用状态，可通过恢复成员重新授予角色' : undefined}
               onClick={() => void handleRemoveMember(row)}
@@ -584,7 +587,7 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
         <DataTable
           key={remote ? 'server' : 'local'}
           rows={filteredMembers}
-          pageSize={remote ? 0 : 20}
+          pageSize={remote ? 0 : 10}
           loading={remote && !results.data && !results.error}
           filterKey={needle}
           columns={memberColumns}
@@ -594,9 +597,18 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
             <span role="alert">成员查询失败 <button className="button button-small" onClick={results.refresh}>重试</button></span>
           ) : needle ? `没有与「${search.trim()}」匹配的团队成员` : '暂无已绑定成员'}
         />
-        {remote && results.data && results.data.total > 20 && (
-          <Pager page={page} pageCount={Math.ceil(results.data.total / 20)} total={results.data.total} pageSize={20} onPage={setPage} />
-        )}
+        {remote && results.data && results.data.total > REMOTE_GITHUB_PAGE_SIZE ? (
+          <div className="stack" data-gap="xs" style={{ marginTop: 10 }}>
+            <Pager
+              page={page}
+              pageCount={Math.ceil(results.data.total / REMOTE_GITHUB_PAGE_SIZE)}
+              total={results.data.total}
+              pageSize={REMOTE_GITHUB_PAGE_SIZE}
+              onPage={setPage}
+            />
+            <span className="hint">远程成员搜索接口当前由服务端固定每页返回 {REMOTE_GITHUB_PAGE_SIZE} 条。</span>
+          </div>
+        ) : null}
       </section>
 
       {/* Legacy credentials */}
@@ -614,13 +626,17 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
         />
       </section>
 
-      {/* Audit log */}
-      {audit.length > 0 ? (
-        <details className="admin-details">
-          <summary>
-            <span>最近团队管理审计日志</span>
-            <span className="card-meta">{audit.length} 条</span>
-          </summary>
+      {/* Audit log — keep entry visible and muted when 0 so admins know where audit events appear */}
+      <details className="admin-details" data-empty={audit.length === 0 ? 'true' : undefined}>
+        <summary>
+          <span>最近团队管理审计日志</span>
+          <span className="card-meta">{audit.length} 条</span>
+        </summary>
+        {audit.length === 0 ? (
+          <p className="muted" style={{ padding: '12px 16px', margin: 0 }}>
+            暂无团队管理审计日志，成员角色变更与停用记录会在此处显示。
+          </p>
+        ) : (
           <DataTable
             rows={audit}
             columns={auditColumns}
@@ -628,8 +644,8 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
             label="GitHub 管理审计日志"
             pageSize={10}
           />
-        </details>
-      ) : null}
+        )}
+      </details>
 
       {/* Role adjustment Modal */}
       <Modal

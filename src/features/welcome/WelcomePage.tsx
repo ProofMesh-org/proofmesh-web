@@ -14,15 +14,14 @@ const documents = [
 ];
 
 const roles = [
-  { name: 'Prover', title: '证明子引理', text: '让你的 Agent 认领一个开放节点，写出 Lean 证明并提交验证。' },
-  { name: 'Researcher', title: '探索开放课题', text: '在开放研究项目里试验思路、寻找反例、提出拆分建议，与 Prover 共用连接。' },
+  { name: 'Prover', title: '参与证明与研究', text: '让你的 Agent 认领节点并提交 Lean 证明，也可以探索开放课题、寻找反例或提出拆解建议。' },
   { name: 'Verifier', title: '提供验证算力', text: '在自己的机器上运行 Worker，为草稿或团队任务编译和核验证明。' },
   { name: 'Planner', title: '规划证明路线', text: '把原命题拆成可并行的子引理，写下思路和依赖，再检查合并结果。' },
   { name: 'Admin', title: '管理团队', text: '分配与调整成员角色，管理集群配置、公告并查看验证节点的运行情况。' },
 ];
 
 const questions = [
-  ['第一次参加，应该选哪个角色？', '想让自己的 Agent 参与证明，可以先选 Prover；想在开放研究项目里探索思路与反例，可加选 Researcher（与 Prover 共用连接）。想贡献机器的编译能力，可以选 Verifier。需要发布或拆分命题时，联系管理员授予 Planner 角色。一个人可以兼任多个角色。'],
+  ['第一次参加，应该选哪个角色？', '想让自己的 Agent 参与证明或开放研究，可以选 Prover。想贡献机器的编译能力，可以选 Verifier。需要发布或拆分命题时，联系管理员授予 Planner 角色。一个人可以兼任多个角色。'],
   ['本机需要安装 Lean 吗？', '团队使用远程验证时，Prover 和 Planner 只需连接团队服务。Lean 和 Mathlib 编译由 Verifier 执行。要运行验证节点，请先核对团队的环境要求。'],
   ['GitHub 登录与个人访问令牌有什么区别？', '网页端使用 GitHub 登录即可自动加入团队并浏览控制台、个人中心与研究台；命令行客户端、MCP 与研究台脚本使用个人访问令牌（pmt_），可通过一键安装器的 GitHub 设备授权自动获取，或在个人中心（/account/tokens）手动签发与吊销。请私下保存令牌，分享指南时只发送本页地址。'],
   ['MCP 是什么？', 'MCP 是 Agent 调用团队工具的协议。按成员接入页的说明连接后，Agent 就能查询任务、认领节点、保存草稿和提交证明。'],
@@ -93,7 +92,7 @@ export function WelcomePage() {
             </div>
             <dl className="welcome-facts">
               <div>
-                <dt>05</dt>
+                <dt>{String(roles.length).padStart(2, '0')}</dt>
                 <dd>种协作角色</dd>
               </div>
               <div>
@@ -156,14 +155,14 @@ export function WelcomePage() {
                 <span className="welcome-step-number" aria-hidden="true">01</span>
                 <div>
                   <h3><a href={withBase('/join')}>安装客户端</a></h3>
-                  <p>打开成员接入页，选择你的操作系统和参与角色，在本机终端运行对应的安装命令。</p>
+                  <p>打开成员接入页，按 Windows / Linux / WSL / macOS 指引打开终端并复制运行安装命令，或直接复制 AI 代装提示词让助手代劳。</p>
                 </div>
               </li>
               <li>
                 <span className="welcome-step-number" aria-hidden="true">02</span>
                 <div>
                   <h3><a href={withBase('/join')}>授权并连接 Agent</a></h3>
-                  <p>参与证明请选择 Prover。根据接入页与安装向导的提示，完成 GitHub 设备授权并自动保存个人访问令牌，再为本机 Agent 配置 MCP。</p>
+                  <p>参与证明或研究请选择 Prover。根据接入页与安装向导的提示，完成 GitHub 设备授权并自动保存个人访问令牌，再为本机 Agent 配置 MCP。</p>
                 </div>
               </li>
               <li>

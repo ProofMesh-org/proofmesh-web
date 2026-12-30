@@ -29,7 +29,6 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
   const [tagsRaw, setTagsRaw] = useState('');
   const [ownerPlanner, setOwnerPlanner] = useState('');
   const [coPlannersRaw, setCoPlannersRaw] = useState('');
-  const [sharedPrelude, setSharedPrelude] = useState('');
   const [dispatchEnabled, setDispatchEnabled] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -45,14 +44,13 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
     setTagsRaw('');
     setOwnerPlanner(!isAdmin && memberId ? memberId : '');
     setCoPlannersRaw('');
-    setSharedPrelude('');
     setDispatchEnabled(true);
     setBusy(false);
     setError('');
   }, [open, isAdmin, memberId]);
 
   useUnsavedDraftGuard(
-    open && Boolean(taskId.trim() || moduleName.trim() || frozenStatement.trim() || sharedPrelude.trim()),
+    open && Boolean(taskId.trim() || moduleName.trim() || frozenStatement.trim()),
   );
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -92,7 +90,6 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
     if (owner) body.owner_planner = owner;
     const coPlanners = parseListInput(coPlannersRaw);
     if (coPlanners.length) body.co_planners = coPlanners;
-    if (sharedPrelude.trim()) body.shared_prelude = sharedPrelude;
 
     setBusy(true);
     setError('');
@@ -192,7 +189,7 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
             value={importsRaw}
             onChange={(event) => setImportsRaw(event.target.value)}
           />
-          <span className="field-hint">逗号或换行分隔。</span>
+          <span className="field-hint">逗号或换行分隔；共享依赖请通过 imports 引入（服务端不接受非空 shared_prelude）。</span>
         </div>
 
         <div className="field">
@@ -263,21 +260,6 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
             value={coPlannersRaw}
             onChange={(event) => setCoPlannersRaw(event.target.value)}
           />
-        </div>
-
-        <div className="field field-wide">
-          <label className="field-label" htmlFor="wb-create-prelude">
-            共享前置代码（shared_prelude，可选）
-          </label>
-          <textarea
-            id="wb-create-prelude"
-            className="textarea wb-code-input"
-            rows={3}
-            placeholder="原生任务请留空；依赖模块请填写上方 imports"
-            value={sharedPrelude}
-            onChange={(event) => setSharedPrelude(event.target.value)}
-          />
-          <span className="field-hint">原生任务请留空（v4 服务端不支持非空 shared_prelude，请通过 imports 引入依赖模块）。</span>
         </div>
 
         <div className="field field-wide">

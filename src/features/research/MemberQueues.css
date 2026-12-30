@@ -39,6 +39,12 @@
   list-style: none;
 }
 
+.member-queue ul {
+  max-height: 440px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
 .member-summary ul {
   display: flex;
   flex-wrap: wrap;
