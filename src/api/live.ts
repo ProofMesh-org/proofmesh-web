@@ -22,6 +22,10 @@ export interface LiveCapacityTier {
   /** False marks compatibility zeroes. Older hosts omit these flags. */
   reported?: boolean;
   queue_reported?: boolean;
+  /** True when the host has incomplete data for this tier. */
+  partial?: boolean;
+  /** Whether the host confirms the free-slot count. */
+  free_slots_reported?: boolean;
   workers?: number;
   free_slots?: number;
   queued?: number;
