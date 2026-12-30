@@ -34,26 +34,40 @@ async function readAccountPoints(client: ApiClient, memberId: string, signal: Ab
   return data;
 }
 
-async function readPointsSource<T>(read: Promise<T>) {
+async function readPointsSource<T>(read: Promise<T>, recordLimit: (error: ApiError) => void) {
   try {
     return { data: await read, error: null };
   } catch (error) {
-    if (isAbortError(error) || (error instanceof ApiError && error.unauthorized)) {
-      throw error;
-    }
+    if (isAbortError(error) || (error instanceof ApiError && error.unauthorized)) throw error;
+    if (error instanceof ApiError && error.rateLimited) recordLimit(error);
     return { data: null, error };
   }
 }
 
-export async function readPointsSources(client: ApiClient, memberId: string, hasDetail: boolean, signal: AbortSignal) {
-  // Commit both reads as one snapshot so a denied query drops both payloads.
-  const [board, details] = await Promise.all([
-    readPointsSource(readAccountLeaderboard(client, signal)),
-    hasDetail ? readPointsSource(readAccountPoints(client, memberId, signal)) : null,
-  ]);
-  const rateLimit = [board.error, details?.error].find((error) => error instanceof ApiError && error.rateLimited);
-  if (rateLimit) throw rateLimit;
-  return { board, details: details?.data ?? null };
+export interface PointsSnapshot {
+  board: { data: Leaderboard | null; error: unknown };
+  details: AccountPointsDetails | null;
+}
+
+export function createPointsReader(client: ApiClient, memberId: string, hasDetail: boolean) {
+  const retry = { error: null as ApiError | null };
+  const recordLimit = (error: ApiError) => {
+    if (retry.error === null || (error.retryAfterAt ?? 0) > (retry.error.retryAfterAt ?? 0)) {
+      retry.error = error;
+    }
+  };
+
+  return async (signal: AbortSignal): Promise<PointsSnapshot> => {
+    if (retry.error && (retry.error.retryAfterAt ?? 0) > Date.now()) throw retry.error;
+    retry.error = null;
+    // A denied read drops the snapshot immediately. The sibling can still report its retry deadline.
+    const [board, details] = await Promise.all([
+      readPointsSource(readAccountLeaderboard(client, signal), recordLimit),
+      hasDetail ? readPointsSource(readAccountPoints(client, memberId, signal), recordLimit) : null,
+    ]);
+    if (retry.error) throw retry.error;
+    return { board, details: details?.data ?? null };
+  };
 }
 
 function matchesMember(value: unknown, memberId: string) {

@@ -884,4 +884,68 @@ describe('personal points panel', () => {
     fireEvent(document, new Event('visibilitychange'));
     expect(calls.filter((call) => call.path === '/api/leaderboard')).toHaveLength(count);
   });
+
+  it('waits for the later of two concurrent Retry-After deadlines', async () => {
+    const { calls } = mockHost({
+      ...signedInBootstrap,
+      'GET /api/web/bootstrap': { body: { ...signedInBootstrap['GET /api/web/bootstrap'].body, capabilities: ['member_points'] } },
+      'POST /auth/github/account': { body: sampleAccount() },
+      '/api/leaderboard': { status: 429, headers: { 'Retry-After': '30' } },
+      '/api/me/points': { status: 429, headers: { 'Retry-After': '90' } },
+    });
+    renderAt('/account');
+    const panel = await screen.findByRole('region', { name: '个人积分' });
+    expect(await within(panel).findByText(/请求过于频繁.*9[0-1] 秒后/)).toBeInTheDocument();
+    const pointsCalls = () => calls.filter((call) => ['/api/leaderboard', '/api/me/points'].includes(call.path));
+    expect(pointsCalls()).toHaveLength(2);
+    try {
+      vi.setSystemTime(Date.now() + 45_000);
+      await act(async () => { fireEvent(document, new Event('visibilitychange')); });
+      expect(pointsCalls()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['/api/leaderboard', '/api/me/points'])('keeps Retry-After from %s when the sibling denies access', async (limitedPath) => {
+    const { fetchMock } = mockHost({
+      ...signedInBootstrap,
+      'GET /api/web/bootstrap': { body: { ...signedInBootstrap['GET /api/web/bootstrap'].body, capabilities: ['member_points'] } },
+      'POST /auth/github/account': { body: sampleAccount() },
+      '/api/leaderboard': { body: pointsBoard([contributionRow]) },
+      '/api/me/points': { body: { member_id: 'octo', breakdown: { proof: 721 } } },
+    });
+    const normalFetch = fetchMock.getMockImplementation()!;
+    const pointsPaths = ['/api/leaderboard', '/api/me/points'];
+    let rejectReads = false;
+    let releaseLimit: (() => void) | undefined;
+    fetchMock.mockImplementation(async (input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (!rejectReads || !pointsPaths.includes(path)) return normalFetch(input, init);
+      if (path !== limitedPath) return new Response(null, { status: 401 });
+      await new Promise<void>((resolve) => { releaseLimit = resolve; });
+      return new Response(null, { status: 429, headers: { 'Retry-After': '90' } });
+    });
+
+    renderAt('/account');
+    const panel = await screen.findByRole('region', { name: '个人积分' });
+    expect(await within(panel).findByText('721 积分')).toBeInTheDocument();
+    expect(within(panel).getByText('257')).toBeInTheDocument();
+    rejectReads = true;
+    fireEvent(document, new Event('visibilitychange'));
+    expect(await within(panel).findByText(/当前会话无法读取个人积分/)).toBeInTheDocument();
+    expect(within(panel).queryByText('721 积分')).not.toBeInTheDocument();
+    expect(within(panel).queryByText('257')).not.toBeInTheDocument();
+    expect(releaseLimit).toBeDefined();
+    await act(async () => { releaseLimit!(); });
+
+    const pointsCalls = () => fetchMock.mock.calls.filter(([input]) =>
+      pointsPaths.includes(new URL(String(input), 'http://localhost').pathname));
+    expect(pointsCalls()).toHaveLength(4);
+    await act(async () => { fireEvent(document, new Event('visibilitychange')); });
+    expect(await within(panel).findByText(/请求过于频繁.*9[0-1] 秒后/)).toBeInTheDocument();
+    expect(pointsCalls()).toHaveLength(4);
+    expect(within(panel).queryByText('721 积分')).not.toBeInTheDocument();
+    expect(within(panel).queryByText('257')).not.toBeInTheDocument();
+  });
 });

@@ -1,4 +1,5 @@
 ﻿import { Link } from 'react-router-dom';
+import { useMemo } from 'react';
 import { ApiError, errorMessage, type ApiClient } from '@/api/client';
 import type { GithubAccount, WorkNodeRef } from '@/api/types';
 import { Badge } from '@/components/ui';
@@ -6,7 +7,7 @@ import { formatInteger, formatPercent } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { formatScore, formatTimestamp, isFiniteNumber } from './format';
 import {
-  contributionBreakdown, findRankedMember, leaseProgress, pointsTimeline, readPointsSources, type Contribution,
+  contributionBreakdown, createPointsReader, findRankedMember, leaseProgress, pointsTimeline, type Contribution, type PointsSnapshot,
 } from './points';
 import './AccountPointsPanel.css';
 
@@ -22,9 +23,10 @@ const pollIntervalMs = 90_000;
 
 export function AccountPointsPanel({ memberId, client, capabilities, credits, solved = [] }: Props) {
   const hasDetail = capabilities?.includes('member_points') ?? false;
+  const fetcher = useMemo(() => createPointsReader(client, memberId ?? '', hasDetail), [client, memberId, hasDetail]);
   const query = useQuery({
     key: memberId ? JSON.stringify([memberId, hasDetail]) : null,
-    fetcher: (signal) => readPointsSources(client, memberId!, hasDetail, signal),
+    fetcher,
     interval: pollIntervalMs,
     clearDataOnUnauthorized: true,
   });
@@ -51,7 +53,7 @@ export function AccountPointsPanel({ memberId, client, capabilities, credits, so
 function PointsContent({
   data, error, memberId, credits, solved,
 }: Required<Pick<Props, 'memberId' | 'solved'>> & {
-  data: Awaited<ReturnType<typeof readPointsSources>> | null;
+  data: PointsSnapshot | null;
   error: Error | null;
   credits: Props['credits'];
 }) {
