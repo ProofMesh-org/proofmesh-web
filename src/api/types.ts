@@ -843,6 +843,92 @@ export interface McpCallResponse {
   error?: { code: number; message: string; data?: unknown };
 }
 
+/* ---------------------------- verification jobs ---------------------------- */
+
+/** Verifier routing channel (`GRAYSCALE_CONTRACT` §2.1). */
+export type VerifierChannel = 'default' | 'pmev';
+
+/** Role of a Lean module inside a PMEV multi-file DAG manifest. */
+export type VerificationModuleRole = 'definitions' | 'proof';
+
+/** One module entry in a PMEV multi-file verification request (`GRAYSCALE_CONTRACT` §2.1). */
+export interface VerificationModuleSpec {
+  module_name?: string;
+  path?: string;
+  role?: VerificationModuleRole;
+  code: string;
+  imports?: string[];
+  deps?: string[];
+  signatures?: string[];
+  is_root?: boolean;
+}
+
+export type VerificationJobOperation = 'verify_draft' | 'submit_proof';
+
+/** `POST /api/verification-jobs` request payload (`GRAYSCALE_CONTRACT` §2.1). */
+export interface CreateVerificationJobBody {
+  operation: VerificationJobOperation;
+  node_id: string;
+  proof_body?: string;
+  helpers?: string;
+  imports?: string[];
+  auto_narrow_init?: boolean;
+  agent_id?: string;
+  /** Must be paired with `submission_id` (`pm-host` `validate_paired_submission`). */
+  lease_epoch?: number;
+  /** Required whenever `lease_epoch` is set; must match `^[A-Za-z0-9_.-]{1,96}$`. */
+  submission_id?: string;
+  tokens_used?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  verifier_channel?: VerifierChannel;
+  modules?: VerificationModuleSpec[];
+}
+
+export interface VerificationDiagnostic {
+  severity?: string;
+  line?: number;
+  column?: number;
+  message?: string;
+}
+
+export interface VerificationResultPayload {
+  ok?: boolean;
+  verified?: boolean;
+  trusted?: boolean;
+  draft_only?: boolean;
+  compiler_checked?: boolean;
+  status?: string;
+  outcome?: string;
+  execution_class?: string | null;
+  failure_class?: string | null;
+  error_code?: string | null;
+  retryable?: boolean;
+  diagnostics?: VerificationDiagnostic[];
+  backend?: string;
+  duration_ms?: number;
+  error?: string;
+  stderr?: string;
+  stdout?: string;
+  output?: string;
+  [key: string]: unknown;
+}
+
+/** `POST /api/verification-jobs` (202) and `GET /api/verification-jobs/{job_id}` (200) envelope. */
+export interface VerificationJobResponse {
+  job_id?: string;
+  status?: string;
+  pending?: boolean;
+  operation?: VerificationJobOperation | string;
+  node_id?: string;
+  node_version?: number;
+  lease_epoch?: number;
+  submission_id?: string;
+  verifier_channel?: VerifierChannel | string;
+  result?: VerificationResultPayload | null;
+  [key: string]: unknown;
+}
+
 /* ---------------------------------- admin ---------------------------------- */
 
 export interface SettingControl {

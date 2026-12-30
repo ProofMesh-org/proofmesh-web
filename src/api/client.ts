@@ -14,6 +14,7 @@ import { GET_TIMEOUT_MS, apiBase } from './config';
 export interface ApiErrorOptions {
   status: number;
   path: string;
+  code?: string;
   reloadStatus?: string;
   retryAfterSeconds?: number;
   retryAfterAt?: number;
@@ -23,6 +24,7 @@ export interface ApiErrorOptions {
 export class ApiError extends Error {
   readonly status: number;
   readonly path: string;
+  readonly code?: string;
   readonly reloadStatus?: string;
   readonly retryAfterSeconds?: number;
   readonly retryAfterAt?: number;
@@ -33,6 +35,7 @@ export class ApiError extends Error {
     this.name = 'ApiError';
     this.status = options.status;
     this.path = options.path;
+    this.code = options.code;
     this.reloadStatus = options.reloadStatus;
     this.retryAfterSeconds = options.retryAfterSeconds;
     this.retryAfterAt = options.retryAfterAt;
@@ -182,10 +185,36 @@ export class ApiClient {
     const cache = this.cache;
     const token = options.omitAuth ? '' : this.readToken();
     if (token) headers.Authorization = `Bearer ${token}`;
+
+    let body: BodyInit | undefined;
+    if (method !== 'DELETE') {
+      const jsonText = JSON.stringify(data ?? {});
+      const rawBytes = UTF8_ENCODER.encode(jsonText) as Uint8Array<ArrayBuffer>;
+      if (rawBytes.byteLength > MAX_UNCOMPRESSED_JSON_BODY_BYTES) {
+        throw new ApiError(
+          `请求载荷体积（${(rawBytes.byteLength / (1024 * 1024)).toFixed(2)} MiB）超过 32.0 MiB 未压缩上限（413），请精简或拆分提交内容`,
+          { status: 413, path },
+        );
+      }
+      if (rawBytes.byteLength > GZIP_REQUEST_THRESHOLD_BYTES && typeof CompressionStream === 'function') {
+        const compressed = await gzipBytes(rawBytes);
+        if (compressed.byteLength > MAX_COMPRESSED_JSON_BODY_BYTES) {
+          throw new ApiError(
+            `请求载荷在 gzip 压缩后（${(compressed.byteLength / (1024 * 1024)).toFixed(2)} MiB）仍超过 16.0 MiB 网关上限（413），请精简或分批提交`,
+            { status: 413, path },
+          );
+        }
+        headers['Content-Encoding'] = 'gzip';
+        body = compressed;
+      } else {
+        body = jsonText;
+      }
+    }
+
     const response = await fetch(this.base() + path, {
       method,
       headers,
-      body: method === 'DELETE' ? undefined : JSON.stringify(data ?? {}),
+      body,
       redirect: 'error',
       signal: options.signal,
     });
@@ -204,6 +233,50 @@ export class ApiClient {
     }
     return (response.status === 204 ? undefined : parsed.value) as T;
   }
+}
+
+/** Auto-compress JSON bodies larger than 64 KiB via `CompressionStream('gzip')`. */
+export const GZIP_REQUEST_THRESHOLD_BYTES = 64 * 1024;
+/** Host streaming decompression hard cap (`GRAYSCALE_CONTRACT` §1: 32 MiB). */
+export const MAX_UNCOMPRESSED_JSON_BODY_BYTES = 32 * 1024 * 1024;
+/** Host / reverse-proxy compressed request body hard cap (`GRAYSCALE_CONTRACT` §1: 16 MiB). */
+export const MAX_COMPRESSED_JSON_BODY_BYTES = 16 * 1024 * 1024;
+
+const UTF8_ENCODER = new TextEncoder();
+
+async function gzipBytes(rawBytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  const cs = new CompressionStream('gzip');
+  const writer = cs.writable.getWriter();
+  const reader = cs.readable.getReader();
+
+  const chunks: Uint8Array[] = [];
+  let totalLength = 0;
+
+  const writeTask = (async () => {
+    await writer.write(rawBytes);
+    await writer.close();
+  })();
+
+  const readTask = (async () => {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        totalLength += value.byteLength;
+      }
+    }
+  })();
+
+  await Promise.all([writeTask, readTask]);
+
+  const merged = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
 }
 
 const NON_JSON_MESSAGE = '服务返回了非 JSON 响应，请检查部署代理或 Host 状态';
@@ -251,16 +324,53 @@ export function parseRetryAfterSeconds(
   return undefined;
 }
 
+const KNOWN_VERIFICATION_ERROR_CODES = [
+  'PMEV_GRAYSCALE_INFLIGHT_LIMIT',
+  'definitions_budget_exceeded',
+  'pmev_grayscale_unavailable',
+] as const;
+
+export type KnownVerificationErrorCode = (typeof KNOWN_VERIFICATION_ERROR_CODES)[number];
+
+function detectKnownVerificationCode(raw: string | undefined): KnownVerificationErrorCode | undefined {
+  if (!raw) return undefined;
+  for (const code of KNOWN_VERIFICATION_ERROR_CODES) {
+    if (raw === code || raw.includes(code)) return code;
+  }
+  return undefined;
+}
+
 function toError(status: number, path: string, body: unknown, headers?: HeaderReader): ApiError {
   const record = (body ?? {}) as Record<string, unknown>;
-  const message =
-    typeof record.error === 'string' && record.error ? record.error : `HTTP ${status}`;
+  const nestedError =
+    typeof record.error === 'object' && record.error !== null
+      ? (record.error as Record<string, unknown>)
+      : undefined;
+  const rawMessage =
+    typeof record.error === 'string' && record.error
+      ? record.error
+      : typeof nestedError?.message === 'string' && nestedError.message
+        ? nestedError.message
+        : typeof record.message === 'string' && record.message
+          ? record.message
+          : '';
+  const explicitCode =
+    typeof record.code === 'string' && record.code
+      ? record.code
+      : typeof record.error_code === 'string' && record.error_code
+        ? record.error_code
+        : typeof nestedError?.code === 'string' && nestedError.code
+          ? nestedError.code
+          : undefined;
+  const code = explicitCode ?? detectKnownVerificationCode(rawMessage);
+  const message = rawMessage || explicitCode || `HTTP ${status}`;
   const nowMs = Date.now();
   const retryAfterSeconds = parseRetryAfterSeconds(headers, body, nowMs);
   const retryAfterAt = retryAfterSeconds !== undefined ? nowMs + retryAfterSeconds * 1000 : undefined;
   return new ApiError(message, {
     status,
     path,
+    code,
     reloadStatus: typeof record.reload_status === 'string' ? record.reload_status : undefined,
     retryAfterSeconds,
     retryAfterAt,
@@ -274,8 +384,94 @@ export function formatRetryTime(retryAfterAt: number): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
+function formatRetrySuffix(error: ApiError): string {
+  if (typeof error.retryAfterAt === 'number' && Number.isFinite(error.retryAfterAt)) {
+    const remaining = Math.max(0, Math.ceil((error.retryAfterAt - Date.now()) / 1000));
+    const at = formatRetryTime(error.retryAfterAt);
+    return remaining > 0
+      ? `请在 ${remaining} 秒后（${at}）重试`
+      : '冷却已结束，现在可以重试';
+  }
+  if (typeof error.retryAfterSeconds === 'number' && Number.isFinite(error.retryAfterSeconds)) {
+    return error.retryAfterSeconds > 0
+      ? `请在 ${error.retryAfterSeconds} 秒后重试`
+      : '请稍后重试';
+  }
+  return '请等待当前在途作业完成后重试';
+}
+
+export interface StructuredVerificationErrorInfo {
+  code: KnownVerificationErrorCode;
+  status?: number;
+  title: string;
+  badge: string;
+  guidance: string;
+  detail?: string;
+}
+
+/** Extracts structured PMEV grayscale guidance from an HTTP `ApiError` or MCP `Error`. */
+export function describeVerificationError(error: unknown): StructuredVerificationErrorInfo | null {
+  const apiErr = error instanceof ApiError ? error : null;
+  const rawMsg = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  const bodyRecord =
+    apiErr && apiErr.body && typeof apiErr.body === 'object'
+      ? (apiErr.body as Record<string, unknown>)
+      : undefined;
+  const bodyDetail =
+    typeof bodyRecord?.detail === 'string' && bodyRecord.detail.trim()
+      ? bodyRecord.detail.trim()
+      : typeof bodyRecord?.message === 'string' && bodyRecord.message.trim() && bodyRecord.message.trim() !== apiErr?.code
+        ? bodyRecord.message.trim()
+        : undefined;
+  const known =
+    detectKnownVerificationCode(apiErr?.code)
+    ?? detectKnownVerificationCode(rawMsg)
+    ?? (typeof bodyRecord?.error === 'string' ? detectKnownVerificationCode(bodyRecord.error) : undefined);
+  if (!known) return null;
+
+  if (known === 'PMEV_GRAYSCALE_INFLIGHT_LIMIT') {
+    const retryHint = apiErr ? formatRetrySuffix(apiErr) : '请等待当前在途作业完成后重试';
+    const extra = rawMsg && rawMsg !== known ? rawMsg : bodyDetail;
+    return {
+      code: known,
+      status: apiErr?.status ?? 429,
+      title: 'PMEV 灰测在途并发已达上限',
+      badge: `${apiErr?.status ?? 429} · PMEV_GRAYSCALE_INFLIGHT_LIMIT`,
+      guidance: `同一成员同时最多允许 1 单 PMEV 大作业（> 2.0 MiB 单文件或多文件模块包）在途，全站同时最多允许 3 单多文件 DAG 作业在途；${retryHint}。`,
+      detail: extra,
+    };
+  }
+
+  if (known === 'definitions_budget_exceeded') {
+    const extra = rawMsg && rawMsg !== known ? rawMsg : bodyDetail;
+    return {
+      code: known,
+      status: apiErr?.status ?? 400,
+      title: '定义模块体积预算超限',
+      badge: `${apiErr?.status ?? 400} · definitions_budget_exceeded`,
+      guidance: '多文件清单中 role="definitions" 的定义模块源码总和不得超过 2.0 MiB（2,097,152 B）。请将定理与引理证明移入 role="proof" 的证明模块后再提交。',
+      detail: extra,
+    };
+  }
+
+  const extra = rawMsg && rawMsg !== known ? rawMsg : bodyDetail;
+  return {
+    code: known,
+    status: apiErr?.status ?? 503,
+    title: 'PMEV 灰测边缘验证通道暂不可用',
+    badge: `${apiErr?.status ?? 503} · pmev_grayscale_unavailable`,
+    guidance: 'PMEV 灰测边缘服务暂时不可达；为保证大文件与双回执密钥安全，灰测请求不会自动降级至旧验证池，请稍后重试。',
+    detail: extra,
+  };
+}
+
 /** Message helper used by views: never show "undefined". */
 export function errorMessage(error: unknown): string {
+  const structured = describeVerificationError(error);
+  if (structured) {
+    const detailPart = structured.detail ? `（${structured.detail}）` : '';
+    return `${structured.title}（${structured.badge}）：${structured.guidance}${detailPart}`;
+  }
   if (error instanceof ApiError && error.rateLimited) {
     const base = error.message && error.message !== 'HTTP 429'
       ? `请求过于频繁（429：${error.message}）`
