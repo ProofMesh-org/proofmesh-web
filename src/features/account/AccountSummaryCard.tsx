@@ -43,7 +43,7 @@ export function AccountSummaryCard({
       : null;
 
   const welcomeDetail = account.member_id
-    ? `已关联团队成员 ${account.member_id}，可在此管理在线节点与${devicePat ? "个人访问令牌" : "已授权设备"}。`
+    ? `已关联团队成员 ${account.member_id}，可在此查看租约并管理${devicePat ? "个人访问令牌" : "已授权设备"}。`
     : account.pending
       ? `成员 ${account.pending} 的旧令牌绑定申请正在等待管理员审批。`
       : devicePat ? '未找到可用的成员身份，请联系管理员。' : '请先在下方凭团队邀请码加入，或绑定已有成员令牌以开启完整权限。';

@@ -5,7 +5,6 @@ import type { NodeRow, TaskDetail } from '../src/api/types';
 import { ConfirmProvider, ToastProvider } from '../src/components/ui';
 import { SessionProvider, writeStoredToken } from '../src/core/session';
 import * as accountFormat from '../src/features/account/format';
-import { AgentsSection } from '../src/features/account/AgentsSection';
 import { PersonalTokensSection } from '../src/features/account/PersonalTokensSection';
 import { ProofTreeTab } from '../src/features/workbench/ProofTreeTab';
 import { mockHost } from './helpers';
@@ -184,73 +183,5 @@ describe('Account sections · form input isolation from DataTable re-renders', (
     expect(await screen.findByTestId('created-pat-plaintext')).toHaveTextContent(
       'pmt_secret_plaintext_once',
     );
-  });
-
-  it('isolates parallel Prover stepper edits from AgentsSection DataTable row re-renders', async () => {
-    writeStoredToken('tok-member');
-    let desired = 2;
-    const { calls } = mockHost({
-      'GET /api/web/bootstrap': {
-        body: { github_enabled: false, capabilities: ['agents', 'tasks'] },
-      },
-      'GET /api/health': {
-        body: { ok: true, role: 'prover', roles: ['prover'], member_id: 'alice' },
-      },
-      'GET /api/me/agents?activity=1': () => ({
-        body: {
-          member_id: 'alice',
-          desired_count: desired,
-          max_instances: 4,
-          online_count: 1,
-          solved_hour: 5,
-          agents: [
-            {
-              slot: 1,
-              agent_id: 'alice:prover-1',
-              enabled: true,
-              status: 'working',
-              node_id: 'N-101',
-              last_seen_at: 1730005000,
-              solved_hour: 5,
-              access_id: 'acc_1',
-            },
-          ],
-        },
-      }),
-      'POST /api/me/agents': () => {
-        desired = 3;
-        return { body: { ok: true } };
-      },
-    });
-
-    const statusSpy = vi.spyOn(accountFormat, 'agentStatusMeta');
-    render(
-      <MemoryRouter>
-        <SessionProvider>
-          <ToastProvider>
-            <ConfirmProvider>
-              <AgentsSection identityKey="token:0:alice" />
-            </ConfirmProvider>
-          </ToastProvider>
-        </SessionProvider>
-      </MemoryRouter>,
-    );
-
-    expect(await screen.findByText('alice:prover-1')).toBeVisible();
-    statusSpy.mockClear();
-
-    // Clicking +/- and editing the stepper input must not re-render AgentSlotsTable rows.
-    fireEvent.click(screen.getByRole('button', { name: '增加并行数量' }));
-    fireEvent.click(screen.getByRole('button', { name: '减少并行数量' }));
-    fireEvent.click(screen.getByRole('button', { name: '增加并行数量' }));
-    expect(statusSpy).toHaveBeenCalledTimes(0);
-
-    // Submitting still calls POST /api/me/agents and refreshes the report.
-    fireEvent.click(screen.getByRole('button', { name: '应用并行数' }));
-    await waitFor(() => {
-      const post = calls.find((c) => c.method === 'POST' && c.path === '/api/me/agents');
-      expect(post?.body).toEqual({ count: 3 });
-    });
-    expect(await screen.findByText('3 / 4')).toBeVisible();
   });
 });

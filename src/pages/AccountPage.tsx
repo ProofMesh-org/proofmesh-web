@@ -2,9 +2,9 @@
  *
  * Supports both Host authentication modes:
  *   - GitHub OAuth: reads account summary via `POST /auth/github/account {}`,
- *     shows credits breakdown, personal access tokens, and online Prover agents.
+ *     shows credits breakdown, personal access tokens, and lease usage and Agent activity.
  *   - Member token (`!bootstrap.github_enabled`): identifies the caller via
- *     `session.health` and renders personal access tokens & online Prover agents.
+ *     `session.health` and renders personal access tokens & lease usage and Agent activity.
  */
 
 import { Suspense, lazy, useEffect, useState } from 'react';

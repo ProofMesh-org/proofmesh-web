@@ -244,7 +244,7 @@ describe('AgentsSection verifying quota UI', () => {
     });
 
     renderAppAt('/account');
-    const agentsSection = await screen.findByRole('region', { name: '我的在线节点与 Agent 管理' });
+    const agentsSection = await screen.findByRole('region', { name: '租约与 Agent 活动' });
     await within(agentsSection).findByText('octo:prover-1-abc', { selector: 'td' });
 
     const solvingLabel = within(agentsSection).getByText('解题中');
@@ -293,7 +293,7 @@ describe('AgentsSection verifying quota UI', () => {
     });
 
     renderAppAt('/account');
-    const agentsSection = await screen.findByRole('region', { name: '我的在线节点与 Agent 管理' });
+    const agentsSection = await screen.findByRole('region', { name: '租约与 Agent 活动' });
     await within(agentsSection).findByText('octo:legacy-1');
 
     expect(within(agentsSection).queryByText('解题中')).toBeNull();

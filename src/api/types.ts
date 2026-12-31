@@ -266,7 +266,7 @@ export interface GithubAccount {
 
 /** `GET /api/me/agents(?activity=1)` — parallel Prover instances of the caller.
  *  `solved_hour`, `access_id` and `online_count` are only filled with `activity`. */
-export interface AgentSlot {
+export interface AgentActivity {
   slot: number;
   agent_id: string;
   status: 'idle' | 'working' | 'offline' | string;
@@ -296,19 +296,13 @@ export interface AgentsReport {
   verifying_count?: number | null;
   remaining_leases?: number | null;
   verifying?: AgentVerifyingEntry[] | null;
-  agents: AgentSlot[];
+  agents: AgentActivity[];
   online_count?: number | null;
   solved_hour?: number | null;
 }
 
 /** Same endpoint with `?activity=1`. */
 export type AgentsActivityReport = AgentsReport;
-
-/** Alias kept for readability in account views. */
-export type AgentActivity = AgentSlot;
-
-/** `POST /api/me/agents` — exactly one of `count` (0..max) or `stop` (slots). */
-export type SetAgentsBody = { count: number } | { stop: number[] };
 
 /** `POST /api/me/agents/revoke` */
 export interface RevokeAgentBody {

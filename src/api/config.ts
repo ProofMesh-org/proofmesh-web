@@ -44,7 +44,7 @@ export function hasVerifierPool(bootstrap: BootstrapResponse): boolean {
   return bootstrap.capabilities?.includes('verifiers') ?? true;
 }
 
-/** Account Prover agent slot management (/api/me/agents). Defaults to true on legacy Hosts without a manifest. */
+/** Member lease usage and Agent activity (/api/me/agents). Defaults to true on legacy Hosts without a manifest. */
 export function hasAgentsCapability(bootstrap: BootstrapResponse): boolean {
   return hasCapability(bootstrap, 'agents');
 }

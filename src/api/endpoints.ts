@@ -73,7 +73,6 @@ import type {
   ReviewProjectDeliveryBody,
   ReviewProjectDeliveryResult,
   RevokeAgentBody,
-  SetAgentsBody,
   SiteNoticesResponse,
   SubmitProjectDeliveryBody,
   SubmitProjectDeliveryResult,
@@ -400,7 +399,6 @@ export const commands = {
   githubAccount: (api: Writer, signal?: Signal) =>
     api.post<GithubAccount>(paths.githubAccount(), {}, { signal }),
   logoutGithub: (api: Writer) => api.post<unknown>(paths.githubLogout(), {}),
-  setAgents: (api: Writer, body: SetAgentsBody) => api.post<AgentsReport>(paths.meAgents(), body),
   revokeAgentAccess: (api: Writer, body: RevokeAgentBody) => api.post<AgentsReport>(paths.meAgentsRevoke(), body),
   createMemberPat: (api: Writer, body: CreateMemberPatBody) =>
     api.post<CreatedMemberPat>(paths.meTokens(), body),
