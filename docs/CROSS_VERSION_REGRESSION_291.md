@@ -9,11 +9,11 @@
 npm run typecheck
 npx vitest run tests/cross-version-regression-291.test.tsx
 
-# 2. 生产构建 + 零依赖无头 Chromium 实机回归（桌面 1440px + 移动 390px）
+# 2. 生产构建 + 零依赖无头 Chromium 实机回归（桌面 1440px + 移动 390px，独立临时 Chrome profile）
 npm run build
 node scripts/check_291_regression_browser.mjs
-# 可选保存截图用于人工视觉复核：
-# node scripts/check_291_regression_browser.mjs --shots-dir ./regression-shots-291
+# 可选指定临时 profile 目录与截图目录：
+# PM_291_TMP_DIR=./tmp-chrome node scripts/check_291_regression_browser.mjs --shots-dir ./regression-shots-291
 ```
 
 ## 验收项覆盖矩阵

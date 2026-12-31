@@ -3,14 +3,19 @@
  * Real-browser cross-version regression runner for Issue #291.
  *
  * Uses zero extra npm dependencies: boots `mock/server.mjs` and `vite preview`
- * on ephemeral loopback ports, drives headless Chrome/Chromium via raw CDP over
- * Node 22 built-in WebSocket, and verifies:
- *   - Zero uncaught JS exceptions across key desktop (1440x900) and mobile (390x844) routes
- *   - Mobile 390px zero horizontal overflow (`scrollWidth <= innerWidth + 1`) across
- *     Home, Join, Monitor, Tasks, Workbench, Deep Proof Tree, Account, and Admin
- *   - Admin console access/overview/config controls & danger styling
- *   - Long-list default 10-row paging & numeric page-size input
- *   - First-time onboarding wizard platform tabs, 4-step sequence & AI install prompt
+ * on ephemeral loopback ports, drives headless Chrome/Chromium with an isolated
+ * temporary `--user-data-dir` via raw CDP over Node 22 built-in WebSocket, and
+ * verifies across both desktop (1440x900) and mobile (390x844) viewports:
+ *   - Zero uncaught JS exceptions and zero horizontal overflow (`scrollWidth <= innerWidth + 1`)
+ *   - Desktop & mobile default 10-row paging + live numeric page-size interaction on 390px
+ *   - Account PAT section & deep proof tree rendering
+ *   - Admin overview maintenance confirmation dialog, access tab role filter, and
+ *     config tab clickable setting help disclosure
+ *   - First-time onboarding platform tabs, 4-step sequence & safe AI install prompt
+ *
+ * Env:
+ *   CHROME_BIN       Override headless Chrome/Chromium binary path
+ *   PM_291_TMP_DIR   Base directory for isolated Chrome profile (defaults to os.tmpdir())
  *
  * Usage:
  *   npm run build && node scripts/check_291_regression_browser.mjs [--shots-dir <dir>]
@@ -18,13 +23,15 @@
 
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { dirname, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const CDP_CMD_TIMEOUT_MS = 15_000;
 
 function parseArgs(argv) {
   const idx = argv.indexOf('--shots-dir');
@@ -46,6 +53,12 @@ function findChromeBinary() {
   throw new Error('No headless Chrome/Chromium binary found (set CHROME_BIN to override).');
 }
 
+function createIsolatedProfileDir() {
+  const base = process.env.PM_291_TMP_DIR ? resolve(process.env.PM_291_TMP_DIR) : tmpdir();
+  mkdirSync(base, { recursive: true });
+  return mkdtempSync(join(base, 'pm-291-chrome-'));
+}
+
 async function freePort() {
   return new Promise((resolvePort, reject) => {
     const srv = createServer();
@@ -63,7 +76,7 @@ async function waitForHttp(url, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: AbortSignal.timeout(2_000) });
       if (res.ok || res.status < 500) return;
     } catch {
       /* server still booting */
@@ -73,24 +86,99 @@ async function waitForHttp(url, timeoutMs = 15_000) {
   throw new Error(`Timed out waiting for ${url}`);
 }
 
+function signalProcess(child, signal) {
+  if (process.platform !== 'win32' && child.pid) {
+    try {
+      process.kill(-child.pid, signal);
+      return true;
+    } catch {
+      /* fall through to direct child.kill */
+    }
+  }
+  try {
+    return child.kill(signal);
+  } catch {
+    return false;
+  }
+}
+
+/** Terminate a child process (and its POSIX process group) without hanging if already exited. */
+async function stopProcess(child, timeoutMs = 4_000) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit').catch(() => undefined);
+  if (!signalProcess(child, 'SIGTERM')) return;
+  let timer;
+  const timedOut = await Promise.race([
+    exited.then(() => false),
+    new Promise((res) => {
+      timer = setTimeout(() => res(true), timeoutMs);
+    }),
+  ]);
+  clearTimeout(timer);
+  if (timedOut && child.exitCode === null && child.signalCode === null) {
+    signalProcess(child, 'SIGKILL');
+    let killTimer;
+    await Promise.race([
+      exited,
+      new Promise((res) => {
+        killTimer = setTimeout(res, 1_500);
+      }),
+    ]);
+    clearTimeout(killTimer);
+  }
+}
+
 class CdpSession {
   constructor(wsUrl) {
     this.ws = new WebSocket(wsUrl);
     this.nextId = 1;
     this.pending = new Map();
     this.exceptions = [];
+    this.closed = false;
   }
 
-  async connect() {
+  rejectAllPending(reason) {
+    for (const { reject, timer } of this.pending.values()) {
+      clearTimeout(timer);
+      reject(reason);
+    }
+    this.pending.clear();
+  }
+
+  async connect(timeoutMs = CDP_CMD_TIMEOUT_MS) {
+    let timer;
     await new Promise((resolveOpen, rejectOpen) => {
-      this.ws.addEventListener('open', resolveOpen, { once: true });
-      this.ws.addEventListener('error', (err) => rejectOpen(new Error(String(err.message || err))), { once: true });
+      timer = setTimeout(() => rejectOpen(new Error(`CDP WebSocket connect timed out after ${timeoutMs}ms`)), timeoutMs);
+      this.ws.addEventListener(
+        'open',
+        () => {
+          clearTimeout(timer);
+          resolveOpen();
+        },
+        { once: true },
+      );
+      this.ws.addEventListener(
+        'error',
+        (err) => {
+          clearTimeout(timer);
+          rejectOpen(new Error(String(err.message || err)));
+        },
+        { once: true },
+      );
+    });
+    this.ws.addEventListener('close', () => {
+      this.closed = true;
+      this.rejectAllPending(new Error('CDP WebSocket closed while command was in flight'));
+    });
+    this.ws.addEventListener('error', () => {
+      this.rejectAllPending(new Error('CDP WebSocket error while command was in flight'));
     });
     this.ws.addEventListener('message', (event) => {
       const msg = JSON.parse(String(event.data));
       if (msg.id && this.pending.has(msg.id)) {
-        const { resolve: res, reject: rej } = this.pending.get(msg.id);
+        const { resolve: res, reject: rej, timer: cmdTimer } = this.pending.get(msg.id);
         this.pending.delete(msg.id);
+        clearTimeout(cmdTimer);
         if (msg.error) rej(new Error(`CDP ${msg.error.code}: ${msg.error.message}`));
         else res(msg.result);
       } else if (msg.method === 'Runtime.exceptionThrown') {
@@ -104,11 +192,25 @@ class CdpSession {
     await this.send('DOM.enable');
   }
 
-  send(method, params = {}) {
+  send(method, params = {}, timeoutMs = CDP_CMD_TIMEOUT_MS) {
+    if (this.closed) {
+      return Promise.reject(new Error(`CDP session already closed before ${method}`));
+    }
     const id = this.nextId++;
     return new Promise((resolveCmd, rejectCmd) => {
-      this.pending.set(id, { resolve: resolveCmd, reject: rejectCmd });
-      this.ws.send(JSON.stringify({ id, method, params }));
+      const timer = setTimeout(() => {
+        if (this.pending.delete(id)) {
+          rejectCmd(new Error(`CDP command ${method} timed out after ${timeoutMs}ms`));
+        }
+      }, timeoutMs);
+      this.pending.set(id, { resolve: resolveCmd, reject: rejectCmd, timer });
+      try {
+        this.ws.send(JSON.stringify({ id, method, params }));
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        rejectCmd(err);
+      }
     });
   }
 
@@ -137,7 +239,7 @@ class CdpSession {
     await this.send('Page.navigate', { url });
     const deadline = Date.now() + 12_000;
     while (Date.now() < deadline) {
-      await delay(250);
+      await delay(200);
       const ready = await this.evalJson(waitExpression);
       if (ready) return;
     }
@@ -150,12 +252,18 @@ class CdpSession {
   }
 
   close() {
+    this.closed = true;
+    this.rejectAllPending(new Error('CDP session closed'));
     try {
       this.ws.close();
     } catch {
       /* ignore */
     }
   }
+}
+
+function assertCondition(cond, message) {
+  if (!cond) throw new Error(message);
 }
 
 async function run() {
@@ -166,46 +274,57 @@ async function run() {
   if (shotsDir) mkdirSync(shotsDir, { recursive: true });
 
   const chromeBin = findChromeBinary();
+  const chromeProfileDir = createIsolatedProfileDir();
   const mockPort = await freePort();
   const webPort = await freePort();
   const cdpPort = await freePort();
   const origin = `http://127.0.0.1:${webPort}`;
 
-  const mock = spawn(process.execPath, ['mock/server.mjs', '--port', String(mockPort)], {
-    cwd: ROOT,
-    env: { ...process.env, MOCK_HOST: '127.0.0.1', MOCK_TOKENLESS_WORKBENCH: '1' },
-    stdio: 'ignore',
-  });
-  const preview = spawn(
-    'npx',
-    ['vite', 'preview', '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'],
-    {
-      cwd: ROOT,
-      env: { ...process.env, VITE_API_TARGET: `http://127.0.0.1:${mockPort}` },
-      stdio: 'ignore',
-    },
-  );
-  const chrome = spawn(
-    chromeBin,
-    [
-      '--headless=new',
-      '--no-sandbox',
-      '--disable-gpu',
-      '--hide-scrollbars',
-      `--remote-debugging-port=${cdpPort}`,
-      '--window-size=1440,900',
-      'about:blank',
-    ],
-    { stdio: 'ignore' },
-  );
-
+  let mock = null;
+  let preview = null;
+  let chrome = null;
   let cdp = null;
+
   try {
+    const posixDetached = process.platform !== 'win32';
+    mock = spawn(process.execPath, ['mock/server.mjs', '--port', String(mockPort)], {
+      cwd: ROOT,
+      env: { ...process.env, MOCK_HOST: '127.0.0.1', MOCK_TOKENLESS_WORKBENCH: '1' },
+      detached: posixDetached,
+      stdio: 'ignore',
+    });
+    preview = spawn(
+      'npx',
+      ['vite', 'preview', '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'],
+      {
+        cwd: ROOT,
+        env: { ...process.env, VITE_API_TARGET: `http://127.0.0.1:${mockPort}` },
+        detached: posixDetached,
+        stdio: 'ignore',
+      },
+    );
+    chrome = spawn(
+      chromeBin,
+      [
+        '--headless=new',
+        '--no-sandbox',
+        '--disable-gpu',
+        '--hide-scrollbars',
+        '--no-first-run',
+        '--no-default-browser-check',
+        `--user-data-dir=${chromeProfileDir}`,
+        `--remote-debugging-port=${cdpPort}`,
+        '--window-size=1440,900',
+        'about:blank',
+      ],
+      { detached: posixDetached, stdio: 'ignore' },
+    );
+
     await waitForHttp(`http://127.0.0.1:${mockPort}/api/runtime`);
     await waitForHttp(`${origin}/`);
     await waitForHttp(`http://127.0.0.1:${cdpPort}/json/list`);
 
-    const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
+    const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`, { signal: AbortSignal.timeout(5_000) })).json();
     const pageTarget = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
     if (!pageTarget) throw new Error('Could not find CDP page target');
 
@@ -214,7 +333,7 @@ async function run() {
 
     const results = [];
 
-    // Seed dev-admin token in localStorage for authenticated admin/account/workbench routes
+    // Seed dev-admin token in isolated browser localStorage for authenticated admin/account/workbench checks
     await cdp.goto(`${origin}/`, `Boolean(document.querySelector('h1'))`);
     const storageKey = `proofmesh_token_${encodeURIComponent(origin)}`;
     const tokenPayload = JSON.stringify({ token: 'dev-admin', expiresAt: Date.now() + 3600_000 });
@@ -226,54 +345,143 @@ async function run() {
         path: '/',
         ready: `Boolean(document.querySelector('.join-card .install-command'))`,
         assert: `({ hasH1: Boolean(document.querySelector('h1')), hasCommand: Boolean(document.querySelector('.install-command')?.textContent?.includes('install')) })`,
+        verify: (d, vp) => {
+          assertCondition(d.hasH1 && d.hasCommand, `Home missing heading/command on ${vp}`);
+        },
       },
       {
         name: 'join-onboarding',
         path: '/join',
         ready: `document.querySelectorAll('.step-item').length >= 4 && Boolean(document.querySelector('.join-prompt-preview'))`,
         assert: `({ steps: document.querySelectorAll('.step-item').length, hasAiPrompt: Boolean(document.querySelector('.join-prompt-preview')?.textContent?.includes('请勿读取或打印任何令牌')), platforms: document.querySelectorAll('[role="tab"]').length })`,
+        verify: (d, vp) => {
+          assertCondition(d.steps >= 4 && d.platforms === 3 && d.hasAiPrompt, `Join onboarding incomplete on ${vp}: ${JSON.stringify(d)}`);
+        },
       },
       {
         name: 'workbench-directory',
         path: '/workbench',
         ready: `document.querySelectorAll('.wb-task-item').length > 0 && Boolean(document.querySelector('input.pager-size-input'))`,
         assert: `({ cards: document.querySelectorAll('.wb-task-item').length, defaultPageSize: document.querySelector('input.pager-size-input')?.value ?? null })`,
+        verify: (d, vp) => {
+          assertCondition(d.defaultPageSize === '10' && d.cards > 0 && d.cards <= 10, `Expected <=10 cards (size=10) on /workbench (${vp}), got ${JSON.stringify(d)}`);
+        },
       },
       {
         name: 'monitor-tasks-table',
         path: '/monitor?tab=tasks',
         ready: `document.querySelectorAll('table tbody tr').length > 0 && Boolean(document.querySelector('input.pager-size-input'))`,
-        assert: `({ rows: document.querySelectorAll('table tbody tr').length, defaultPageSize: document.querySelector('input.pager-size-input')?.value ?? null })`,
+        assert: `(() => {
+          const input = document.querySelector('input.pager-size-input');
+          const initialSize = input?.value ?? null;
+          const initialRows = document.querySelectorAll('table tbody tr').length;
+          return { initialRows, initialSize };
+        })()`,
+        interactive: async () => {
+          // Verify live numeric page-size change (10 -> 5) works on both desktop and 390px mobile
+          await cdp.evalJson(`(() => {
+            const input = document.querySelector('input.pager-size-input');
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            setter.call(input, '5');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+            input.dispatchEvent(new Event('blur'));
+          })()`);
+          await delay(150);
+          return cdp.evalJson(`({ resizedRows: document.querySelectorAll('table tbody tr').length })`);
+        },
+        verify: (d, vp) => {
+          assertCondition(d.initialSize === '10' && d.initialRows > 0 && d.initialRows <= 10, `Expected default 10 rows on /monitor?tab=tasks (${vp}): ${JSON.stringify(d)}`);
+          assertCondition(d.resizedRows === 5, `Expected 5 rows after numeric page-size change on /monitor?tab=tasks (${vp}): ${JSON.stringify(d)}`);
+        },
       },
       {
         name: 'workbench-deep-tree',
         path: '/workbench/L-deep-tree-069',
         ready: `document.querySelectorAll('.wb-tree-row').length > 0`,
-        assert: `({ treeRows: document.querySelectorAll('.wb-tree-row').length, hasOverflowBadge: Boolean(document.querySelector('.wb-depth-badge')) })`,
+        assert: `({ treeRows: document.querySelectorAll('.wb-tree-row').length, hasDepthBadge: Boolean(document.querySelector('.wb-depth-badge')) })`,
+        verify: (d, vp) => {
+          assertCondition(d.treeRows > 0 && d.hasDepthBadge, `Deep proof tree missing rows/depth badge on ${vp}: ${JSON.stringify(d)}`);
+        },
       },
       {
         name: 'account',
         path: '/account',
-        ready: `Boolean(document.querySelector('h1')?.textContent?.includes('个人中心')) && Boolean(document.querySelector('.account'))`,
+        ready: `Boolean(document.querySelector('h1')?.textContent?.includes('个人中心')) && Boolean(document.body.textContent?.includes('个人访问令牌'))`,
         assert: `({ heading: document.querySelector('h1')?.textContent?.trim() ?? '', hasPatSection: Boolean(document.body.textContent?.includes('个人访问令牌')) })`,
+        verify: (d, vp) => {
+          assertCondition(d.heading === '个人中心' && d.hasPatSection, `Account page missing PAT section on ${vp}: ${JSON.stringify(d)}`);
+        },
       },
       {
         name: 'admin-overview',
         path: '/admin',
         ready: `Boolean(document.querySelector('button.button-danger'))`,
-        assert: `({ hasDangerMaintBtn: Boolean(document.querySelector('button.button-danger')?.textContent?.includes('维护模式')) })`,
+        assert: `({ hasMaintBtn: Boolean(document.querySelector('button.button-danger')?.textContent?.includes('维护模式')) })`,
+        interactive: async () => {
+          // Open maintenance confirmation dialog, assert impact warning appears, then cancel cleanly
+          await cdp.evalJson(`document.querySelector('button.button-danger')?.click()`);
+          await delay(150);
+          const opened = await cdp.evalJson(`(() => {
+            const dlg = document.querySelector('[role="dialog"]');
+            const hasImpactText = Boolean(dlg?.textContent?.includes('暂停全部 Prover/Planner'));
+            const cancelBtn = Array.from(dlg?.querySelectorAll('button') ?? []).find((b) => b.textContent?.trim() === '取消');
+            cancelBtn?.click();
+            return { dialogOpened: Boolean(dlg), hasImpactText };
+          })()`);
+          await delay(100);
+          return opened;
+        },
+        verify: (d, vp) => {
+          assertCondition(d.hasMaintBtn && d.dialogOpened && d.hasImpactText, `Admin maintenance danger confirm failed on ${vp}: ${JSON.stringify(d)}`);
+        },
       },
       {
         name: 'admin-access',
         path: '/admin?tab=access',
-        ready: `Boolean(document.body.textContent?.includes('成员令牌')) && document.querySelectorAll('table tbody tr').length > 0`,
-        assert: `({ tokenRows: document.querySelectorAll('table tbody tr').length, hasRoleSelect: Boolean(document.querySelector('select')) })`,
+        ready: `document.querySelectorAll('table tbody tr').length > 0 && Boolean(document.querySelector('select'))`,
+        assert: `({ initialRows: document.querySelectorAll('table tbody tr').length, hasRoleSelect: Boolean(document.querySelector('select')) })`,
+        interactive: async () => {
+          // Exercise role filter dropdown and confirm the controlled select updates and narrows/preserves rows
+          const applied = await cdp.evalJson(`(() => {
+            const sel = document.querySelector('select');
+            const options = Array.from(sel?.options ?? []).map((o) => o.value);
+            const targetRole = options.includes('verifier') ? 'verifier' : options[1] || '';
+            if (sel && targetRole) {
+              const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+              setter.call(sel, targetRole);
+              sel.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            return { roleApplied: targetRole };
+          })()`);
+          await delay(100);
+          const after = await cdp.evalJson(`({
+            selectedValue: document.querySelector('select')?.value ?? '',
+            filteredRows: document.querySelectorAll('table tbody tr').length,
+          })`);
+          return { ...applied, ...after };
+        },
+        verify: (d, vp) => {
+          assertCondition(
+            d.initialRows > 0 && d.hasRoleSelect && Boolean(d.roleApplied) && d.selectedValue === d.roleApplied && d.filteredRows <= d.initialRows,
+            `Admin access controls incomplete on ${vp}: ${JSON.stringify(d)}`,
+          );
+        },
       },
       {
         name: 'admin-config',
         path: '/admin?tab=config',
         ready: `document.querySelectorAll('.admin-help-btn').length > 0`,
         assert: `({ helpButtons: document.querySelectorAll('.admin-help-btn').length })`,
+        interactive: async () => {
+          // Toggle the first setting help button and confirm aria-expanded + note disclosure
+          await cdp.evalJson(`document.querySelector('.admin-help-btn')?.click()`);
+          await delay(100);
+          return cdp.evalJson(`({ expanded: document.querySelector('.admin-help-btn')?.getAttribute('aria-expanded'), hasNote: Boolean(document.querySelector('.admin-help-box[role="note"]')) })`);
+        },
+        verify: (d, vp) => {
+          assertCondition(d.helpButtons > 0 && d.expanded === 'true' && d.hasNote, `Admin config help disclosure failed on ${vp}: ${JSON.stringify(d)}`);
+        },
       },
     ];
 
@@ -284,7 +492,7 @@ async function run() {
       await cdp.setViewport(viewport.width, viewport.height, viewport.mobile);
       for (const check of routeChecks) {
         await cdp.goto(`${origin}${check.path}`, check.ready);
-        await delay(250);
+        await delay(200);
         const metrics = await cdp.evalJson(`(() => {
           const doc = document.documentElement;
           return {
@@ -299,41 +507,31 @@ async function run() {
           await cdp.screenshot(resolve(shotsDir, `${check.name}-${viewport.label}.png`));
         }
 
-        const ok = metrics.overflowPx <= 1;
-        results.push({ route: check.path, name: check.name, viewport: viewport.label, ok, ...metrics });
-        if (!ok) {
-          throw new Error(
-            `Horizontal overflow on ${check.path} (${viewport.label}): scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth}`,
-          );
+        if (check.interactive) {
+          const extra = await check.interactive();
+          Object.assign(metrics.details, extra);
         }
+
+        assertCondition(
+          metrics.overflowPx <= 1,
+          `Horizontal overflow on ${check.path} (${viewport.label}): scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth}`,
+        );
+        check.verify(metrics.details, viewport.label);
+        results.push({ route: check.path, name: check.name, viewport: viewport.label, ok: true, ...metrics });
       }
     }
 
-    if (cdp.exceptions.length > 0) {
-      throw new Error(`Uncaught browser exceptions detected:\n${cdp.exceptions.join('\n')}`);
-    }
-
-    // Specific #291 invariants check
-    const wbDesktop = results.find((r) => r.name === 'workbench-directory' && r.viewport === 'desktop');
-    if (!wbDesktop || wbDesktop.details.defaultPageSize !== '10' || wbDesktop.details.cards > 10) {
-      throw new Error(`Expected default 10 cards/page on /workbench, got: ${JSON.stringify(wbDesktop?.details)}`);
-    }
-    const tasksDesktop = results.find((r) => r.name === 'monitor-tasks-table' && r.viewport === 'desktop');
-    if (!tasksDesktop || tasksDesktop.details.defaultPageSize !== '10' || tasksDesktop.details.rows > 10) {
-      throw new Error(`Expected default 10 rows/page on /monitor?tab=tasks, got: ${JSON.stringify(tasksDesktop?.details)}`);
-    }
-    const joinDesktop = results.find((r) => r.name === 'join-onboarding' && r.viewport === 'desktop');
-    if (!joinDesktop || joinDesktop.details.steps < 4 || !joinDesktop.details.hasAiPrompt) {
-      throw new Error(`Onboarding checklist failed on /join: ${JSON.stringify(joinDesktop?.details)}`);
-    }
+    assertCondition(cdp.exceptions.length === 0, `Uncaught browser exceptions detected:\n${cdp.exceptions.join('\n')}`);
 
     console.log(JSON.stringify({ ok: true, checked: results.length, exceptions: 0, results }, null, 2));
   } finally {
     cdp?.close();
-    chrome.kill();
-    preview.kill();
-    mock.kill();
-    await Promise.allSettled([once(chrome, 'exit'), once(preview, 'exit'), once(mock, 'exit')]);
+    await Promise.allSettled([stopProcess(chrome), stopProcess(preview), stopProcess(mock)]);
+    try {
+      rmSync(chromeProfileDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });
+    } catch (cleanupErr) {
+      console.warn(`[check_291_regression_browser] Warning: failed to remove ${chromeProfileDir}: ${cleanupErr?.message || cleanupErr}`);
+    }
   }
 }
 
