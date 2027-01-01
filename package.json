@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "katex": "^0.19.4",
-    "markdown-it": "^14.3.3",
+    "markdown-it": "^15.2.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-router-dom": "^7.18.8"
