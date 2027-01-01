@@ -76,10 +76,10 @@ describe('join section links', () => {
     });
   });
 
-  it('restores a section on same-page history navigation', async () => {
+  it.each(['during', 'after'])('restores same-page history %s bootstrap', async (phase) => {
     mockHost(defaultHost());
     renderJoin();
-    await flushBootstrap();
+    if (phase === 'after') await flushBootstrap();
     const target = document.getElementById('community')!;
     target.scrollIntoView = vi.fn();
     vi.stubGlobal('scrollY', 120);
@@ -87,6 +87,8 @@ describe('join section links', () => {
     try {
       history.replaceState(null, '', '#community');
       window.dispatchEvent(new HashChangeEvent('hashchange'));
+      expect(target).toHaveFocus();
+      if (phase === 'during') await flushBootstrap();
       expect(target.scrollIntoView).toHaveBeenCalledTimes(1);
     } finally {
       history.replaceState(null, '', previous);

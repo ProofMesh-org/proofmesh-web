@@ -18,8 +18,6 @@ export function JoinPage() {
   }, []);
 
   useEffect(() => {
-    if (installation.loading) return;
-
     // Only focus our own three public destinations, never an invite fragment.
     function showSection(fragment: string) {
       if (!['#quick-start', '#verifier', '#community'].includes(fragment)) return;
@@ -28,13 +26,12 @@ export function JoinPage() {
       section?.scrollIntoView?.({ block: 'start' });
     }
 
-    // Don't override scrolling or keyboard interaction while the installer loaded.
+    // Defer automatic positioning only. History navigation stays active during loading.
     const active = document.activeElement;
-    if (window.scrollY === 0 && (active === document.body || active?.id === 'content')) {
+    if (!installation.loading && window.scrollY === 0 && (active === document.body || active?.id === 'content')) {
       showSection(hash);
     }
 
-    // The app manages scroll restoration manually, including same-page history.
     const onHashChange = () => showSection(window.location.hash);
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
