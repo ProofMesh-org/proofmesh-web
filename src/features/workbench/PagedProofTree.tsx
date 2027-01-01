@@ -7,10 +7,12 @@ import { useSessionAccess } from '@/core/session';
 import { NodeInspector, type NodeInspectorProps } from './NodeInspector';
 import { ProofTreeRow } from './ProofTreeRow';
 import { useTreePage, type BranchMemory } from './useTreePage';
+import { withObservedLock, type ObservedLocks } from './observedLocks';
 import { hasFailureHistory, MAX_VISUAL_DEPTH, type FlatTreeNode } from './utils';
 
 interface TreeProps {
   root: TreeRow | null;
+  observedLocks?: ObservedLocks;
   total: number;
   query: string;
   filter: TreeFilter;
@@ -27,7 +29,8 @@ interface TreeView {
   selectedNodeId: string | null;
   select: (nodeId: string) => void;
   pageVersions: Map<string, number>;
-  invalidate: (parent?: string, source?: string) => void;
+  observedLocks?: ObservedLocks;
+  invalidate: (parent?: string, source?: string, editedParent?: string | null) => void;
 }
 
 function asItem(row: TreeRow, depth: number, depthLowerBound = false): FlatTreeNode {
@@ -44,7 +47,8 @@ function asItem(row: TreeRow, depth: number, depthLowerBound = false): FlatTreeN
 function useNodePath(taskId: string, start: string | null, revision: string) {
   const { client } = useSessionAccess();
   return useQuery({
-    key: start ? JSON.stringify([taskId, start, revision]) : null,
+    key: start ? JSON.stringify(['wb-node-path', taskId, start, revision]) : null,
+    clearOnAccessError: true,
     fetcher: async (signal) => {
       const page = await reads.taskNodePath(client, taskId, start!, signal);
       const ids = new Set<string>();
@@ -69,7 +73,7 @@ function pathItem(rows: TreeRow[]) {
 }
 
 export function PagedProofTree({
-  root, total, query, filter, clearFilters, refreshOverview, selectedNodeId, inspector,
+  root, total, query, filter, clearFilters, refreshOverview, selectedNodeId, inspector, observedLocks,
 }: TreeProps) {
   const [memory] = useState<BranchMemory>(() => ({
     expanded: new Map(), pages: new Map(), activePages: new Map(),
@@ -101,8 +105,8 @@ export function PagedProofTree({
   const tree: TreeView = {
     taskId: inspector.taskId, revision: inspector.taskUpdatedAt, memory,
     selectedNodeId, select: inspector.onSelectNode,
-    pageVersions: changes.pages,
-    invalidate: (parent, source) => {
+    pageVersions: changes.pages, observedLocks,
+    invalidate: (parent, source, editedParent) => {
       if (source) memory.activePages.delete(source);
       // Update summaries on incoming edges and other windows of the same
       // shared subtree, including another occurrence whose first request is
@@ -112,9 +116,12 @@ export function PagedProofTree({
         key !== source && (!parent || view.parent === parent || view.page.items.some((row) => row.node_id === parent)),
       ).map(([key]) => key);
       const active = [...memory.activePages].filter(([key, pageParent]) =>
-        key !== source && (!parent || pageParent === parent),
+        key !== source && (!parent || pageParent === parent || pageParent === editedParent),
       ).map(([key]) => key);
       const affected = new Set([...cached, ...active]);
+      // A leaf edit may add or remove a match from the active search.
+      // Ordinary paging already validated its own source window.
+      if (editedParent !== undefined && searching) affected.add('');
       setChanges(({ serial, pages }) => {
         const next = new Map(pages);
         for (const key of affected) next.set(key, serial + 1);
@@ -127,7 +134,10 @@ export function PagedProofTree({
     clearFilters();
     setFocus(item.node.node_id === root?.node_id ? null : { item, revision });
   };
-  const start = useMemo(() => focus?.item ?? (root ? asItem(root, 0) : null), [focus, root]);
+  const start = useMemo(() => {
+    const item = focus?.item ?? (root ? asItem(root, 0) : null);
+    return item && observedLocks ? { ...item, node: withObservedLock(item.node, observedLocks) } : item;
+  }, [focus, root, observedLocks]);
   const list = useRef<HTMLElement>(null);
   // The scrollport is shared, but the root and each focused subtree retain
   // their own positions. A new search always starts at the first match.
@@ -185,7 +195,11 @@ export function PagedProofTree({
           </button>
           <SelectedPath
             key={JSON.stringify([inspector.taskId, revision, selectedNodeId])}
-            inspector={inspector}
+            inspector={{
+              ...inspector,
+              onNodeMutated: (nodeId, parentId) => tree.invalidate(nodeId, undefined, parentId),
+            }}
+            observedLocks={observedLocks}
             target={selectedNodeId}
             selection={selection}
             browse={browse}
@@ -254,7 +268,7 @@ function NodePage({
   const scope = useMemo<TreeScope>(() => parent ? { parent_node_id: parent } : { q, status }, [parent, q, status]);
   // A parent refresh can keep the same node ID while replacing its children.
   // Retire that version's pending and cached pages without disturbing siblings.
-  const revision = JSON.stringify([tree.revision, parentVersion, branch && tree.pageVersions.get(branch)]);
+  const revision = JSON.stringify([tree.revision, parentVersion, tree.pageVersions.get(branch ?? '')]);
   const { view, loading, error, retry, request } = useTreePage(
     tree.taskId, revision, scope, tree.memory.pages, () => tree.invalidate(parent, branch), branch,
   );
@@ -271,7 +285,8 @@ function NodePage({
   const history = view?.history ?? [];
   // Keep the object passed to each memoized row stable on a selection or
   // health change; only the affected row's aria-current needs updating.
-  const items = useMemo(() => (view?.page.items ?? []).map((row) => {
+  const items = useMemo(() => (view?.page.items ?? []).map((source) => {
+    const row = withObservedLock(source, tree.observedLocks);
     if (parent) return { item: asItem(row, depth, depthLowerBound), shared: row.is_shared };
     const ids = row.ancestor_ids ?? [];
     const partial = Boolean(row.ancestors_truncated);
@@ -279,7 +294,7 @@ function NodePage({
       item: asItem(row, ids.length + Number(partial), partial),
       path: ids.length ? `${partial ? '… › ' : ''}${ids.join(' › ')}` : undefined,
     };
-  }), [view, parent, depth, depthLowerBound]);
+  }), [view, parent, depth, depthLowerBound, tree.observedLocks]);
 
   return (
     <div aria-busy={loading}>
@@ -325,11 +340,12 @@ function NodePage({
 
 /** Resolve an explicit selection independently of all current page windows.
  * A deep link needs one bounded path query, not one request per ancestor. */
-function SelectedPath({ inspector, target, browse, selection }: {
+function SelectedPath({ inspector, target, browse, selection, observedLocks }: {
   inspector: TreeProps['inspector'];
   target: string;
   browse: (item: FlatTreeNode) => void;
   selection: ReturnType<typeof useNodePath>;
+  observedLocks?: ObservedLocks;
 }) {
   const [segment, setSegment] = useState<{ start: string; prefix: TreeRow[] } | null>(null);
   const more = useNodePath(inspector.taskId, segment?.start ?? null, target);
@@ -351,6 +367,7 @@ function SelectedPath({ inspector, target, browse, selection }: {
     );
   }
   const selected = pathItem(rows);
+  if (selected) selected.node = withObservedLock(selected.node, observedLocks);
 
   return (
     <>

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { hasAgentsCapability, POLL_INTERVAL_MS } from '@/api/config';
 import { commands, reads } from '@/api/endpoints';
@@ -14,6 +14,7 @@ import {
   formatTimestamp,
   isFiniteNumber,
   normalizeAgentQuotaSummary,
+  sanitizeSecretError,
   verifyingQuotaMeta,
 } from './format';
 
@@ -40,9 +41,10 @@ export interface AgentsSectionProps {
   availableRoles?: string[];
   autoFocusSection?: boolean;
   onRevoke?: () => void;
+  onAccessRevoked?: () => void;
 }
 
-export function AgentsSection({ identityKey, availableRoles, autoFocusSection, onRevoke }: AgentsSectionProps) {
+export function AgentsSection({ identityKey, availableRoles, autoFocusSection, onRevoke, onAccessRevoked }: AgentsSectionProps) {
   const { client, bootstrap } = useSession();
   const agentsEnabled = hasAgentsCapability(bootstrap);
   const [revision, setRevision] = useState(0);
@@ -50,6 +52,7 @@ export function AgentsSection({ identityKey, availableRoles, autoFocusSection, o
   const agentsQuery = useQuery<AgentsReport>({
     key: agentsEnabled ? `account-agents:${identityKey}:${revision}` : null,
     enabled: agentsEnabled,
+    clearOnAccessError: true,
     interval: POLL_INTERVAL_MS,
     clearDataOnUnauthorized: true,
     fetcher: async (signal) => {
@@ -71,7 +74,8 @@ export function AgentsSection({ identityKey, availableRoles, autoFocusSection, o
   const invalidate = useCallback(() => {
     setRevision((value) => value + 1);
     onRevoke?.();
-  }, [onRevoke]);
+    onAccessRevoked?.();
+  }, [onRevoke, onAccessRevoked]);
 
   return (
     <>
@@ -96,37 +100,57 @@ function LeaseSummary({ agentsQuery, agentsEnabled, onRevoke }: {
   agentsEnabled: boolean;
   onRevoke: () => void;
 }) {
-  const { client } = useSession();
+  const { client, token } = useSession();
   const confirm = useConfirm();
   const toast = useToast();
   const report = agentsQuery.error ? null : agentsQuery.data;
   const [revokingAgentId, setRevokingAgentId] = useState<string | null>(null);
 
+  const latest = useRef<AgentsReport | null>(null);
+  const actionPending = useRef(false);
+  useLayoutEffect(() => {
+    latest.current = agentsQuery.error ? null : report;
+    return () => { latest.current = null; };
+  }, [report, agentsQuery.error]);
+
   const revokeAgent = useCallback(
     async (agent: AgentActivity) => {
       const ok = await confirm({
         title: '撤销 Agent 访问授权',
-        body: `确定撤销 ${legacyRef(agent.agent_id)} 的访问授权吗？当前会话将立即失效，正在进行的任务租约会被释放。`,
+        body: `确定撤销 ${legacyRef(agent.agent_id)} 的访问授权吗？当前会话将立即失效，正在进行的任务租约会被释放。${agent.node_id ? `当前任务：${legacyRef(agent.node_id)}` : ''}`,
         confirmLabel: '确认撤销',
         cancelLabel: '取消',
         tone: 'danger',
       });
-      if (!ok) return;
+      if (!ok || !latest.current || actionPending.current) return;
+      const current = latest.current.agents.find((row) => row.agent_id === agent.agent_id);
+      if (!current || current.access_id !== agent.access_id || current.node_id !== agent.node_id) {
+        toast.show('该 Agent 的授权或任务已变化，请核对刷新后的记录。', { tone: 'error' });
+        agentsQuery.refresh();
+        return;
+      }
+      actionPending.current = true;
       setRevokingAgentId(agent.agent_id);
       try {
         await commands.revokeAgentAccess(client, {
           agent_id: agent.agent_id,
           access_id: agent.access_id,
         });
+        if (!latest.current) return;
         toast.show(`已撤销 ${legacyRef(agent.agent_id)} 的访问授权`, { tone: 'success' });
         onRevoke();
       } catch (error) {
-        toast.show(errorMessage(error), { tone: 'error' });
+        if (!latest.current) return;
+        const uncertain = !(error instanceof ApiError) || error.status < 400 || error.status === 408 || error.status >= 500;
+        toast.show(uncertain ? '撤销结果待确认，正在重新读取 Agent 活动。'
+          : sanitizeSecretError(errorMessage(error), token), { tone: 'error' });
+        agentsQuery.refresh();
       } finally {
+        actionPending.current = false;
         setRevokingAgentId(null);
       }
     },
-    [client, confirm, toast, onRevoke],
+    [client, confirm, toast, agentsQuery.refresh, onRevoke, token],
   );
 
   const columns = useMemo<Array<DataColumn<AgentActivity>>>(
@@ -179,7 +203,7 @@ function LeaseSummary({ agentsQuery, agentsEnabled, onRevoke }: {
             <button
               type="button"
               className="button button-small button-quiet account-danger-outline"
-              disabled={revoking}
+              disabled={revokingAgentId !== null || !!agentsQuery.error}
               onClick={() => void revokeAgent(row)}
             >
               {revoking ? '撤销中…' : '撤销授权'}
@@ -188,7 +212,7 @@ function LeaseSummary({ agentsQuery, agentsEnabled, onRevoke }: {
         },
       },
     ],
-    [revokingAgentId, revokeAgent],
+    [revokingAgentId, revokeAgent, agentsQuery.error],
   );
 
   const [showInactive, setShowInactive] = useState(false);
@@ -232,7 +256,7 @@ function LeaseSummary({ agentsQuery, agentsEnabled, onRevoke }: {
       </div>
 
       {agentsQuery.error ? (
-        <AgentsError error={agentsQuery.error} onRetry={agentsQuery.refresh} />
+        <AgentsError token={token} error={agentsQuery.error} onRetry={agentsQuery.refresh} />
       ) : !report ? (
         <div className="skeleton-card" aria-busy="true">
           <span className="sr-only">正在读取租约与 Agent 活动…</span>
@@ -345,7 +369,7 @@ function LeaseSummary({ agentsQuery, agentsEnabled, onRevoke }: {
   );
 }
 
-function AgentsError({ error, onRetry }: { error: Error; onRetry: () => void }) {
+function AgentsError({ error, onRetry, token }: { error: Error; token: string; onRetry: () => void }) {
   if (error instanceof ApiError && error.status === 401) {
     return (
       <div className="empty-state" role="alert">
@@ -362,7 +386,7 @@ function AgentsError({ error, onRetry }: { error: Error; onRetry: () => void }) 
   }
   return (
     <div className="empty-state" role="alert">
-      <p>暂时无法读取节点状态：{errorMessage(error)}</p>
+      <p>暂时无法读取节点状态：{sanitizeSecretError(errorMessage(error), token)}</p>
       <button type="button" className="button button-small" onClick={onRetry}>
         重试
       </button>

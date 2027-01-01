@@ -1,0 +1,264 @@
+/* The join flow reuses the shared card, terminal, role and sliding-tab styles. */
+.join-flow,
+.join-flow .tab-panel,
+.join-check {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+
+.join-flow .card-head,
+.join-flow p,
+.join-node-steps p,
+.join-flow .tabs {
+  margin: 0;
+}
+
+.join-flow p,
+.join-node-steps p,
+.join-flow details {
+  font-size: var(--fs-sm, 13px);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.join-flow .card-head {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.join-flow .step-title {
+  margin-top: 6px;
+  font-weight: 600;
+}
+
+.join-goals {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.join-goals legend {
+  padding: 0 0 10px;
+}
+
+.join-role-grid,
+.join-node-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.join-role-grid .role-option,
+.join-flow .join-permissions .role-option {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.join-role-grid .role-option[data-disabled='true'] {
+  opacity: 1;
+  background: transparent;
+  border-style: dashed;
+}
+
+.join-flow .role-option:focus-within {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 3px;
+}
+
+.join-flow .role-option-name {
+  font-weight: 600;
+}
+
+.join-flow .role-option-name small {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: var(--fs-xs, 12px);
+}
+
+.join-flow .role-option-desc {
+  font-size: var(--fs-sm, 13px);
+}
+
+.join-flow .join-platforms {
+  max-width: 100%;
+  justify-self: start;
+}
+
+.join-flow .tabs [role='tab'],
+.join-flow .copy-button,
+.join-page .join-nav-pills a {
+  min-height: 44px;
+}
+
+.join-flow .tabs [role='tab']:focus-visible {
+  outline-offset: -3px;
+}
+
+.join-flow .command code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+
+.join-ask,
+.join-handoff,
+.join-issue {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.join-ask details,
+.join-handoff > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.join-ask .copy-button,
+.join-handoff .copy-button,
+.join-issue button {
+  flex-shrink: 0;
+}
+
+.join-handoff,
+.join-issue {
+  padding: 12px 16px;
+  background: var(--accent-soft);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+  align-items: center;
+}
+
+.join-handoff a {
+  font-size: var(--fs-sm, 13px);
+}
+
+.join-flow summary {
+  padding: 11px 0;
+  color: var(--accent-text);
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.join-flow .join-prompt-preview {
+  user-select: all;
+}
+
+.join-instructions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.join-permissions {
+  display: grid;
+  gap: 12px;
+}
+
+.join-check,
+.join-reference,
+.join-permissions {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.join-check {
+  gap: 8px;
+}
+
+.join-reference,
+.join-destinations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+
+.join-flow a,
+.join-node-steps a {
+  color: var(--accent-text);
+  text-underline-offset: 3px;
+}
+
+.join-recovery ul {
+  margin: 0 0 10px;
+  padding-inline-start: 20px;
+}
+
+.join-recovery li + li {
+  margin-top: 6px;
+}
+
+.join-node-steps {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px;
+  align-items: start;
+  margin-top: 18px;
+}
+
+@media (max-width: 960px) {
+  .join-role-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .join-node-steps {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+}
+
+@media (max-width: 540px) {
+  .join-flow .join-platforms {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1.25fr 0.9fr;
+  }
+
+  .join-flow .tabs [role='tab'] {
+    min-width: 0;
+    height: auto;
+    padding: 4px 1px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .join-handoff,
+  .join-issue,
+  .join-flow .command {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .join-handoff > div {
+    flex-basis: 100%;
+  }
+
+  .join-flow .command code {
+    flex-basis: 80%;
+  }
+
+  .join-flow .command .copy-button {
+    margin-inline-start: auto;
+  }
+
+  .join-role-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .join-role-grid .role-option {
+    padding: 8px 10px;
+  }
+
+  .join-ask:has(details[open]) {
+    flex-direction: column;
+  }
+
+  .join-ask details[open] {
+    width: 100%;
+  }
+}

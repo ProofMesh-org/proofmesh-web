@@ -1,0 +1,195 @@
+/* Use the available action row for both disclosures. In particular the token
+   trigger is near the right edge on phones, so anchoring the form to its left
+   edge would expand the page as soon as the password input receives focus. */
+header.site-header {
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+
+.site-header .header-actions {
+  position: relative;
+  justify-content: flex-end;
+}
+
+.site-header .header-actions .icon-button,
+.site-header .header-actions .welcome-help {
+  flex-shrink: 0;
+}
+
+.site-header .token-auth {
+  position: static;
+}
+
+.site-header .token-form {
+  left: auto;
+  right: 0;
+  width: min(100%, 17.5rem);
+  grid-template-columns: minmax(0, 1fr);
+  max-height: 75vh;
+  max-height: calc(100dvh - 6rem - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.site-header .token-form input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--touch-min);
+  font-size: 16px;
+}
+
+.site-header .token-form [role='alert'] {
+  color: var(--pit);
+}
+
+.site-header .header-tools,
+.site-header .header-tool-links {
+  display: contents;
+}
+
+.site-header .header-more,
+.site-header .repo-link > span {
+  display: none;
+}
+
+.site-header .account-chip {
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
+}
+
+.site-header .account-chip .account-name,
+.site-header .account-chip .text-button,
+.site-header .brand,
+.site-header .site-nav a {
+  min-width: var(--touch-min);
+}
+
+.site-header .site-nav a {
+  scroll-margin-inline: 6px;
+}
+
+.site-header .site-nav a:focus-visible {
+  outline-offset: 1px;
+}
+
+/* Long member IDs can wrap inside the chip without pushing the brand,
+   avatar, binding status or sign-out action out of view. */
+@media (min-width: 661px) {
+  .site-header .account-chip .account-name {
+    max-width: clamp(16rem, 32vw, 28rem);
+  }
+
+  .site-header .account-name-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    line-height: 1.4;
+  }
+}
+
+/* Only secondary utilities collapse. Primary navigation remains a native
+   scrollable link list with the current route highlighted. */
+@media (max-width: 660px) {
+  .site-header .header-more {
+    display: inline-grid;
+    font-size: var(--fs-sm);
+    padding: 0;
+  }
+
+  .site-header .header-tool-links {
+    display: none;
+    position: absolute;
+    z-index: 5;
+    top: calc(100% + 10px);
+    right: 0;
+    width: min(100%, 14rem);
+    padding: 10px;
+    gap: 4px;
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow);
+  }
+
+  .site-header .header-more[aria-expanded='true'] + .header-tool-links {
+    display: grid;
+  }
+
+  .site-header .header-actions .welcome-help,
+  .site-header .repo-link {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: var(--fs-sm);
+  }
+
+  .site-header .repo-link > span {
+    display: inline;
+  }
+
+}
+
+@media (max-width: 520px) {
+  header.site-header {
+    gap: 8px 4px;
+    padding-left: max(12px, env(safe-area-inset-left, 0px));
+    padding-right: max(12px, env(safe-area-inset-right, 0px));
+  }
+
+  .site-header .brand {
+    justify-content: center;
+  }
+
+  .site-header .header-actions {
+    gap: 2px;
+  }
+
+  .site-header .header-actions > .button {
+    gap: 4px;
+    padding-inline: 7px;
+  }
+
+  .site-header .account-chip {
+    padding-inline: 4px 2px;
+  }
+
+  .site-header .account-chip .account-name {
+    padding-inline: 0;
+    gap: 3px;
+  }
+
+  .site-header .account-chip-unbound .account-name {
+    flex-direction: column;
+    gap: 0;
+    line-height: 1.35;
+  }
+
+  .site-header .account-chip-unbound .account-name-text {
+    max-width: 100%;
+  }
+
+  .site-header .account-chip-unbound .header-avatar {
+    display: none;
+  }
+
+  .site-header .account-unbound-status {
+    font-size: var(--fs-xs);
+  }
+
+  .site-header .account-unbound-status > span:first-child {
+    display: none;
+  }
+}
+
+@media (max-width: 360px) {
+  .site-header .header-actions > .button svg,
+  .site-header .account-unbound-status > span:last-child {
+    display: none;
+  }
+}

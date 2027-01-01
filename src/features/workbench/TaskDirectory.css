@@ -1,0 +1,55 @@
+.wb-directory .wb-search-input,
+.wb-directory .wb-task-badges,
+.wb-directory .wb-task-link {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.wb-directory .wb-task-subline,
+.wb-directory .wb-progress-meta,
+.wb-directory .wb-task-metrics {
+  overflow-wrap: anywhere;
+}
+
+.wb-directory .wb-task-link {
+  scroll-margin-block: 6rem;
+}
+
+@media (max-width: 640px) {
+  .wb-directory .wb-toolbar-card,
+  .wb-directory .wb-task-card {
+    padding: 14px;
+  }
+
+  .wb-directory .wb-filter-bar {
+    gap: 6px;
+  }
+
+  .wb-directory .wb-filter-groups {
+    width: 100%;
+  }
+
+  .wb-directory .wb-pills {
+    gap: 4px;
+  }
+
+  .wb-directory .wb-pill {
+    padding-inline: 8px;
+    gap: 4px;
+  }
+
+  .wb-directory .wb-search-input,
+  .wb-directory .select,
+  .wb-directory .pager-size-input,
+  .wb-directory .wb-filter-bar > label {
+    min-height: var(--touch-min, 44px);
+  }
+
+  .wb-directory .wb-task-foot {
+    flex-wrap: wrap;
+  }
+
+  .wb-directory .wb-task-open {
+    margin-left: auto;
+  }
+}

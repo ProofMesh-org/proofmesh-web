@@ -180,6 +180,14 @@ export function tokenizeLeanLines(source: string): LeanToken[][] {
   return lines;
 }
 
+/** Large proofs stay searchable/selectable without creating one element per
+ * token. Bound both dimensions so even a generated single line is cheap.
+ * Normalize line endings for display only. Copy and download use the input. */
+export function leanReaderLines(source: string): string[] | LeanToken[][] {
+  const lines = source.split(/\r\n?|\n/);
+  return lines.length > 500 || source.length > 32_768 ? lines : tokenizeLeanLines(source);
+}
+
 /** CSS class for a token kind (empty for plain text). */
 export function leanTokenClass(kind: LeanTokenKind): string {
   return kind === 'plain' ? '' : `lean-${kind}`;

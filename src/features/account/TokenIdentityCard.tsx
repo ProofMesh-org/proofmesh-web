@@ -8,11 +8,13 @@ export interface TokenIdentityCardProps {
   health: HostHealth | null;
   roles: string[];
   memberId: string | null;
+  usingPat: boolean;
+  githubLogin: string | null;
   onSignOut: () => void;
 }
 
-export function TokenIdentityCard({ health, roles, memberId, onSignOut }: TokenIdentityCardProps) {
-  const title = memberId ?? (health ? '未具名成员令牌' : '令牌已连接');
+export function TokenIdentityCard({ health, roles, memberId, usingPat, githubLogin, onSignOut }: TokenIdentityCardProps) {
+  const title = memberId ?? '未具名成员令牌';
   const initial = (memberId || 'T').slice(0, 1).toUpperCase();
 
   return (
@@ -28,7 +30,7 @@ export function TokenIdentityCard({ health, roles, memberId, onSignOut }: TokenI
               <Badge tone="flesh">令牌会话</Badge>
             </div>
             <p className="muted">
-              <span>成员令牌登录</span>
+              <span>{usingPat ? '个人访问令牌（PAT）登录' : '成员令牌登录'}</span>
               {health?.version ? (
                 <>
                   <span className="dot-sep" aria-hidden="true">
@@ -56,11 +58,16 @@ export function TokenIdentityCard({ health, roles, memberId, onSignOut }: TokenI
           <Link className="button button-small" to="/">
             返回首页
           </Link>
-          <button type="button" className="button button-small button-quiet" onClick={onSignOut}>
+          <button type="button" className="button button-small button-quiet" onClick={onSignOut} aria-describedby="local-token-impact">
             退出登录
           </button>
         </div>
       </div>
+      <p className="account-access-note" id="local-token-impact">
+        退出登录仅清除本机保存的令牌，服务端的令牌、Agent 授权和租约仍保留。
+        {githubLogin ? `此浏览器另有 GitHub 会话（${githubLogin}），当前使用令牌身份。` : null}
+        {!memberId ? '管理个人令牌和Agent 授权需要具名成员身份。' : null}
+      </p>
       <PlannerAccess />
     </section>
   );

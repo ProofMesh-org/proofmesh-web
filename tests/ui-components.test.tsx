@@ -667,7 +667,6 @@ describe('SiteNoticeBar', () => {
     { id: 10, body: '第四条补充公告', level: 'info' },
   ];
   const storageKey = 'proofmesh_dismissed_notices_v2';
-  const readKey = 'proofmesh_read_notices_v1';
 
   function renderBar(list: SiteNotice[] = notices, path = '/') {
     return render(
@@ -716,17 +715,18 @@ describe('SiteNoticeBar', () => {
   it('links the visible notice to its detail page with a context-specific name', () => {
     renderBar();
     const link = screen.getByRole('link', { name: '查看公告详情：验证节点异常' });
-    expect(link).toHaveAttribute('href', `/notices/${encodeURIComponent('body-验证节点异常')}`);
+    expect(link.getAttribute('href')).toMatch(/^\/notices\/~[a-f0-9]{32}$/);
+    expect(decodeURIComponent(link.getAttribute('href')!)).not.toContain('验证节点异常');
     expect(screen.getByRole('button', { name: '关闭公告：验证节点异常' })).toBeInTheDocument();
   });
 
-  it('persists a dismissal across reloads and pulls the fourth notice into the stack', () => {
+  it('keeps a local dismissal during this visit without persisting the notice body', () => {
     const { unmount } = renderBar();
     fireEvent.click(screen.getByRole('button', { name: '关闭公告：验证节点异常' }));
     expect(screen.queryByText('验证节点异常')).toBeNull();
     expect(screen.getByText(/今晚 23:00 维护/)).toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem(storageKey) ?? '[]')).toEqual(['body:验证节点异常']);
-    expect(JSON.parse(localStorage.getItem(readKey) ?? '[]')).toContain('body:验证节点异常');
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
     expect(document.querySelectorAll('.notice-layer')).toHaveLength(3);
     expect(screen.getByText('第四条补充公告')).toBeInTheDocument();
     unmount();
@@ -737,17 +737,13 @@ describe('SiteNoticeBar', () => {
     expect(document.querySelector('.notice-layer')).toHaveTextContent('今晚 23:00 维护');
   });
 
-  it('marks a viewed notice as read, removes it from the top, and pulls the fourth notice in', () => {
-    const { unmount } = renderBar();
-    fireEvent.click(screen.getByRole('link', { name: '查看公告详情：验证节点异常' }));
-    expect(JSON.parse(localStorage.getItem(readKey) ?? '[]')).toContain('body:验证节点异常');
+  it('does not mark a notice as read before the destination actually renders', () => {
+    const { unmount } = renderBar([notices[0]]);
+    fireEvent.click(screen.getByRole('link', { name: /查看公告详情/ }));
+    expect(localStorage.length).toBe(0);
     unmount();
-
-    renderBar();
-    expect(screen.queryByText('验证节点异常')).toBeNull();
-    expect(screen.getByText(/今晚 23:00 维护/)).toBeInTheDocument();
-    expect(document.querySelectorAll('.notice-layer')).toHaveLength(3);
-    expect(screen.getByText('第四条补充公告')).toBeInTheDocument();
+    renderBar([notices[0]]);
+    expect(screen.getByRole('link', { name: /查看公告详情/ })).toHaveAttribute('href', '/notices/7');
   });
 
   it('does not repeat notices on the notice index route', () => {
@@ -755,9 +751,10 @@ describe('SiteNoticeBar', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('renders nothing when every notice is hidden or empty', () => {
+  it('ignores unscoped legacy ids and renders nothing when every notice is hidden or empty', () => {
     localStorage.setItem(storageKey, JSON.stringify(['id:7']));
     const { container } = renderBar([{ id: 7, body: 'x' }, { id: 8, body: '   ' }]);
+    fireEvent.click(screen.getByRole('button', { name: '关闭公告：x' }));
     expect(container).toBeEmptyDOMElement();
     const { container: none } = renderBar([]);
     expect(none).toBeEmptyDOMElement();

@@ -262,6 +262,8 @@ describe('ConfigTab optimistic concurrency (CAS) & reset draft preservation', ()
     );
 
     const { rerender } = renderConfigTab(makeOverview([control]));
+    // The direct harness mounts the form before the session resolves. Confirm as the signed-in user.
+    await waitFor(() => expect(calls.some((call) => call.path === '/api/site-notices')).toBe(true));
 
     const card = (await screen.findByText('max_concurrency')).closest('article')!;
     const input = within(card).getByRole('spinbutton') as HTMLInputElement;
@@ -293,6 +295,7 @@ describe('ConfigTab optimistic concurrency (CAS) & reset draft preservation', ()
 
     // Clicking "恢复启动值" must send frozen expected = 1 and preserve draft '12' after 409.
     fireEvent.click(within(card).getByRole('button', { name: '恢复启动值' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认恢复启动值' }));
 
     await waitFor(() => {
       const post = calls.find((c) => c.method === 'POST' && c.path === '/api/admin/settings');
@@ -448,6 +451,7 @@ describe('ConfigTab optimistic concurrency (CAS) & reset draft preservation', ()
 
     // onRefreshOverview intentionally does NOT rerender new props yet (simulating slow/failed overview refetch).
     renderConfigTab(makeOverview([control]), vi.fn());
+    await waitFor(() => expect(calls.some((call) => call.path === '/api/site-notices')).toBe(true));
 
     const card = (await screen.findByText('max_concurrency')).closest('article')!;
     const input = within(card).getByRole('spinbutton') as HTMLInputElement;
@@ -455,6 +459,7 @@ describe('ConfigTab optimistic concurrency (CAS) & reset draft preservation', ()
     // Save 1: 8 -> 12
     fireEvent.change(input, { target: { value: '12' } });
     fireEvent.click(within(card).getByRole('button', { name: '应用' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
 
     await waitFor(() => {
       const posts = calls.filter((c) => c.method === 'POST' && c.path === '/api/admin/settings');
@@ -466,6 +471,7 @@ describe('ConfigTab optimistic concurrency (CAS) & reset draft preservation', ()
     // Save 2 immediately before overview prop updates: MUST send expected: 12 (not stale 8).
     fireEvent.change(input, { target: { value: '16' } });
     fireEvent.click(within(card).getByRole('button', { name: '应用' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
 
     await waitFor(() => {
       const posts = calls.filter((c) => c.method === 'POST' && c.path === '/api/admin/settings');

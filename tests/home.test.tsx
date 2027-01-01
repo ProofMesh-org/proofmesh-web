@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
 import { SITE } from '../src/config/site';
 import { readStoredToken, writeStoredToken } from '../src/core/session';
+import { registerUnsavedDraftGuard } from '../src/core/chunkRecovery';
 import { installCommand, safeInstallerOrigin } from '../src/core/install';
 import { mockHost, sampleSnapshot } from './helpers';
 
@@ -31,6 +32,57 @@ afterEach(() => {
 });
 
 describe('landing page', () => {
+  it('does not clear the stored identity when a member cancels leaving unsaved work', async () => {
+    writeStoredToken('local-example');
+    mockHost({
+      ...anonymousHost(),
+      '/api/health': { body: { ok: true, roles: ['prover'], member_id: 'alice' } },
+      '/api/cluster/live?view=online': { body: sampleSnapshot() },
+    });
+    renderAt('/');
+    const button = await screen.findByRole('button', { name: '退出' });
+    const unregister = registerUnsavedDraftGuard(() => true);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      fireEvent.click(button);
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('未保存'));
+      expect(readStoredToken()).toBe('local-example');
+      expect(screen.getByText('alice')).toBeInTheDocument();
+      await act(async () => { fireEvent.click(button); });
+      expect(readStoredToken()).toBe('');
+    } finally {
+      unregister();
+    }
+  });
+
+  it('asks before requesting GitHub logout with unsaved work and coalesces duplicate confirmations', async () => {
+    const { calls } = mockHost({
+      'GET /api/web/bootstrap': {
+        body: { github_enabled: true, github_username: 'octocat', github_bound: true },
+      },
+      '/api/health': { body: { ok: true, member_id: 'octo', roles: ['prover'] } },
+      '/api/cluster/live?view=online': { body: sampleSnapshot() },
+      'POST /auth/github/logout': { status: 503, body: { error: 'temporarily unavailable' } },
+    });
+    renderAt('/');
+    const button = await screen.findByRole('button', { name: '退出' });
+    const unregister = registerUnsavedDraftGuard(() => true);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+    try {
+      fireEvent.click(button);
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('租约'));
+      expect(calls.some((c) => c.path === '/auth/github/logout')).toBe(false);
+      fireEvent.click(button);
+      fireEvent.click(button);
+      await screen.findByText(/未能确认退出登录/);
+      expect(calls.filter((c) => c.path === '/auth/github/logout')).toHaveLength(1);
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole('link', { name: 'octocat' })).toBeInTheDocument();
+    } finally {
+      unregister();
+    }
+  });
+
   it('reports a failed GitHub logout without navigating away or losing the account', async () => {
     mockHost({
       'GET /api/web/bootstrap': {
@@ -74,7 +126,73 @@ describe('landing page', () => {
     expect(screen.getByText('近 5 分钟活跃')).toBeInTheDocument();
   });
 
-  it('places a decorative current-line layer behind the landing content', () => {
+  it('lets a visitor step through a local illustration without submitting anything', async () => {
+    mockHost(anonymousHost());
+    renderAt('/');
+    const example = within(screen.getByRole('region', { name: '协作证明示例' }));
+    expect(example.getByRole('button', { name: '拆分' })).toHaveAttribute('aria-pressed', 'true');
+    const parallel = example.getByRole('button', { name: '并行证明' });
+    fireEvent.click(parallel);
+    expect(parallel).toHaveAttribute('aria-pressed', 'true');
+    expect(example.getByText(/两个 AI 分头证明/)).toHaveAttribute('aria-live', 'polite');
+    fireEvent.click(example.getByRole('button', { name: '合并核验' }));
+    expect(parallel).toHaveAttribute('aria-pressed', 'false');
+    expect(example.getByText(/Lean 会检查每一步/)).toBeInTheDocument();
+    expect(await example.findByRole('link', { name: '看公开研究' })).toHaveAttribute('href', '/projects');
+    expect(location.pathname).toBe('/');
+  });
+
+  it('links to public progress and omits unsupported setup actions when the Host lacks capabilities', async () => {
+    mockHost({
+      ...anonymousHost(),
+      'GET /api/web/bootstrap': { body: {
+        github_enabled: true, github_device_pat: false, capabilities: [], client_artifacts_hosted: true,
+      } },
+    });
+    renderAt('/');
+    await screen.findByText(/本站未开启新设备授权/);
+    expect(screen.queryByRole('button', { name: '复制安装命令' })).toBeNull();
+    expect(screen.queryByRole('link', { name: '看公开研究' })).toBeNull();
+    expect(screen.getByRole('link', { name: '看任务进度' })).toHaveAttribute('href', '/monitor?tab=tasks');
+    expect(screen.getByRole('link', { name: '了解核验要求' })).toHaveAttribute('href', '/join#verifier');
+  });
+
+  it('does not offer a prover command when installation is available but AI tools are disabled', async () => {
+    mockHost({
+      ...anonymousHost(),
+      'GET /api/web/bootstrap': { body: {
+        github_enabled: true, github_device_pat: true, installer_origin: 'https://client.example.org',
+        capabilities: ['projects'], remote_verifier: true,
+      } },
+    });
+    renderAt('/');
+    fireEvent.click(screen.getByRole('tab', { name: 'Windows' }));
+    expect(await screen.findByText(/本站未开放 AI 工具/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '复制安装命令' })).toBeNull();
+    expect(screen.getByRole('link', { name: '了解参与方式' })).toHaveAttribute('href', '/join#community');
+    expect(screen.getByRole('link', { name: '提供核验算力' })).toHaveAttribute(
+      'href', '/join?role=verifier&platform=windows#quick-start',
+    );
+  });
+
+  it('passes the chosen platform and exactly one requested role to the guide', async () => {
+    mockHost({
+      ...anonymousHost(),
+      'GET /api/web/bootstrap': { body: {
+        github_enabled: true, github_device_pat: true, installer_origin: 'https://client.example.org',
+        remote_verifier: true,
+      } },
+    });
+    renderAt('/');
+    const verifier = await screen.findByRole('link', { name: '提供核验算力' });
+    fireEvent.click(screen.getByRole('tab', { name: 'macOS' }));
+    expect(screen.getByRole('link', { name: '让我的 AI 参与' })).toHaveAttribute(
+      'href', '/join?role=prover&platform=macos#quick-start',
+    );
+    expect(verifier).toHaveAttribute('href', '/join?role=verifier&platform=macos#quick-start');
+  });
+
+  it('places a decorative current-line layer behind the landing content', async () => {
     mockHost(anonymousHost());
     renderAt('/');
 
@@ -87,6 +205,7 @@ describe('landing page', () => {
       expect(path).toHaveAttribute('pathLength', '1000');
     }
     expect(document.querySelector('.home-flow')?.parentElement).toHaveClass('home');
+    await screen.findByText('44');
   });
 
   it('builds per-platform install commands from the Host installer origin and copies them', async () => {
@@ -128,6 +247,13 @@ describe('landing page', () => {
     await screen.findByText('44');
   });
 
+  it('never turns a missing online count into zero members', async () => {
+    mockHost(anonymousHost({ status: 200, body: { online: {} } }));
+    renderAt('/');
+    expect(await screen.findByText('在线人数暂不可用')).toBeInTheDocument();
+    expect(screen.queryByText('当前暂无成员在线')).toBeNull();
+  });
+
   it('reports loading, failure and zero online states distinctly', async () => {
     mockHost(anonymousHost({ status: 500, body: { error: 'boom' } }));
     const { unmount } = renderAt('/');
@@ -163,11 +289,8 @@ describe('landing page', () => {
     expect(await screen.findByRole('link', { name: 'octocat' })).toHaveAttribute('href', '/account');
     expect(screen.getByRole('button', { name: '退出' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'GitHub 登录' })).not.toBeInTheDocument();
-    await waitFor(() =>
-      expect(document.querySelector('.install-command')).toHaveTextContent(
-        /^(irm|curl -fsSL) https:\/\/proofmesh\.goldbach\.tech\/install\.(ps1|sh)/,
-      ),
-    );
+    expect(await screen.findByText(/本站未说明是否支持设备授权/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '复制安装命令' })).not.toBeInTheDocument();
     await screen.findByText('44');
     /* The first paint reads the public scope; once the identity resolves the
        snapshot is revalidated in place with the member scope (#66). */

@@ -6,6 +6,16 @@ import { formatMillis } from '@/core/format';
 
 const DASH = '—';
 
+/** Preserve reported zeroes, but never round invalid or unsafe counters. */
+export function reportedCount(value: number | null | undefined): number | undefined {
+  return value != null && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+export function jobCount(value: number | undefined, emptyPool: boolean): number | undefined {
+  // Without any samples the legacy endpoint fills counters with zero.
+  return emptyPool && value === 0 ? undefined : reportedCount(value);
+}
+
 export const RELOAD_LABELS: Record<string, string> = {
   applied: '已载入',
   pending: '等待当前请求结束',

@@ -17,12 +17,13 @@ import {
   noticeLevel,
   noticePath,
   sortNoticesByTime,
+  stableNoticeId,
   useNoticeState,
   useSiteNoticesFeed,
 } from '@/core/notices';
 
 export function NoticesPage() {
-  const { notices, loading, error, refresh } = useSiteNoticesFeed();
+  const { notices, loading, error, refresh, hasCursor } = useSiteNoticesFeed();
   const noticeState = useNoticeState();
   const ordered = useMemo(() => sortNoticesByTime(notices), [notices]);
   const unreadCount = useMemo(
@@ -39,7 +40,7 @@ export function NoticesPage() {
       <div className="page-head">
         <h1>站点公告</h1>
         {notices.length > 0 ? (
-          <span className="card-meta">未读 {unreadCount} · 共 {notices.length} 条 · 按发布时间倒序</span>
+          <span className="card-meta">未读 {unreadCount} · {hasCursor ? '当前已载入' : '共'} {notices.length} 条 · 按发布时间倒序</span>
         ) : null}
       </div>
 
@@ -70,11 +71,11 @@ export function NoticesPage() {
                   to={noticePath(notice)}
                   data-level={level}
                   data-read={read ? 'true' : 'false'}
-                  onClick={() => noticeState.markRead(notice)}
                 >
                   <span className="notice-bar-level">{NOTICE_LEVEL_LABEL[level]}</span>
                   <span className="notice-list-body">{notice.body}</span>
                   <span className="notice-list-meta">
+                    {!stableNoticeId(notice) ? <span className="card-meta">仅当前标签页可打开</span> : null}
                     <span className="notice-read-state" data-read={read ? 'true' : 'false'}>
                       {read ? '已读' : '未读'}
                     </span>

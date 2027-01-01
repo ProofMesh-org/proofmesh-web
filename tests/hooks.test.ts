@@ -323,6 +323,59 @@ describe('useQuery', () => {
     }
   });
 
+  it('coalesces explicit retries through tab changes and respects Retry-After without polling', async () => {
+    vi.useFakeTimers();
+    try {
+      const limit = new ApiError('slow down', {
+        status: 429, path: '/api/tasks', retryAfterAt: Date.now() + 4_000,
+      });
+      const fetcher = vi.fn<() => Promise<string>>()
+        .mockRejectedValueOnce(limit)
+        .mockResolvedValue('available');
+      const { result, rerender, unmount } = renderHook(
+        (enabled: boolean) => useQuery({ key: 'directory', fetcher, enabled }), { initialProps: true },
+      );
+      await act(async () => { await Promise.resolve(); });
+      expect(result.current.error).toBe(limit);
+      act(() => result.current.refresh());
+      rerender(false);
+      rerender(true);
+      act(() => result.current.refresh());
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_999); });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(result.current.data).toBe('available');
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never transfers a deferred retry to a different identity or resource', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn<() => Promise<string>>()
+        .mockRejectedValueOnce(new ApiError('slow down', {
+          status: 429, path: '/api/tasks', retryAfterAt: Date.now() + 4_000,
+        }))
+        .mockResolvedValue('new reader');
+      const { result, rerender, unmount } = renderHook(
+        (key: string) => useQuery({ key, fetcher }), { initialProps: 'reader-a' },
+      );
+      await act(async () => { await Promise.resolve(); });
+      act(() => result.current.refresh());
+      rerender('reader-b');
+      await act(async () => { await Promise.resolve(); });
+      expect(result.current.data).toBe('new reader');
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('tracks live remaining seconds in useRetryCountdown until Retry-After expires', async () => {
     vi.useFakeTimers();
     try {

@@ -4,9 +4,9 @@
  * v2 avocado minimalist aesthetic with shared UI primitives.
  */
 
-import { Suspense, lazy, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useBeforeUnload, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { hasMcpCapability, hasPlannerFlow, hasVerifierPool } from '@/api/config';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, mcpToolResult, NOTE_PAGE_SIZE, reads } from '@/api/endpoints';
@@ -15,14 +15,20 @@ import type { TreeOverview } from '@/api/taskTree';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { HealthRecoveryCard } from '@/components/HealthRecoveryCard';
 import { MemberAuthGate } from '@/components/MemberAuthGate';
-import { Badge, CopyButton, SubTabs, TabFallback, subTabPanelProps, type SubTab } from '@/components/ui';
+import { Badge, CopyButton, Modal, SubTabs, TabFallback, subTabPanelProps, type SubTab } from '@/components/ui';
 import { formatClock, formatInteger } from '@/core/format';
 import { useQuery } from '@/core/hooks';
+import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
+import { createLocalEdits, LocalEditsContext, LocalEditsPreview, StrategyBackup, UnavailableNotes } from '@/features/workbench/DraftRevisions';
+import { canPrefetchCode, routeChunk } from '@/core/routeChunk';
 import { useSessionAccess } from '@/core/session';
 import { CreateTaskModal } from '@/features/workbench/CreateTaskModal';
 import type { PolicySaveToken } from '@/features/workbench/ProposalsPolicyTab';
 import { TaskContext } from '@/features/workbench/TaskContext';
 import { TaskDirectory } from '@/features/workbench/TaskDirectory';
+import { useDirectoryOrigin } from '@/features/workbench/directoryNavigation';
+import { useRememberTask } from '@/features/workbench/recentTask';
+import { parseWorkbenchTab, type WorkbenchTabId } from '@/features/workbench/tabs';
 import { useWorkbenchReads } from '@/features/workbench/useWorkbenchReads';
 import {
   canManageTask,
@@ -36,65 +42,50 @@ import {
 } from '@/features/workbench/utils';
 import '@/styles/workbench.css';
 
-type WorkbenchTabId =
-  | 'tree'
-  | 'merged'
-  | 'notes'
-  | 'proposals'
-  | 'verifications'
-  | 'draft';
-
-const WORKBENCH_TABS = new Set<WorkbenchTabId>([
-  'tree',
-  'merged',
-  'notes',
-  'proposals',
-  'verifications',
-  'draft',
-]);
-
-function parseWorkbenchTab(raw: string | null): WorkbenchTabId {
-  return raw && WORKBENCH_TABS.has(raw as WorkbenchTabId) ? (raw as WorkbenchTabId) : 'tree';
+function WorkbenchTabFallback() {
+  return <TabFallback label="正在加载工作台页签…" />;
 }
 
-/* Each workbench surface is a separate chunk. The task directory remains
- * eager, while panels that are never opened cost no parse/eval on first load. */
-const loadProofTreeTab = () => import('@/features/workbench/ProofTreeTab');
-const loadMergedProofTab = () => import('@/features/workbench/MergedProofTab');
-const loadNotesTab = () => import('@/features/workbench/NotesTab');
-const loadProposalsPolicyTab = () => import('@/features/workbench/ProposalsPolicyTab');
-const loadVerificationsCreditsTab = () => import('@/features/workbench/VerificationsCreditsTab');
-const loadDraftVerifyTab = () => import('@/features/workbench/DraftVerifyTab');
-
-const ProofTreeTab = lazy(() => loadProofTreeTab().then((module) => ({ default: module.ProofTreeTab })));
-const MergedProofTab = lazy(() => loadMergedProofTab().then((module) => ({ default: module.MergedProofTab })));
-const NotesTab = lazy(() => loadNotesTab().then((module) => ({ default: module.NotesTab })));
-const ProposalsPolicyTab = lazy(() =>
-  loadProposalsPolicyTab().then((module) => ({ default: module.ProposalsPolicyTab })),
+// Prefetch and the first visit share code only. A tab's reads stay tied to
+// the active task and member, even when the code was warmed on another task.
+const ProofTreeTab = routeChunk(
+  () => import('@/features/workbench/ProofTreeTab').then((module) => module.ProofTreeTab), WorkbenchTabFallback,
 );
-const VerificationsCreditsTab = lazy(() =>
-  loadVerificationsCreditsTab().then((module) => ({ default: module.VerificationsCreditsTab })),
+const MergedProofTab = routeChunk(
+  () => import('@/features/workbench/MergedProofTab').then((module) => module.MergedProofTab), WorkbenchTabFallback,
 );
-const DraftVerifyTab = lazy(() =>
-  loadDraftVerifyTab().then((module) => ({ default: module.DraftVerifyTab })),
+const NotesTab = routeChunk(
+  () => import('@/features/workbench/NotesTab').then((module) => module.NotesTab), WorkbenchTabFallback,
+);
+const ProposalsPolicyTab = routeChunk(
+  () => import('@/features/workbench/ProposalsPolicyTab').then((module) => module.ProposalsPolicyTab), WorkbenchTabFallback,
+);
+const VerificationsCreditsTab = routeChunk(
+  () => import('@/features/workbench/VerificationsCreditsTab').then((module) => module.VerificationsCreditsTab),
+  WorkbenchTabFallback,
+);
+const DraftVerifyTab = routeChunk(
+  () => import('@/features/workbench/DraftVerifyTab').then((module) => module.DraftVerifyTab), WorkbenchTabFallback,
 );
 
 const WORKBENCH_TAB_PREFETCH: Record<WorkbenchTabId, () => Promise<unknown>> = {
-  tree: loadProofTreeTab,
-  merged: loadMergedProofTab,
-  notes: loadNotesTab,
-  proposals: loadProposalsPolicyTab,
-  verifications: loadVerificationsCreditsTab,
-  draft: loadDraftVerifyTab,
+  tree: ProofTreeTab.preload,
+  merged: MergedProofTab.preload,
+  notes: NotesTab.preload,
+  proposals: ProposalsPolicyTab.preload,
+  verifications: VerificationsCreditsTab.preload,
+  draft: DraftVerifyTab.preload,
 };
 
 function prefetchWorkbenchTab(tab: WorkbenchTabId): void {
+  if (!canPrefetchCode()) return;
   void WORKBENCH_TAB_PREFETCH[tab]().catch(() => undefined);
 }
 
 export function WorkbenchPage() {
   const { taskId } = useParams<{ taskId?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { directoryState, directorySearch } = useDirectoryOrigin();
   const selectedNodeId = searchParams.get('node');
   const navigate = useNavigate();
   const session = useSessionAccess();
@@ -124,8 +115,8 @@ export function WorkbenchPage() {
       if (tab === 'tree') next.delete('tab');
       else next.set('tab', tab);
       return next;
-    }, { replace });
-  }, [setSearchParams]);
+    }, { replace, state: directoryState });
+  }, [setSearchParams, directoryState]);
   const hiddenTab = selectedTab === 'draft' && !showDraft;
   const activeTab = hiddenTab ? 'tree' : selectedTab;
   useEffect(() => {
@@ -133,16 +124,10 @@ export function WorkbenchPage() {
     setGuideKey((key) => key === editorKey ? key : null);
   }, [editorKey]);
 
-  useEffect(() => {
-    if (selectedTab === 'notes' || selectedTab === 'draft') {
-      setVisitedTabs((visited) => new Set(visited).add(selectedTab));
-    }
-  }, [selectedTab, editorKey]);
-
   const needsNodes = activeTab === 'notes' || activeTab === 'proposals' || activeTab === 'draft';
   const {
     tasksQuery, switcherQuery, switcherChoices, taskQuery, waitingForNodes, nodeListError,
-    pagedCatalog, disablePagedCatalog, showDirectory, openSwitcher, treeRevision, refreshOverview, observeNodeDetail,
+    editorLoading, editorUpdatedAt, pagedCatalog, disablePagedCatalog, showDirectory, openSwitcher, treeRevision, refreshOverview, observeNodeDetail,
   } = useWorkbenchReads(taskId, canLoadWorkbench, needsNodes);
   const tasks: TaskListItem[] = tasksQuery.data ?? [];
   const {
@@ -162,16 +147,22 @@ export function WorkbenchPage() {
     [switcherChoices, effectiveSwitcherQuery, taskId],
   );
   const task = taskQuery.data?.task_id === taskId ? taskQuery.data : null;
+  useRememberTask(canLoadWorkbench && task && !taskQuery.error ? taskId : undefined);
+  useEffect(() => {
+    if (!waitingForNodes && task && (activeTab === 'notes' || activeTab === 'draft')) {
+      setVisitedTabs((visited) => visited.has(activeTab) ? visited : new Set(visited).add(activeTab));
+    }
+  }, [activeTab, editorKey, waitingForNodes, task]);
   // Anchor the Host clock when the task arrives, even if the draft tab opens much later.
   const serverTime = task?.server_time;
   const clockOffsetMs = useMemo(() => serverTime == null ? 0 : serverTime * 1000 - Date.now(), [serverTime]);
   const policySaveSequenceRef = useRef(0);
   const latestPolicySaveRef = useRef<PolicySaveToken | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     policySaveSequenceRef.current = 0;
     latestPolicySaveRef.current = null;
-  }, [taskId]);
+  }, [editorKey]);
 
   const onPolicySaveStarted = useCallback((savingTaskId: string): PolicySaveToken => {
     const saveToken = { taskId: savingTaskId, sequence: policySaveSequenceRef.current + 1 };
@@ -187,16 +178,30 @@ export function WorkbenchPage() {
   }, [taskId, task?.module_name]);
 
   // Keep the last loaded counts when switching tabs, but only fetch the visible list.
-  const listKey = canLoadWorkbench && task ? `${task.task_id}:${session.authEpoch}` : null;
+  const editorDenied = nodeListError instanceof ApiError && (nodeListError.unauthorized || nodeListError.status === 404);
+  const listKey = canLoadWorkbench && task && !editorDenied ? editorKey : null;
   // Keep only completed pages here. Retrying or refreshing replaces the current page.
-  const [history, setHistory] = useState<{ since: number; rows: TaskNote[] } | null>(null);
-  useEffect(() => { setHistory(null); }, [editorKey, activeTab]);
+  const [storedHistory, setHistory] = useState<{ key: string; since: number; rows: TaskNote[] } | null>(null);
+  const history = storedHistory?.key === listKey && activeTab === 'notes' ? storedHistory : null;
+  useEffect(() => { setHistory(null); }, [listKey, activeTab]);
   const notesQuery = useQuery({
     key: listKey && `wb-notes:${listKey}:${history?.since ?? 'latest'}`,
     enabled: activeTab === 'notes',
+    clearOnAccessError: true,
     fetcher: async (signal) => unwrapNotesEnvelope(await reads.taskNotes(session.client, taskId!, signal, history?.since)),
   });
   const notesPage = notesQuery.data;
+  const [withdrawnNotes, setWithdrawnNotes] = useState<string | null>(null);
+  const notesDenied = notesQuery.error instanceof ApiError && (notesQuery.error.unauthorized || notesQuery.error.status === 404);
+  const notesUnavailable = notesDenied || (withdrawnNotes === editorKey && !notesPage);
+  useLayoutEffect(() => {
+    if (notesDenied) {
+      setWithdrawnNotes(editorKey);
+      setHistory(null);
+    } else if (notesPage || withdrawnNotes !== listKey) {
+      setWithdrawnNotes(null);
+    }
+  }, [notesDenied, editorKey, listKey, notesPage, withdrawnNotes]);
   const historyRows = useMemo(() => {
     if (!history || !notesPage) return history?.rows;
     // The Host generates a fresh delimiter per response. Unwrap once before appending.
@@ -208,11 +213,11 @@ export function WorkbenchPage() {
     }
     return [...byId.values()];
   }, [history, notesPage]);
-  const notesCount = notesPage ? (historyRows ?? notesPage.notes).length : historyRows?.length || undefined;
+  const notesCount = notesUnavailable ? undefined : notesPage ? (historyRows ?? notesPage.notes).length : historyRows?.length || undefined;
   const lastNoteId = Number(historyRows?.at(-1)?.note_id);
   const loadMoreHistory = history && historyRows && notesPage && notesPage.notes.length === NOTE_PAGE_SIZE
     && Number.isSafeInteger(lastNoteId) && lastNoteId > history.since
-    ? () => setHistory({ since: lastNoteId, rows: historyRows })
+    ? () => setHistory({ key: editorKey, since: lastNoteId, rows: historyRows })
     : undefined;
 
   // Some Hosts omit the pending queue from the task overview.
@@ -222,11 +227,15 @@ export function WorkbenchPage() {
   const hasProposalsChannel = hasNativeProposalsRest || hasMcpFallback;
   const proposalsQuery = useQuery({
     key: listKey && canListProposals && hasProposalsChannel && !task?.pending_proposals ? `wb-proposals:${listKey}` : null,
-    enabled: activeTab === 'proposals' && hasProposalsChannel,
+    enabled: activeTab === 'proposals' && hasProposalsChannel && (!waitingForNodes || Boolean(nodeListError)),
+    clearOnAccessError: true,
     fetcher: async (signal) => {
       if (hasNativeProposalsRest) {
         try {
           const rest = await reads.taskProposals(session.client, taskId!, 'PENDING', signal);
+          if (rest?.task_id !== undefined && rest.task_id !== taskId) {
+            throw new Error('待审批提案与当前任务不匹配');
+          }
           if (rest && Array.isArray(rest.proposals)) return rest.proposals;
         } catch (caught) {
           if (!(caught instanceof ApiError && caught.status === 404 && hasMcpFallback)) {
@@ -243,9 +252,12 @@ export function WorkbenchPage() {
         { action: 'list', task_id: taskId!, status: 'PENDING' },
         signal,
       );
-      const result = mcpToolResult<{ proposals: ProposalRow[] }>(reply);
+      const result = mcpToolResult<{ task_id?: string; proposals: ProposalRow[] }>(reply);
       if (!result || typeof result === 'string' || !Array.isArray(result.proposals)) {
         throw new Error('Host 未返回待审批提案列表');
+      }
+      if (result.task_id !== undefined && result.task_id !== taskId) {
+        throw new Error('待审批提案与当前任务不匹配');
       }
       return result.proposals;
     },
@@ -257,22 +269,22 @@ export function WorkbenchPage() {
 
   const openTask = useCallback(
     (nextTaskId: string) => {
-      navigate(`/workbench/${encodeURIComponent(nextTaskId)}`);
+      navigate(`/workbench/${encodeURIComponent(nextTaskId)}`, { state: directoryState });
     },
-    [navigate],
+    [navigate, directoryState],
   );
 
   const backToDirectory = useCallback(() => {
-    navigate('/workbench');
-  }, [navigate]);
+    navigate({ pathname: '/workbench', search: directorySearch }, { state: directoryState });
+  }, [navigate, directorySearch, directoryState]);
 
   const selectNode = useCallback((nodeId: string | null) => {
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
       if (nodeId) next.set('node', nodeId); else next.delete('node');
       return next;
-    }, { replace: true });
-  }, [setSearchParams]);
+    }, { replace: true, state: directoryState });
+  }, [setSearchParams, directoryState]);
 
   const jumpToNode = useCallback((nodeId: string) => {
     setSearchParams((current) => {
@@ -280,8 +292,8 @@ export function WorkbenchPage() {
       next.delete('tab');
       next.set('node', nodeId);
       return next;
-    });
-  }, [setSearchParams]);
+    }, { state: directoryState });
+  }, [setSearchParams, directoryState]);
 
   const openDraftForNode = useCallback((nodeId: string) => {
     setSearchParams((current) => {
@@ -289,8 +301,8 @@ export function WorkbenchPage() {
       next.set('tab', 'draft');
       next.set('node', nodeId);
       return next;
-    });
-  }, [setSearchParams]);
+    }, { state: directoryState });
+  }, [setSearchParams, directoryState]);
 
   const refreshAll = () => {
     taskQuery.refresh();
@@ -361,8 +373,9 @@ export function WorkbenchPage() {
     <div className="workbench stack">
       {!taskId ? (
         <TaskDirectory
+          key={'directory:' + createIdentity}
           tasks={tasks}
-          loading={tasksQuery.loading}
+          loading={tasksQuery.loading || (!tasksQuery.error && !tasksQuery.data)}
           error={tasksQuery.error}
           canCreate={canCreateTask}
           pagedCatalog={pagedCatalog}
@@ -481,14 +494,24 @@ export function WorkbenchPage() {
                   onPrefetch={prefetchWorkbenchTab}
                 />
               </div>
-
+            </>
+          )}
+          <WorkbenchPanel key={editorKey} unavailable={!task || waitingForNodes}
+            waiting={Boolean(task && waitingForNodes)} error={task ? nodeListError : null} retry={taskQuery.refresh}>
+            {({ setNoteDirty, setDraftDirty, setStrategyDirty, strategyDirty }) => task && (
               <div {...subTabPanelProps('wb-task', activeTab)}>
-                <WorkbenchPanel waiting={waitingForNodes} error={nodeListError} retry={taskQuery.refresh}>
-                  {(activeTab === 'notes' || visitedTabs.has('notes')) && (
-                    <div hidden={activeTab !== 'notes'}>
-                      <ErrorBoundary key={editorKey} label="任务笔记">
+                {((activeTab === 'notes' && !waitingForNodes) || visitedTabs.has('notes')) && (
+                  <div hidden={activeTab !== 'notes' || waitingForNodes}>
+                    <ErrorBoundary label="任务笔记">
+                      {notesUnavailable ? (
+                        <UnavailableNotes
+                          message={notesQuery.error ? errorMessage(notesQuery.error) : '正在重新核对访问权限。'}
+                          retry={notesQuery.refresh}
+                        />
+                      ) : (
                         <NotesTab
                           task={task}
+                          setNoteDirty={setNoteDirty}
                           query={notesQuery}
                           onJumpNode={jumpToNode}
                           onNotePosted={() => {
@@ -497,46 +520,41 @@ export function WorkbenchPage() {
                             refreshAll();
                           }}
                           historyRows={historyRows}
-                          onToggleHistory={() => setHistory(history ? null : { since: 0, rows: [] })}
+                          onToggleHistory={() => setHistory(history ? null : { key: editorKey, since: 0, rows: [] })}
                           onLoadMoreHistory={loadMoreHistory}
                         />
-                      </ErrorBoundary>
-                    </div>
-                  )}
-                  {showDraft && (activeTab === 'draft' || visitedTabs.has('draft')) && (
-                    <div hidden={activeTab !== 'draft'}>
-                      <ErrorBoundary key={editorKey} label="草稿验证">
-                        <DraftVerifyTab
-                          clockOffsetMs={clockOffsetMs}
-                          task={task}
-                          initialNodeId={selectedNodeId}
-                          onNodeChange={selectNode}
-                          onVerified={taskQuery.refresh}
-                        />
-                      </ErrorBoundary>
-                    </div>
-                  )}
-                  <ErrorBoundary key={`${editorKey}:${activeTab}`} label="任务工作台内容">
-                    {activeTab === 'tree' && (
-                      <ProofTreeTab
-                        key={session.authEpoch}
-                        taskUpdatedAt={task.tree ? treeRevision : taskQuery.updatedAt}
-                        refreshOverview={refreshOverview}
-                        task={task.tree ?? task}
-                        selectedNodeId={selectedNodeId}
-                        onSelectNode={selectNode}
-                        canManage={canManage}
-                        canVerifyDraft={canVerifyDraft}
-                        isPlannerNonOwner={isPlannerNonOwner}
-                        onOpenDraft={openDraftForNode}
+                      )}
+                    </ErrorBoundary>
+                  </div>
+                )}
+                {showDraft && ((activeTab === 'draft' && !waitingForNodes) || visitedTabs.has('draft')) && (
+                  <div hidden={activeTab !== 'draft' || waitingForNodes}>
+                    <ErrorBoundary label="草稿验证">
+                      <DraftVerifyTab
+                        active={activeTab === 'draft' && !waitingForNodes}
+                        setDraftDirty={setDraftDirty}
                         onObserveNodeDetail={observeNodeDetail}
-                        onMutated={refreshAll}
+                        editorUpdatedAt={editorUpdatedAt}
+                        editorReadFailed={!!(nodeListError || (!task.tree && taskQuery.error))}
+                        clockOffsetMs={clockOffsetMs}
+                        task={task}
+                        initialNodeId={selectedNodeId}
+                        onNodeChange={selectNode}
+                        onVerified={taskQuery.refresh}
                       />
-                    )}
-                    {activeTab === 'merged' && <MergedProofTab task={task} />}
-                    {activeTab === 'proposals' && (
+                    </ErrorBoundary>
+                  </div>
+                )}
+                {((activeTab === 'proposals' && !waitingForNodes) || strategyDirty) && (
+                  <div hidden={activeTab !== 'proposals' || waitingForNodes}>
+                    <ErrorBoundary label="提案与策略">
                       <ProposalsPolicyTab
                         task={task}
+                        setStrategyDirty={setStrategyDirty}
+                        active={activeTab === 'proposals' && !waitingForNodes}
+                        taskReadError={taskQuery.error ?? nodeListError}
+                        taskRefreshing={taskQuery.loading || editorLoading}
+                        taskUpdatedAt={task.tree && !task.tree.pending_proposals ? editorUpdatedAt : taskQuery.updatedAt}
                         proposals={pendingProposals}
                         query={proposalsQuery}
                         hasProposalsChannel={hasProposalsChannel}
@@ -545,15 +563,7 @@ export function WorkbenchPage() {
                         onPolicySaveStarted={onPolicySaveStarted}
                         onMutated={(applyPolicy, saveToken) => {
                           if (!applyPolicy) return refreshAll();
-                          const latestSave = latestPolicySaveRef.current;
-                          if (
-                            !saveToken
-                            || saveToken.taskId !== taskId
-                            || latestSave?.taskId !== saveToken.taskId
-                            || saveToken.sequence < latestSave.sequence
-                          ) {
-                            return;
-                          }
+                          if (!saveToken || saveToken !== latestPolicySaveRef.current || saveToken.taskId !== taskId) return;
                           // Retire the pre-save read before its continuation can overwrite the committed policy.
                           flushSync(() => {
                             taskQuery.mutate((current) => applyPolicy(current ?? task));
@@ -561,13 +571,32 @@ export function WorkbenchPage() {
                           });
                         }}
                       />
-                    )}
-                    {activeTab === 'verifications' && <VerificationsCreditsTab task={task} onJumpNode={jumpToNode} />}
-                  </ErrorBoundary>
-                </WorkbenchPanel>
+                    </ErrorBoundary>
+                  </div>
+                )}
+                <ErrorBoundary key={activeTab} label="任务工作台内容">
+                  {activeTab === 'tree' && (
+                    <ProofTreeTab
+                      key={session.authEpoch}
+                      taskUpdatedAt={task.tree ? treeRevision : taskQuery.updatedAt}
+                      refreshOverview={refreshOverview}
+                      task={task.tree ?? task}
+                      selectedNodeId={selectedNodeId}
+                      onSelectNode={selectNode}
+                      canManage={canManage}
+                      canVerifyDraft={canVerifyDraft}
+                      isPlannerNonOwner={isPlannerNonOwner}
+                      onOpenDraft={openDraftForNode}
+                      onObserveNodeDetail={observeNodeDetail}
+                      onMutated={refreshAll}
+                    />
+                  )}
+                  {activeTab === 'merged' && <MergedProofTab task={task} />}
+                  {activeTab === 'verifications' && <VerificationsCreditsTab task={task} onJumpNode={jumpToNode} />}
+                </ErrorBoundary>
               </div>
-            </>
-          )}
+            )}
+          </WorkbenchPanel>
         </div>
       )}
 
@@ -600,25 +629,90 @@ function FirstSplitGuide({ taskId, onDismiss }: { taskId: string; onDismiss: () 
   );
 }
 
-function WorkbenchPanel({ waiting, error, retry, children }: {
+interface WorkbenchEdits {
+  setNoteDirty: (dirty: boolean) => void;
+  setDraftDirty: (dirty: boolean) => void;
+  setStrategyDirty: (dirty: boolean) => void;
+  strategyDirty: boolean;
+}
+
+// The keyed panel owns exactly one blocker for all editors, even while a
+// different tab is loading. Editors retain their actual text in memory.
+function WorkbenchPanel({ unavailable, waiting, error, retry, children }: {
+  unavailable: boolean;
   waiting: boolean;
   error: Error | null;
   retry: () => void;
-  children: React.ReactNode;
+  children: (edits: WorkbenchEdits) => React.ReactNode;
 }) {
+  const [local] = useState(createLocalEdits);
+  const [noteDirty, setNoteDirty] = useState(false);
+  const [draftDirty, setDraftDirty] = useState(false);
+  const [strategyDirty, setStrategyDirty] = useState(false);
+  const [strategyCopies, setStrategyCopies] = useState<string[]>([]);
+  useLayoutEffect(() => {
+    if (!unavailable) return;
+    const text = local.strategy;
+    if (text) setStrategyCopies((copies) => copies.includes(text) ? copies : [text, ...copies]);
+    local.strategy = '';
+    setStrategyDirty(false);
+  }, [local, unavailable]);
+  const edits = [
+    noteDirty && '未发布的笔记',
+    draftDirty && 'Lean 草稿',
+    (strategyDirty || strategyCopies.length > 0) && '未保存的策略或审批说明',
+  ].filter(Boolean);
+  const dirty = edits.length > 0;
+  useUnsavedDraftGuard(dirty);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+    dirty && currentLocation.pathname !== nextLocation.pathname);
+
+  // The last in-flight save can succeed while the confirmation is open.
+  useEffect(() => {
+    if (!dirty && blocker.state === 'blocked') blocker.proceed();
+  }, [dirty, blocker]);
+
   return (
     <>
+      {dirty && <WarnBeforeUnload />}
+      {dirty && blocker.state === 'blocked' && (
+        <Modal open size="sm" title={noteDirty && edits.length === 1 ? '笔记尚未发布' : '有未保存的内容'}
+          onClose={blocker.reset} footer={
+            <>
+              <button type="button" className="button" onClick={blocker.reset}>留在任务</button>
+              <button type="button" className="button button-danger" onClick={blocker.proceed}>丢弃并离开</button>
+            </>
+          }>
+          <p>离开任务将丢弃{edits.join('、')}。</p>
+        </Modal>
+      )}
       {error && (
         <div className="notice" role="alert">
           读取编辑器节点列表失败：{errorMessage(error)}
           <button type="button" className="button button-small" onClick={retry}>重试</button>
         </div>
       )}
-      {waiting
-        ? !error && <TabFallback label="正在加载编辑器节点列表…" />
-        : <Suspense fallback={<TabFallback label="正在加载工作台页签…" />}>{children}</Suspense>}
+      {waiting && !error && <TabFallback label="正在加载编辑器节点列表…" />}
+      {strategyCopies.length > 0 && <StrategyBackup copies={strategyCopies} discard={() => setStrategyCopies([])} />}
+      {unavailable ? (
+        (draftDirty || noteDirty) && <LocalEditsPreview edits={local} />
+      ) : (
+        <LocalEditsContext.Provider value={local}>
+          <Suspense fallback={<WorkbenchTabFallback />}>
+            {children({ setNoteDirty, setDraftDirty, setStrategyDirty, strategyDirty })}
+          </Suspense>
+        </LocalEditsContext.Provider>
+      )}
     </>
   );
+}
+
+function WarnBeforeUnload() {
+  useBeforeUnload((event) => {
+    event.preventDefault();
+    event.returnValue = '';
+  });
+  return null;
 }
 
 function TaskHeroCard({ task }: { task: TaskDetail & { tree?: TreeOverview } }) {

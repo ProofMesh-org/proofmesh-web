@@ -477,6 +477,11 @@ describe('research workbench refresh and delivery provenance', () => {
     fireEvent.click(screen.getByText('重新读取'));
     fireEvent.click(await screen.findByText('发布实验工单'));
     fireEvent.click(screen.getByText('记录知识条目'));
+    await waitFor(() => {
+      for (const name of ['可认领工作', '待复核交付', '工单列表', '交付列表', '项目知识库']) {
+        expect(screen.getByRole('region', { name, busy: false })).toBeInTheDocument();
+      }
+    });
     for (const [label, value] of drafts) expect(screen.getByLabelText(label)).not.toHaveValue(value);
     fireEvent.click(screen.getByText('提交工单'));
     fireEvent.click(screen.getByText('保存知识条目'));

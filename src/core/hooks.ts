@@ -30,6 +30,8 @@ export interface UseQueryOptions<T> {
   clearDataOnNotFound?: boolean;
   enabled?: boolean;
   initialData?: T | null;
+  /** An access failure must evict sensitive data even if a later retry times out. */
+  clearOnAccessError?: boolean;
 }
 
 export interface QueryResult<T> extends QueryState<T> {
@@ -70,9 +72,13 @@ export function useQuery<T>({
   clearDataOnNotFound = false,
   enabled = true,
   initialData = null,
+  clearOnAccessError = false,
 }: UseQueryOptions<T>): QueryResult<T> {
   const [state, setState] = useState<KeyedQueryState<T>>(() => cleanState(key, initialData));
   const [nonce, setNonce] = useState(0);
+  // Refresh, re-enabling a tab and a changed poll cadence restart the effect.
+  // They must not reset the server's waiting period for the same resource.
+  const cooldown = useRef<{ key: string; until: number } | null>(null);
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
   const initialRef = useRef(initialData);
@@ -87,6 +93,7 @@ export function useQuery<T>({
   // render after a key change never exposes the previous key's data even
   // before this effect commits.
   useEffect(() => {
+    if (cooldown.current?.key !== key) cooldown.current = null;
     setState((prev) => (prev.key === key ? prev : cleanState(key, initialRef.current)));
   }, [key]);
 
@@ -96,7 +103,7 @@ export function useQuery<T>({
     let controller: AbortController | null = null;
     let disposed = false;
     let staleAbortRetries = 0;
-    let retryBlockedUntil = 0;
+    let retryBlockedUntil = cooldown.current?.key === key ? cooldown.current.until : 0;
     let retryTimer: number | undefined;
 
     const clearRetryTimer = () => {
@@ -106,14 +113,14 @@ export function useQuery<T>({
       }
     };
 
-    const schedulePostCooldownPoll = () => {
+    const schedulePostCooldownPoll = (requested = false) => {
       clearRetryTimer();
-      if (!interval || interval <= 0 || retryBlockedUntil <= Date.now()) return;
-      const delayMs = Math.max(0, retryBlockedUntil - Date.now());
+      if (!requested && (!interval || interval <= 0)) return;
+      const delayMs = Math.min(2_147_483_647, Math.max(0, retryBlockedUntil - Date.now()));
       retryTimer = window.setTimeout(() => {
         retryTimer = undefined;
         if (disposed || document.hidden || keyRef.current !== requestKey) return;
-        if (Date.now() < retryBlockedUntil) return;
+        if (Date.now() < retryBlockedUntil) return schedulePostCooldownPoll(requested);
         void load(false);
       }, delayMs);
     };
@@ -139,6 +146,7 @@ export function useQuery<T>({
         if (disposed || signal.aborted || keyRef.current !== requestKey) return;
         staleAbortRetries = 0;
         retryBlockedUntil = 0;
+        cooldown.current = null;
         clearRetryTimer();
         setState((prev) =>
           prev.key === requestKey
@@ -168,17 +176,17 @@ export function useQuery<T>({
             error.retryAfterAt > Date.now()
           ) {
             retryBlockedUntil = Math.max(retryBlockedUntil, error.retryAfterAt);
+            cooldown.current = { key: requestKey, until: retryBlockedUntil };
             schedulePostCooldownPoll();
           }
-          const shouldClear =
-            error instanceof ApiError &&
-            ((clearDataOnUnauthorized && error.unauthorized) || (clearDataOnNotFound && error.status === 404));
+          const shouldClear = error instanceof ApiError && (
+            ((clearOnAccessError || clearDataOnUnauthorized) && error.unauthorized) ||
+            ((clearOnAccessError || clearDataOnNotFound) && error.status === 404)
+          );
           setState((prev) =>
             prev.key === requestKey
               ? {
-                  ...prev,
-                  data: shouldClear ? null : prev.data,
-                  updatedAt: shouldClear ? 0 : prev.updatedAt,
+                  ...(shouldClear ? cleanState<T>(requestKey, null) : prev),
                   loading: false,
                   error: error instanceof Error ? error : new Error(String(error)),
                 }
@@ -193,7 +201,8 @@ export function useQuery<T>({
       }
     };
 
-    void load();
+    if (Date.now() < retryBlockedUntil) schedulePostCooldownPoll(true);
+    else void load();
     let timer: number | undefined;
     if (interval && interval > 0) {
       timer = window.setInterval(() => {
@@ -204,7 +213,7 @@ export function useQuery<T>({
     const onVisible = () => {
       if (document.hidden) return;
       if (Date.now() < retryBlockedUntil) {
-        schedulePostCooldownPoll();
+        schedulePostCooldownPoll(true);
         return;
       }
       void load();
@@ -220,7 +229,7 @@ export function useQuery<T>({
       document.removeEventListener('visibilitychange', onVisible);
     };
     // `key`/`enabled`/`interval` define the request lifecycle; `nonce` forces a reload.
-  }, [key, active, interval, nonce, clearDataOnUnauthorized, clearDataOnNotFound]);
+  }, [key, active, interval, nonce, clearOnAccessError, clearDataOnUnauthorized, clearDataOnNotFound]);
 
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
 

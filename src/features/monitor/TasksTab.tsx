@@ -4,17 +4,18 @@
  * indexed by client search so private planner handles in snapshots stay hidden.
  */
 
-import { useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
-import { paths, reads } from '@/api/endpoints';
+import { reads } from '@/api/endpoints';
 import type { LiveSnapshot } from '@/api/live';
 import type { TaskListItem } from '@/api/types';
 import { TaskScopeBar } from '@/components/TaskScopeBar';
-import { isInternalTask, matchesTaskScope, readTaskScope } from '@/core/taskCatalogue';
+import { isInternalTask, matchesTaskScope, readTaskScope, scoped, setTaskScope } from '@/core/taskCatalogue';
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
-import { formatInteger, formatSolvabilityTag } from '@/core/format';
-import { githubBindingState, useSession } from '@/core/session';
+import { formatInteger, formatSolvabilityTag, NOT_REPORTED } from '@/core/format';
+import { useSessionAccess } from '@/core/session';
+import { MonitorAccess } from './MonitorAccess';
 import { QueryTime } from './QueryTime';
 import {
   normalizeApiTask,
@@ -25,17 +26,19 @@ import {
 } from './types';
 import { useMonitorQuery } from './useMonitorQuery';
 
-type StatusFilter = 'ALL' | 'ACTIVE' | 'MERGED' | 'MERGE_FAILED' | 'ARCHIVED';
+type StatusFilter = 'ALL' | 'ACTIVE' | 'PREFLIGHT_PASSED' | 'PREFLIGHT_FAILED' | 'MERGED' | 'MERGE_FAILED' | 'ARCHIVED';
 
 const STATUS_FILTERS: Array<{ id: StatusFilter; label: string }> = [
   { id: 'ALL', label: '全部' },
   { id: 'ACTIVE', label: '进行中' },
+  { id: 'PREFLIGHT_PASSED', label: '预检通过' },
+  { id: 'PREFLIGHT_FAILED', label: '预检失败' },
   { id: 'MERGED', label: '已合并' },
   { id: 'MERGE_FAILED', label: '合并失败' },
   { id: 'ARCHIVED', label: '已归档' },
 ];
 
-export function TasksTab({
+export const TasksTab = memo(function TasksTab({
   active,
   snapshot,
   snapshotLoading,
@@ -46,28 +49,27 @@ export function TasksTab({
   snapshotLoading: boolean;
   snapshotError?: Error | null;
 }) {
-  const { client, connected, authEpoch, bootstrap } = useSession();
+  const { client, connected, authEpoch, bootstrapReady } = useSessionAccess();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const scope = useMemo(() => readTaskScope(params), [params]);
   const statusFilter = STATUS_FILTERS.find(({ id }) => id === params.get('status'))?.id ?? 'ALL';
-  const githubUnbound = githubBindingState(bootstrap) === 'unbound';
 
   const snapshotTasks = useMemo(() => {
     if (!Array.isArray(snapshot?.tasks_summary)) return null;
     return snapshot.tasks_summary.map(normalizeLiveTask).filter((item): item is MonitorTaskRow => item !== null);
-  }, [snapshot]);
+  }, [snapshot?.tasks_summary]);
 
   const hasSnapshotTasks =
     snapshotTasks !== null && (snapshotTasks.length > 0 || snapshot?.tasks_summary_filtered === true
-      || (snapshot?.outcomes?.tasks_total ?? 0) === 0);
+      || snapshot?.outcomes?.tasks_total === 0);
 
   const blocked = snapshotError instanceof ApiError && (snapshotError.unauthorized || snapshotError.status === 429);
   const shouldFallback = !snapshotLoading && !hasSnapshotTasks && !blocked;
 
   const fallbackQuery = useMonitorQuery<TaskListItem[]>({
     key: `monitor-tasks-fallback:${authEpoch}:${connected ? 'auth' : 'anon'}:${JSON.stringify(scope)}`,
-    enabled: active && shouldFallback,
+    enabled: bootstrapReady && active && shouldFallback,
     fetcher: (signal) => reads.tasks(client, signal, scope),
   });
 
@@ -76,28 +78,6 @@ export function TasksTab({
       : shouldFallback ? fallbackQuery.data?.map(normalizeApiTask) : undefined;
     return rows?.filter((task) => matchesTaskScope(task, scope)) ?? [];
   }, [hasSnapshotTasks, snapshotTasks, shouldFallback, fallbackQuery.data, scope]);
-
-  const filterCounts = useMemo(() => {
-    const counts: Record<StatusFilter, number> = {
-      ALL: allTasks.length,
-      ACTIVE: 0,
-      MERGED: 0,
-      MERGE_FAILED: 0,
-      ARCHIVED: 0,
-    };
-    for (const row of allTasks) {
-      if (row.status === 'ACTIVE') counts.ACTIVE += 1;
-      else if (row.status === 'MERGED') counts.MERGED += 1;
-      else if (row.status === 'MERGE_FAILED') counts.MERGE_FAILED += 1;
-      else if (row.status === 'ARCHIVED') counts.ARCHIVED += 1;
-    }
-    return counts;
-  }, [allTasks]);
-
-  const filteredTasks = useMemo(() => {
-    if (statusFilter === 'ALL') return allTasks;
-    return allTasks.filter((row) => row.status === statusFilter);
-  }, [allTasks, statusFilter]);
 
   const columns = useMemo<Array<DataColumn<MonitorTaskRow>>>(() => {
     const base: Array<DataColumn<MonitorTaskRow>> = [
@@ -143,9 +123,8 @@ export function TasksTab({
         key: 'progress',
         header: '证明进度',
         sortValue: (row) => {
-          const total = row.total_leaves ?? 0;
-          const verified = row.verified_leaves ?? 0;
-          return total > 0 ? verified / total : -1;
+          const { total_leaves: total, verified_leaves: verified } = row;
+          return total && total > 0 && verified != null && verified >= 0 && verified <= total ? verified / total : -1;
         },
         render: (row) => <LeafProgress verified={row.verified_leaves} total={row.total_leaves} />,
       },
@@ -183,7 +162,10 @@ export function TasksTab({
 
   const fallbackError = shouldFallback ? fallbackQuery.error : null;
   const fallbackUnauthorized = fallbackError instanceof ApiError && fallbackError.unauthorized;
-  const loading = (!hasSnapshotTasks && snapshotLoading) || (shouldFallback && fallbackQuery.loading && !fallbackQuery.data);
+  const loading = (!hasSnapshotTasks && snapshotLoading) || (shouldFallback && !fallbackQuery.data && !fallbackError);
+  const total = snapshot?.outcomes?.tasks_total;
+  const knownTotal = typeof total === 'number' && Number.isSafeInteger(total) && total >= 0;
+  const hasData = hasSnapshotTasks || (shouldFallback && fallbackQuery.data !== null);
 
   return (
     <div className="tab-section">
@@ -196,38 +178,24 @@ export function TasksTab({
           </div>
           {shouldFallback && !fallbackUnauthorized && fallbackQuery.data ? (
             <span className="card-meta">来源：任务目录接口</span>
-          ) : (
-            <span className="card-meta">共 {formatInteger(allTasks.length)} 项任务</span>
-          )}
+          ) : hasSnapshotTasks ? <span className="card-meta">来源：集群快照</span> : null}
         </div>
+        {hasData && (
+          <div className="monitor-scope">
+            <strong>已返回 {formatInteger(allTasks.length)} 项 · 快照总数 {knownTotal ? formatInteger(total) : NOT_REPORTED}</strong>
+            <span>
+              {knownTotal && allTasks.length < total ? '目录不完整。' : null}
+              {knownTotal && allTasks.length > total ? '目录与快照数量不一致。' : null}
+              仅在本次返回的任务中搜索、筛选和排序。
+            </span>
+          </div>
+        )}
 
         <TaskScopeBar monitor />
         {blocked && !hasSnapshotTasks ? (
           <div className="empty-state" role="alert">{errorMessage(snapshotError)}</div>
         ) : fallbackUnauthorized ? (
-          <div className="auth-callout" role="status">
-            <p>
-              {githubUnbound
-                ? `GitHub 已登录为 ${bootstrap.github_username}，但尚未绑定 ProofMesh 成员身份；请先完成加入团队。`
-                : '当前快照未包含任务明细，且此 Host 要求登录后查看任务目录。'}
-            </p>
-            <div className="actions">
-              {githubUnbound ? (
-                <Link className="button button-primary button-small" to="/account">
-                  完成加入团队
-                </Link>
-              ) : bootstrap.github_enabled ? (
-                <a className="button button-primary button-small" href={paths.githubStart()}>
-                  使用 GitHub 登录
-                </a>
-              ) : null}
-              {!githubUnbound ? (
-                <Link className="button button-small" to="/join">
-                  前往接入页
-                </Link>
-              ) : null}
-            </div>
-          </div>
+          <MonitorAccess resource="任务目录" query={fallbackQuery} />
         ) : fallbackError && !fallbackQuery.data ? (
           <div className="empty-state" role="alert">
             <p>暂时无法读取任务列表：{errorMessage(fallbackError)}</p>
@@ -236,54 +204,120 @@ export function TasksTab({
             </button>
           </div>
         ) : (
-          <DataTable
-            rows={filteredTasks}
-            filterKey={JSON.stringify([statusFilter, scope])}
+          <TaskResults
+            key={`${authEpoch}:${connected}`}
+            rows={allTasks}
             columns={columns}
-            rowKey={(row) => row.task_id}
-            label="任务进度列表"
-            searchable
-            searchPlaceholder="搜索任务 ID、模块名或可解性标签…"
-            searchText={(row) => {
-              const tags = row.solvability_tags?.length ? row.solvability_tags : (row.solvability?.tags ?? []);
-              const parts = [row.task_id, row.module_name, row.status, ...tags, ...tags.map(formatSolvabilityTag)];
-              if (connected && row.owner_planner) parts.push(row.owner_planner);
-              return parts.filter(Boolean).join(' ');
-            }}
+            connected={connected}
+            knownEmpty={total === 0 || snapshot?.tasks_summary_filtered === true || scoped(scope)}
             loading={loading}
-            onRowClick={(row) => navigate(`/workbench/${encodeURIComponent(row.task_id)}`)}
-            empty={statusFilter === 'ALL' ? '暂无任务' : '当前筛选状态下暂无任务'}
-            toolbar={
-              <div className="filter-pills" role="group" aria-label="按状态筛选任务">
-                {STATUS_FILTERS.map((filter) => {
-                  const count = filterCounts[filter.id];
-                  const isEmpty = filter.id !== 'ALL' && count === 0 && statusFilter !== filter.id;
-                  return (
-                    <button
-                      key={filter.id}
-                      type="button"
-                      className="filter-pill"
-                      data-empty={isEmpty ? 'true' : undefined}
-                      title={isEmpty ? `当前暂无「${filter.label}」任务` : undefined}
-                      aria-pressed={statusFilter === filter.id}
-                      onClick={() => {
-                        const next = new URLSearchParams(params);
-                        if (filter.id === 'ALL') next.delete('status');
-                        else next.set('status', filter.id);
-                        setParams(next, { replace: true });
-                      }}
-                    >
-                      <span>{filter.label}</span>
-                      <span className="filter-pill-count">{formatInteger(count)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            }
+            status={statusFilter}
+            hasScope={scoped(scope)}
+            scopeKey={JSON.stringify(scope)}
+            onStatusChange={(nextStatus) => {
+              const next = new URLSearchParams(params);
+              if (nextStatus === 'ALL') next.delete('status');
+              else next.set('status', nextStatus);
+              setParams(next, { replace: true });
+            }}
+            onClearScope={() => {
+              const next = setTaskScope(params, {});
+              next.delete('status');
+              setParams(next, { replace: true });
+            }}
+            onOpen={(row) => navigate(`/workbench/${encodeURIComponent(row.task_id)}`)}
           />
         )}
       </section>
     </div>
+  );
+});
+
+const SEARCH_LABEL = '搜索任务 ID、模块名或可解性标签…';
+
+function TaskResults({
+  rows,
+  columns,
+  connected,
+  knownEmpty,
+  loading,
+  status,
+  hasScope,
+  scopeKey,
+  onStatusChange,
+  onClearScope,
+  onOpen,
+}: {
+  rows: MonitorTaskRow[];
+  columns: DataColumn<MonitorTaskRow>[];
+  connected: boolean;
+  knownEmpty: boolean;
+  loading: boolean;
+  status: StatusFilter;
+  hasScope: boolean;
+  scopeKey: string;
+  onStatusChange: (status: StatusFilter) => void;
+  onClearScope: () => void;
+  onOpen: (row: MonitorTaskRow) => void;
+}) {
+  const [search, setSearch] = useState('');
+  const needle = search.trim().toLowerCase();
+  const searching = Boolean(needle);
+  // Build the search text only for an active search, then reuse it across keystrokes.
+  const index = useMemo(() => searching ? rows.map((row) => {
+    const tags = row.solvability_tags?.length ? row.solvability_tags : (row.solvability?.tags ?? []);
+    const parts = [row.task_id, row.module_name, row.status, taskStatusInfo(row.status).label, ...tags, ...tags.map(formatSolvabilityTag)];
+    if (connected && row.owner_planner) parts.push(row.owner_planner);
+    return parts.filter(Boolean).join(' ').toLowerCase();
+  }) : null, [rows, connected, searching]);
+  const matches = useMemo(() => index ? rows.filter((_, i) => index[i].includes(needle)) : rows, [rows, index, needle]);
+  const counts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const row of matches) counts.set(row.status, (counts.get(row.status) ?? 0) + 1);
+    return counts;
+  }, [matches]);
+  const filtered = useMemo(() => status === 'ALL' ? matches : matches.filter((row) => row.status === status), [matches, status]);
+  return (
+    <>
+      <div className="monitor-task-controls">
+        <input className="input" type="search" value={search} aria-label={SEARCH_LABEL} placeholder={SEARCH_LABEL}
+          onChange={(event) => setSearch(event.target.value)} />
+        {(search || status !== 'ALL' || hasScope) && (
+          <button type="button" className="button button-small button-quiet"
+            onClick={() => { setSearch(''); onClearScope(); }}>清除筛选</button>
+        )}
+        <div className="filter-pills" role="group" aria-label="按状态筛选任务">
+          {STATUS_FILTERS.map((filter) => {
+            const count = filter.id === 'ALL' ? matches.length : counts.get(filter.id) ?? 0;
+            const empty = !loading && filter.id !== 'ALL' && count === 0 && status !== filter.id;
+            return (
+              <button
+                key={filter.id}
+                type="button"
+                className="filter-pill"
+                data-empty={empty ? 'true' : undefined}
+                title={empty ? `本次结果没有「${filter.label}」任务` : undefined}
+                aria-pressed={status === filter.id}
+                onClick={() => onStatusChange(filter.id)}
+              >
+                <span>{filter.label}</span>
+                {!loading && <span className="filter-pill-count">{formatInteger(count)}</span>}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <DataTable
+        rows={filtered}
+        filterKey={`${status}:${scopeKey}:${needle}`}
+        columns={columns}
+        rowKey={(row) => row.task_id}
+        label="任务进度列表"
+        loading={loading}
+        onRowClick={onOpen}
+        empty={!rows.length ? (knownEmpty ? '暂无任务' : '本次未返回任务明细') : '本次结果中没有匹配的任务'}
+      />
+    </>
   );
 }
 
@@ -364,9 +398,9 @@ function SolvabilityBadges({ row }: { row: MonitorTaskRow }) {
             ) : null}
           </div>
         </details>
-      ) : ready === true || tags.some((tag) => STANDARD_READY_TAGS.has(tag)) ? (
+      ) : ready === true || tags.some((tag) => tag === 'ready' || tag === 'solvable') ? (
         <Badge tone="flesh">就绪正常</Badge>
-      ) : null}
+      ) : tags.map((tag) => <Badge key={tag} tone="muted">{formatSolvabilityTag(tag)}</Badge>)}
       {hasReplan ? (
         <Badge tone="pit">待重规划 {formatInteger(row.needs_replan_nodes)}</Badge>
       ) : null}
@@ -375,22 +409,28 @@ function SolvabilityBadges({ row }: { row: MonitorTaskRow }) {
 }
 
 function LeafProgress({ verified, total }: { verified?: number; total?: number }) {
-  const hasTotal = typeof total === 'number' && Number.isFinite(total) && total > 0;
-  const done = typeof verified === 'number' && Number.isFinite(verified) ? verified : 0;
-  if (!hasTotal) {
-    return <span className="muted">—</span>;
+  if (total == null || !Number.isSafeInteger(total) || total < 0) {
+    return <span className="muted">总数未上报</span>;
   }
-  const pct = Math.min(100, Math.max(0, Math.round((done / total) * 100)));
+  if (verified == null || !Number.isSafeInteger(verified) || verified < 0) {
+    return <span className="muted">已验证数未上报 / {formatInteger(total)}</span>;
+  }
+  if (verified > total) return <span className="field-error">计数不一致 · {formatInteger(verified)} / {formatInteger(total)}</span>;
+  if (total === 0) return <span className="muted">暂无叶子</span>;
+  const done = verified;
+  const complete = done === total;
+  const pct = complete ? 100 : Math.min(99.9, Math.round((done / total) * 1000) / 10);
+  const label = done > 0 && pct === 0 ? '<0.1%' : `${pct}%`;
   return (
-    <div className="progress-cell" aria-label={`已验证 ${done} / ${total} 个叶子（${pct}%）`}>
+    <div className="progress-cell" aria-label={`已验证 ${done} / ${total} 个叶子（${label}）`}>
       <div className="progress-meta">
         <span>
           {formatInteger(done)} / {formatInteger(total)}
         </span>
-        <span>{pct}%</span>
+        <span>{label}</span>
       </div>
       <div className="progress-track" aria-hidden="true">
-        <div className="progress-fill" data-complete={pct === 100 ? 'true' : undefined} style={{ width: `${pct}%` }} />
+        <div className="progress-fill" data-complete={complete ? 'true' : undefined} style={{ width: `${pct}%` }} />
       </div>
     </div>
   );

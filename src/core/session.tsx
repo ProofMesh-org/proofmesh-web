@@ -32,6 +32,7 @@ import {
 import { commands, isAdminPath, isGithubAccountPath, isSessionProbePath, reads, type Reader } from '@/api/endpoints';
 import type { BootstrapResponse, HostHealth } from '@/api/types';
 import { withBase } from './base';
+import { hasUnsavedDrafts } from './chunkRecovery';
 import { isAbortError, useQuery } from './hooks';
 import { isMaintenanceError } from './retry';
 import { isVerifierOnlyRoles } from './roles';
@@ -81,7 +82,8 @@ export interface SessionValue extends SessionAccess {
   /** Roles of the caller (empty while anonymous or before /api/health answers). */
   roles: string[];
   isVerifier: boolean;
-  setToken: (value: string) => void;
+  /** False when a member declined to discard edits during a credential change. */
+  setToken: (value: string) => boolean;
   signOutGithub: () => Promise<void>;
   githubLogoutFailed: boolean;
   /** Re-resolves the deployment facts in place (no reset of `bootstrapReady`, #66). */
@@ -291,11 +293,10 @@ function isHealthAdmin(health: HostHealth | null | undefined): boolean {
  *  or human planners via Web Console; MCP `allow_agent_approve_replan` is permanently
  *  `false` on v4.2+ Hosts per DEC-33 Option A). */
 export function canApproveProposals(health: HostHealth | null | undefined): boolean {
-  if (!health) return false;
+  if (!health?.member_id?.trim()) return false;
   const roles = healthRoles(health);
   return Boolean(
     roles.includes('admin') ||
-      health.member_id === null ||
       (roles.includes('planner') && (health.planner_can_approve_replan ?? health.allow_agent_approve_replan ?? false)),
   );
 }
@@ -392,7 +393,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const setToken = useCallback(
     (value: string) => {
       const trimmed = value.trim();
-      if (trimmed === tokenRef.current) return;
+      if (trimmed === tokenRef.current) return true;
+      // Only prompt for an explicit user action. Server revocation and
+      // session expiry use setTokenState directly and must never be vetoed.
+      if (tokenRef.current && hasUnsavedDrafts() && !window.confirm(
+        trimmed ? '切换身份将丢弃本页未保存的内容。仍要切换吗？' :
+          '清除本机令牌将丢弃本页未保存的内容。令牌仍然有效。仍要退出吗？',
+      )) return false;
       tokenRef.current = trimmed;
       setTokenState(trimmed);
       writeStoredToken(trimmed);
@@ -402,16 +409,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setHealthInvalidated(false);
       client.invalidate();
       setAuthEpoch((epoch) => epoch + 1);
+      return true;
     },
     [client],
   );
 
   const [githubLogoutFailed, setGithubLogoutFailed] = useState(false);
+  const signingOut = useRef(false);
   const signOutGithub = useCallback(async () => {
+    if (signingOut.current) return;
+    if (hasUnsavedDrafts() && !window.confirm(
+      '退出 GitHub 登录将丢弃本页未保存的内容，清理当前会话关联的 Agent 并释放相应租约。仍要退出吗？',
+    )) return;
+    signingOut.current = true;
     setGithubLogoutFailed(false);
     try {
       await commands.logoutGithub(client);
     } catch {
+      signingOut.current = false;
       setGithubLogoutFailed(true);
       return;
     }
@@ -470,6 +485,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           const id = resolved.member_id ?? null;
           if (confirmedMember.current?.key === requestKey && confirmedMember.current.id !== id) {
             client.invalidate();
+            // Inactive monitor tabs retain snapshots by credential epoch.
+            // Rotate their keys as well when another tab switches accounts.
+            setAuthEpoch((epoch) => epoch + 1);
           }
           confirmedMember.current = { key: requestKey, id };
           admin403InFlightRef.current = false;

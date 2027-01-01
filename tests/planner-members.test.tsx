@@ -231,7 +231,8 @@ describe('Planner member flow', () => {
     const calls = open('/account?tab=feedback', {
       'POST /auth/github/account': { body: { ...member, login: 'bob', member_id: 'bob' } },
     });
-    await screen.findByRole('heading', { name: 'bob' });
+    await screen.findByText(/账号资料与当前身份不一致/);
+    expect(screen.queryByRole('heading', { name: 'bob' })).toBeNull();
     expect(calls.some((c) => c.path.includes('/planner/') || c.path.includes('/feedback'))).toBe(false);
   });
 

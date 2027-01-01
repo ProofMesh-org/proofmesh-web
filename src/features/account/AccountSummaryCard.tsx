@@ -4,7 +4,7 @@ import { formatInteger } from '@/core/format';
 import { GithubMark } from '@/components/icons';
 import { PlannerAccess } from '@/components/PlannerAccess';
 import { GithubAvatar } from '@/components/GithubAvatar';
-import { Badge, CloseIcon } from '@/components/ui';
+import { Badge, CloseIcon, CopyButton } from '@/components/ui';
 import { roleTone } from './format';
 
 export interface AccountSummaryCardProps {
@@ -46,7 +46,7 @@ export function AccountSummaryCard({
     ? `已关联团队成员 ${account.member_id}，可在此查看租约并管理${devicePat ? "个人访问令牌" : "已授权设备"}。`
     : account.pending
       ? `成员 ${account.pending} 的旧令牌绑定申请正在等待管理员审批。`
-      : devicePat ? '未找到可用的成员身份，请联系管理员。' : '请先在下方凭团队邀请码加入，或绑定已有成员令牌以开启完整权限。';
+      : '尚无团队成员身份，请联系管理员。';
 
   return (
     <section className="card account-card" aria-label="GitHub 账号">
@@ -119,11 +119,27 @@ export function AccountSummaryCard({
           <Link className="button button-small" to="/">
             返回首页
           </Link>
-          <button type="button" className="button button-small button-quiet" onClick={onSignOut}>
-            退出登录
+          <button type="button" className="button button-small button-quiet" onClick={onSignOut} aria-describedby="github-exit-impact">
+            退出此浏览器
           </button>
         </div>
       </div>
+
+      <p className="account-access-note" id="github-exit-impact">
+        退出此浏览器会结束当前 GitHub 会话，断开由它授权的 Agent 并释放相关解题租约。个人访问令牌仍保留。
+      </p>
+
+      {!account.member_id && !account.pending ? (
+        <div className="account-pending-banner" role="status">
+          <span>GitHub 已登录，尚无成员身份。请将 GitHub 账号信息提供给团队管理员，开通后重新检查。</span>
+          <div className="account-head-actions">
+            <CopyButton text={[account.login, githubIdText].filter(Boolean).join(' · ')} label="GitHub 账号信息" />
+            <button type="button" className="button button-small" onClick={onCheckBinding} disabled={checkingBinding}>
+              {checkingBinding ? '检查中…' : '检查绑定状态'}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {account.member_id && <PlannerAccess onApplied={onRefresh} expectedMember={account.member_id} />}
       {!account.member_id && account.pending ? (

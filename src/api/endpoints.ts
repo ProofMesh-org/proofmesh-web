@@ -9,7 +9,7 @@
 import { ApiError, type RequestOptions } from './client';
 import { apiBase } from './config';
 import type { LiveSnapshot } from './live';
-import type { TreeOverview, TreePage, TreePath, TreeScope } from './taskTree';
+import type { EditorIndex, TreeOverview, TreePage, TreePath, TreeScope } from './taskTree';
 import type {
   AdminNodeDetail,
   AdminFeedbackPage,
@@ -369,9 +369,9 @@ export const reads = {
   taskCatalog: (api: Reader, params: TaskCatalogQuery, signal?: Signal) =>
     api.get<TaskCatalogPage>(paths.taskCatalog(params), { signal }),
   taskSwitcher: (api: Reader, signal?: Signal) =>
-    api.get<TaskSwitcherChoice[]>(paths.taskSwitcher(), { signal }),
+    api.get<TaskSwitcherChoice[]>(paths.taskSwitcher(), { signal, noCache: true }),
   taskEditor: (api: Reader, taskId: string, signal?: Signal) =>
-    api.get<TaskDetail>(paths.taskEditor(taskId), { signal }),
+    api.get<EditorIndex>(paths.taskEditor(taskId), { signal, noCache: true }),
   task: (api: Reader, taskId: string, signal?: Signal) =>
     api.get<TaskDetail>(withQuery(paths.task(taskId), { include_proofs: 1 }), { signal }),
   taskNode: (api: Reader, taskId: string, nodeId: string, signal?: Signal) =>

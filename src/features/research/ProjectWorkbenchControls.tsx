@@ -9,9 +9,9 @@
  * Write panels are only rendered for bound non-verifier members; anonymous and
  * unbound visitors stay strictly read-only. */
 
-import { memo, useMemo, useRef, useState, type FormEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { errorMessage } from '@/api/client';
+import { ApiError, errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { ProjectDeliveryReviewDecision, SubmitProjectDeliveryResult } from '@/api/types';
 import { Badge, CopyButton } from '@/components/ui';
@@ -19,8 +19,11 @@ import { apiBase } from '@/api/config';
 import { safeInstallerOrigin } from '@/core/base';
 import { formatClock } from '@/core/format';
 import { useQuery } from '@/core/hooks';
-import { isVerifierOnlyRoles } from '@/core/roles';
-import { useSessionAccess, type SessionAccess } from '@/core/session';
+import { useSession, useSessionAccess } from '@/core/session';
+import { canCreateProject, canPlanProject, canReviewDelivery, canUseMemberControls, validProjectResourceId } from './projectAccess';
+import { useResearchDraft } from './researchDrafts';
+import { useResearchOrigin } from './researchLists';
+import { ParityLabLauncher } from './ParityLabLauncher';
 import {
   readKnowledgeDetail,
   readKnowledgeList,
@@ -34,6 +37,7 @@ import {
 } from './memberReads';
 import {
   buildParityLabCliSnippet,
+  isParityLabProject,
   PARITY_LAB_AUTO_SPEC,
   PARITY_LAB_BENCH_ID,
   PARITY_LAB_DEFAULT_WORK,
@@ -42,7 +46,6 @@ import {
 } from './parityLab';
 import { evidenceLabel, researchKindLabel, verificationLabel } from './verification';
 
-const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const MAX_CONTENT_BYTES = 65_536;
 const UTF8_ENCODER = new TextEncoder();
@@ -53,20 +56,33 @@ const DEFAULT_SPEC = JSON.stringify({ max_n: 1006, split: 'explore', timeout_sec
 function deliveryRequestId(work: WorkDetail, author: string) {
   const lease = `v${work.work_version}-e${work.lease_epoch}`;
   const legacy = `${work.work_id}-${lease}-${author}`;
-  return ID_RE.test(legacy) ? legacy : `web-${lease}`;
+  return validProjectResourceId(legacy) ? legacy : `web-${lease}`;
 }
 
-export function isBoundMember(
-  session: Pick<SessionAccess, 'connected' | 'memberId'> & {
-    verifierOnly?: boolean;
-    roles?: readonly string[];
-  },
-): boolean {
-  const verifierOnly =
-    typeof session.verifierOnly === 'boolean'
-      ? session.verifierOnly
-      : Array.isArray(session.roles) && isVerifierOnlyRoles(session.roles);
-  return session.connected && session.memberId !== null && !verifierOnly;
+export const isBoundMember = canUseMemberControls;
+
+function accessLost(cause: unknown) {
+  return cause instanceof ApiError && [401, 403, 404].includes(cause.status);
+}
+
+function writeFailure(cause: unknown) {
+  const code = errorMessage(cause);
+  if (accessLost(cause)) return '对象不可见或当前账号无权操作。请核对账号和项目成员资格，再重新读取。';
+  if (cause instanceof ApiError && cause.status === 409) {
+    if (code === 'dispatch_restricted') return '当前调度策略暂停研究工单认领，请稍后重新检查。';
+    if (code === 'bench_paused') return '研究台已暂停。请联系项目所有者或稍后重新检查。';
+    if (code === 'request_id_conflict') return '该请求 ID 已用于其他内容。请先查阅当前交付，核对回执和原始请求。';
+    if (['delivery_version_changed', 'stale_review', 'delivery_already_reviewed'].includes(code)) {
+      return '交付版本或复核状态已变。请核对最新原文和决定，再确认是否仍需复核。';
+    }
+    if (['stale_work_or_lease', 'work_not_claimable'].includes(code)) {
+      return '工单版本、持有者或租约已变。请核对最新版本和轮次，再决定下一步。';
+    }
+  }
+  if (!(cause instanceof ApiError) || cause.status >= 500) {
+    return '尚未确认写入结果。请先核对最新状态和回执，避免重复提交。' + code;
+  }
+  return code;
 }
 
 function manifestWorkKinds(bench: ProjectBench): string[] {
@@ -102,7 +118,7 @@ export function ProjectBenchAndWorkControls({
   onMutated: () => void;
   stale?: boolean;
 }) {
-  const session = useSessionAccess();
+  const session = useSession();
   const [busyBench, setBusyBench] = useState<string | null>(null);
   const [benchNotice, setBenchNotice] = useState<string | null>(null);
   const [benchError, setBenchError] = useState<string | null>(null);
@@ -113,24 +129,34 @@ export function ProjectBenchAndWorkControls({
   );
   const hasParityBench = project.benches.some((bench) => bench.bench_id === PARITY_LAB_BENCH_ID);
   const isOwner = session.memberId !== null && session.memberId === project.owner_id;
-  const canManageBenches = isBoundMember(session) && session.isPlanner && isOwner;
-  const canCreateWork = isBoundMember(session) && session.isPlanner;
+  const canManageBenches = canPlanProject(session) && isOwner;
+  const canCreateWork = canCreateProject(session);
+  const dedicatedBinding = isParityLabProject(project.project_id) && !hasParityBench;
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [selectedBenchId, setSelectedBenchId] = useState('');
-  const [workId, setWorkId] = useState('');
-  const [kind, setKind] = useState('hypothesis_probe');
-  const [title, setTitle] = useState('');
-  const [specText, setSpecText] = useState(DEFAULT_SPEC);
-  const [creating, setCreating] = useState(false);
+  const draft = useResearchDraft('建单', project.project_id, {
+    selectedBenchId: '', manifest: '', workId: '', kind: '', title: '', specText: '{}',
+  });
+  const [createOpen, setCreateOpen] = useState(draft.dirty);
+  const { selectedBenchId, manifest, workId, kind, title, specText } = draft.value;
+  const creating = draft.pending;
   const [workNotice, setWorkNotice] = useState<string | null>(null);
   const [workError, setWorkError] = useState<string | null>(null);
 
-  if (!canManageBenches && !canCreateWork) return null;
+  if (!canPlanProject(session)) return null;
+  if (dedicatedBinding && !project.benches.length && !createOpen) return null;
 
   // Pin the editor to the chosen bench, even if another one is bound or
   // sorting changes. Never silently redirect a draft when its bench pauses.
   const activeBench = enabledBenches.find((bench) => bench.bench_id === selectedBenchId);
+  const manifestChanged = activeBench && manifest !== activeBench.manifest_version;
+  const selectBench = (bench: ProjectBench) => {
+    draft.patch({
+      selectedBenchId: bench.bench_id,
+      manifest: bench.manifest_version,
+      kind: manifestWorkKinds(bench)[0],
+      specText: bench.bench_id === PARITY_LAB_BENCH_ID ? DEFAULT_SPEC : '{}',
+    }, draft.dirty);
+  };
   const hasBaseline = enabledBenches.some((bench) =>
     bench.bench_id === PARITY_LAB_BENCH_ID && bench.manifest_version === PARITY_LAB_MANIFEST_VERSION,
   );
@@ -138,7 +164,7 @@ export function ProjectBenchAndWorkControls({
   const effectiveKind = kindOptions.includes(kind) ? kind : kindOptions[0];
 
   const toggleBench = async (bench: ProjectBench) => {
-    if (busyBench) return;
+    if (stale || busyBench || creating || !canManageBenches) return;
     setBusyBench(bench.bench_id);
     setBenchError(null);
     setBenchNotice(null);
@@ -159,7 +185,7 @@ export function ProjectBenchAndWorkControls({
   };
 
   const bindParity725 = async () => {
-    if (busyBench) return;
+    if (stale || busyBench || creating || !canManageBenches || dedicatedBinding || hasParityBench) return;
     setBusyBench(PARITY_LAB_BENCH_ID);
     setBenchError(null);
     setBenchNotice(null);
@@ -179,21 +205,24 @@ export function ProjectBenchAndWorkControls({
   };
 
   const fillStarterTemplate = (mode: 'manual' | 'automatic') => {
-    setSelectedBenchId(PARITY_LAB_BENCH_ID);
-    setWorkId(`probe-${Date.now().toString(36)}`);
-    setKind(PARITY_LAB_DEFAULT_WORK.kind);
-    setTitle(PARITY_LAB_DEFAULT_WORK.title);
     const spec = mode === 'manual' ? PARITY_LAB_DEFAULT_WORK.spec : PARITY_LAB_AUTO_SPEC;
-    setSpecText(JSON.stringify(spec, null, 2));
+    draft.patch({
+      selectedBenchId: PARITY_LAB_BENCH_ID,
+      manifest: PARITY_LAB_MANIFEST_VERSION,
+      workId: `probe-${Date.now().toString(36)}`,
+      kind: PARITY_LAB_DEFAULT_WORK.kind,
+      title: PARITY_LAB_DEFAULT_WORK.title,
+      specText: JSON.stringify(spec, null, 2),
+    });
     setWorkError(null);
   };
 
   const submitWork = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (stale || creating || busyBench || !activeBench) return;
+    if (stale || creating || busyBench || !activeBench || !canCreateWork || manifestChanged) return;
     const cleanId = workId.trim();
     const cleanTitle = title.trim();
-    if (!ID_RE.test(cleanId)) {
+    if (!validProjectResourceId(cleanId)) {
       setWorkError('工单 ID 需为 1–128 个 ASCII 字母、数字或 - _ : .，且以字母或数字开头。');
       return;
     }
@@ -227,7 +256,7 @@ export function ProjectBenchAndWorkControls({
         return;
       }
     }
-    setCreating(true);
+    const finish = draft.begin();
     setWorkError(null);
     setWorkNotice(null);
     try {
@@ -240,11 +269,7 @@ export function ProjectBenchAndWorkControls({
         spec: parsedSpec,
       });
       setWorkNotice(`已发布工单 ${created.work_id}（${created.bench_id} v${created.manifest_version}）。`);
-      setWorkId('');
-      setTitle('');
-      setSelectedBenchId('');
-      setKind('hypothesis_probe');
-      setSpecText(DEFAULT_SPEC);
+      finish(null);
       setCreateOpen(false);
       onMutated();
     } catch (cause) {
@@ -255,16 +280,21 @@ export function ProjectBenchAndWorkControls({
         setWorkError(message);
       }
     } finally {
-      setCreating(false);
+      finish();
     }
   };
 
   return (
+    <>
+    {isParityLabProject(project.project_id) && isOwner && hasBaseline && (
+      <ParityLabLauncher mode="resume-seed" ownerId={project.owner_id} onLaunched={onMutated}
+        onRecheck={onMutated} rechecking={stale} />
+    )}
     <section className="card stack" data-gap="sm" aria-label="研究台操作区">
       <div className="cluster project-browser-row-head">
         <h2>规划者操作</h2>
         <div className="cluster">
-          {canManageBenches && !hasParityBench ? (
+          {canManageBenches && !hasParityBench && !dedicatedBinding ? (
             <button
               type="button"
               className="button button-small button-primary"
@@ -281,7 +311,7 @@ export function ProjectBenchAndWorkControls({
               type="button"
               className="button button-small button-primary"
               onClick={() => {
-                if (!selectedBenchId && enabledBenches.length) setSelectedBenchId(enabledBenches[0].bench_id);
+                if (!selectedBenchId && enabledBenches.length) selectBench(enabledBenches[0]);
                 setCreateOpen((open) => !open);
                 setWorkError(null);
               }}
@@ -292,6 +322,7 @@ export function ProjectBenchAndWorkControls({
         </div>
       </div>
 
+      {!canCreateWork && <p className="hint">站点已关闭规划者建单。已有交付仍可由具备规划权限的非作者项目成员复核。</p>}
       {benchError ? <p role="alert" className="notice">{benchError}</p> : null}
       {benchNotice ? <p role="status" className="hint">{benchNotice}</p> : null}
       {workNotice ? <p role="status" className="hint">{workNotice}</p> : null}
@@ -332,6 +363,7 @@ export function ProjectBenchAndWorkControls({
             ) : null}
           </div>
           {workError ? <p role="alert" className="notice">{workError}</p> : null}
+          {manifestChanged && <p role="alert">清单已从 {manifest} 更新至 {activeBench.manifest_version}，已暂停发布。请核对规格并重新选择研究台。</p>}
           <div className="project-form-grid">
             <div className="field">
               <label className="field-label" htmlFor="work-create-bench">目标研究台</label>
@@ -339,10 +371,15 @@ export function ProjectBenchAndWorkControls({
                 id="work-create-bench"
                 disabled={creating}
                 className="input"
-                value={activeBench?.bench_id ?? ''}
-                onChange={(event) => setSelectedBenchId(event.target.value)}
+                value={manifestChanged ? '' : activeBench?.bench_id ?? ''}
+                onChange={(event) => {
+                  const bench = enabledBenches.find((item) => item.bench_id === event.target.value);
+                  if (!bench) return;
+                  if (draft.dirty && !window.confirm('切换研究台将重置工作类型和规格。确认已保存原规格并继续？')) return;
+                  selectBench(bench);
+                }}
               >
-                {!activeBench && <option value="" disabled>原研究台不可用，请恢复或另选研究台</option>}
+                {(!activeBench || manifestChanged) && <option value="" disabled>原研究台不可用，请恢复或另选研究台</option>}
                 {enabledBenches.map((bench) => (
                   <option key={bench.bench_id} value={bench.bench_id}>
                     {bench.bench_id} · v{bench.manifest_version}
@@ -357,7 +394,7 @@ export function ProjectBenchAndWorkControls({
                 disabled={creating || !activeBench}
                 className="input"
                 value={effectiveKind}
-                onChange={(event) => setKind(event.target.value)}
+                onChange={(event) => draft.patch({ kind: event.target.value })}
               >
                 {kindOptions.map((item) => (
                   <option key={item} value={item}>{researchKindLabel(item)}</option>
@@ -371,7 +408,7 @@ export function ProjectBenchAndWorkControls({
                 disabled={creating}
                 className="input"
                 value={workId}
-                onChange={(event) => setWorkId(event.target.value)}
+                onChange={(event) => draft.patch({ workId: event.target.value })}
                 placeholder="例如 probe-reflection-002"
                 required
               />
@@ -383,7 +420,7 @@ export function ProjectBenchAndWorkControls({
                 disabled={creating}
                 className="input"
                 value={title}
-                onChange={(event) => setTitle(event.target.value)}
+                onChange={(event) => draft.patch({ title: event.target.value })}
                 placeholder="例如 运行 reflection_small explore 探针"
                 required
               />
@@ -403,12 +440,12 @@ export function ProjectBenchAndWorkControls({
               className="input project-textarea-mono"
               rows={5}
               value={specText}
-              onChange={(event) => setSpecText(event.target.value)}
+              onChange={(event) => draft.patch({ specText: event.target.value })}
               required
             />
           </div>
           <div className="cluster">
-            <button type="submit" className="button button-small button-primary" disabled={stale || creating || busyBench !== null || !activeBench}>
+            <button type="submit" className="button button-small button-primary" disabled={stale || creating || busyBench !== null || !activeBench || !canCreateWork || manifestChanged}>
               {creating ? '正在发布…' : '提交工单'}
             </button>
             <button
@@ -423,6 +460,7 @@ export function ProjectBenchAndWorkControls({
         </form>
       ) : null}
     </section>
+    </>
   );
 }
 
@@ -431,11 +469,14 @@ export function ProjectBenchAndWorkControls({
 export function WorkActionControls({
   work,
   onUpdated,
+  stale = false,
 }: {
   work: WorkDetail;
   onUpdated: () => void;
+  stale?: boolean;
 }) {
-  const session = useSessionAccess();
+  const session = useSession();
+  const state = useResearchOrigin();
   const [claiming, setClaiming] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [claimNotice, setClaimNotice] = useState<string | null>(null);
@@ -445,29 +486,53 @@ export function WorkActionControls({
     [work.manifest, work.bench_id],
   );
   const defaultRequestId = deliveryRequestId(work, session.memberId ?? 'member');
-  const [kind, setKind] = useState(deliveryKinds[0]);
-  const [customRequest, setCustomRequest] = useState<{ lease: string; value: string } | null>(null);
-  const requestId = customRequest?.lease === defaultRequestId ? customRequest.value : defaultRequestId;
-  const [configSha, setConfigSha] = useState('');
-  const [inputFingerprint, setInputFingerprint] = useState('');
-  const [evidenceLevel, setEvidenceLevel] = useState('numerical');
-  const [content, setContent] = useState('');
-  const autoFilledConfigRef = useRef(false);
-  const autoFilledFingerprintRef = useRef(false);
-  const autoFilledEvidenceRef = useRef(false);
-  const [submitting, setSubmitting] = useState(false);
+  const parity = work.bench_id === PARITY_LAB_BENCH_ID;
+  const revision = `${work.work_id} · 版本 ${work.work_version} · 租约轮次 ${work.lease_epoch} · ${work.bench_id} v${work.manifest_version}`;
+  const initial = {
+    kind: deliveryKinds[0], requestId: defaultRequestId, configSha: '', inputFingerprint: '',
+    evidenceLevel: parity ? 'numerical' : '', content: '',
+    autoConfig: false, autoFingerprint: false, autoEvidence: false,
+    receipt: null as SubmitProjectDeliveryResult | null,
+  };
+  const draft = useResearchDraft('交付', revision, initial);
+  const { kind, requestId, configSha, inputFingerprint, evidenceLevel, content, receipt } = draft.value;
+  const submitting = draft.pending;
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [receipt, setReceipt] = useState<SubmitProjectDeliveryResult | null>(null);
+  const [denied, setDenied] = useState(false);
+  const readOnly = stale || session.healthLoading || Boolean(session.healthError) || session.hostMaintenance;
+  useEffect(() => {
+    setSubmitError(null);
+    setClaimError(null);
+    setDenied(false);
+  }, [revision]);
 
   if (!isBoundMember(session)) return null;
 
-  const canClaim = work.status === 'OPEN' && work.enabled;
-  const isLeaseHolder = work.status === 'LEASED' && work.holder_id !== null && work.holder_id === session.memberId;
+  const canClaim = work.status === 'OPEN' && work.enabled && !receipt;
+  const isLeaseHolder = work.status === 'LEASED' && work.holder_id === session.memberId && work.lease_epoch > 0 && !receipt;
+  const automaticPaused = !work.enabled && record(work.spec) && work.spec.runner_verification === 'automatic';
+  const earlier = [...draft.previous];
+  if (draft.dirty && !isLeaseHolder) earlier.push({ revision, value: draft.value });
 
-  if (!canClaim && !isLeaseHolder && !claimNotice && !receipt) return null;
+  if (!canClaim && !isLeaseHolder && !claimNotice && !receipt && !earlier.length && !denied) return null;
+  if (denied) return (
+    <p role="alert">工单不可见或当前账号无权写入。请向所有者核对成员资格。
+      <button type="button" className="text-button" onClick={() => { setDenied(false); onUpdated(); }}>重新读取</button>
+    </p>
+  );
+
+  const recover = (cause: unknown) => {
+    if (accessLost(cause)) {
+      draft.forgetTarget();
+      setDenied(true);
+    } else if (cause instanceof ApiError && cause.status === 409 &&
+      ['stale_work_or_lease', 'work_not_claimable', 'dispatch_restricted', 'bench_paused', 'request_id_conflict'].includes(cause.message)) {
+      onUpdated();
+    }
+  };
 
   const claim = async () => {
-    if (claiming) return;
+    if (readOnly || !canClaim || claiming || submitting) return;
     setClaiming(true);
     setClaimError(null);
     setClaimNotice(null);
@@ -476,35 +541,41 @@ export function WorkActionControls({
         work_version: work.work_version,
         expected_epoch: work.lease_epoch,
       });
-      setCustomRequest(null);
+      if (res.holder_id !== session.memberId || res.work_version !== work.work_version ||
+          !Number.isSafeInteger(res.lease_epoch) || res.lease_epoch <= work.lease_epoch || (res.work_id && res.work_id !== work.work_id) ||
+          (res.project_id && res.project_id !== work.project_id)) {
+        onUpdated();
+        throw new Error('认领回执与当前工单或成员不一致。');
+      }
       setClaimNotice(`已认领工单（持有者 ${res.holder_id} · 租约轮次 ${res.lease_epoch}）。`);
       onUpdated();
     } catch (cause) {
-      setClaimError(errorMessage(cause));
+      setClaimError(writeFailure(cause));
+      recover(cause);
     } finally {
       setClaiming(false);
     }
   };
 
   const handleContentChange = (next: string) => {
-    setContent(next);
+    const changes: Partial<typeof initial> = { content: next };
     let extracted = false;
     const trimmed = next.trimStart();
-    if (trimmed.startsWith('{')) {
+    if (parity && trimmed.startsWith('{')) {
       try {
         const parsed = JSON.parse(trimmed) as Record<string, unknown>;
         if (parsed && typeof parsed === 'object' && typeof parsed.config_sha256 === 'string' && SHA256_RE.test(parsed.config_sha256)) {
-          setConfigSha(parsed.config_sha256);
-          setInputFingerprint(`sha256:${parsed.config_sha256}`);
+          changes.configSha = parsed.config_sha256;
+          changes.inputFingerprint = `sha256:${parsed.config_sha256}`;
           extracted = true;
-          autoFilledConfigRef.current = true;
-          autoFilledFingerprintRef.current = true;
+          changes.autoConfig = true;
+          changes.autoFingerprint = true;
           if (typeof parsed.proof_status === 'string' && parsed.proof_status.trim()) {
-            setEvidenceLevel(parsed.proof_status.trim());
-            autoFilledEvidenceRef.current = true;
-          } else if (autoFilledEvidenceRef.current) {
-            setEvidenceLevel('numerical');
-            autoFilledEvidenceRef.current = false;
+            changes.evidenceLevel = parsed.proof_status.trim();
+            changes.autoEvidence = true;
+          } else if (draft.value.autoEvidence) {
+            changes.evidenceLevel = initial.evidenceLevel;
+            changes.autoEvidence = false;
           }
         }
       } catch {
@@ -512,30 +583,23 @@ export function WorkActionControls({
       }
     }
     if (!extracted) {
-      if (autoFilledConfigRef.current) {
-        setConfigSha('');
-        autoFilledConfigRef.current = false;
-      }
-      if (autoFilledFingerprintRef.current) {
-        setInputFingerprint('');
-        autoFilledFingerprintRef.current = false;
-      }
-      if (autoFilledEvidenceRef.current) {
-        setEvidenceLevel('numerical');
-        autoFilledEvidenceRef.current = false;
-      }
+      if (draft.value.autoConfig) changes.configSha = '';
+      if (draft.value.autoFingerprint) changes.inputFingerprint = '';
+      if (draft.value.autoEvidence) changes.evidenceLevel = initial.evidenceLevel;
+      changes.autoConfig = changes.autoFingerprint = changes.autoEvidence = false;
     }
+    draft.patch(changes);
   };
 
   const submitDelivery = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting) return;
+    if (readOnly || !isLeaseHolder || automaticPaused || claiming || submitting || !draft.dirty) return;
     const cleanReq = requestId.trim();
     const cleanCfg = configSha.trim().toLowerCase();
     const cleanFp = (inputFingerprint.trim() || (cleanCfg ? `sha256:${cleanCfg}` : '')).trim();
     const normalizedContent = content.replace(/\r\n/g, '\n');
     const finalContent = normalizedContent.endsWith('\n') ? normalizedContent : `${normalizedContent}\n`;
-    if (!ID_RE.test(cleanReq)) {
+    if (!validProjectResourceId(cleanReq)) {
       setSubmitError('request_id 需为 1–128 个 ASCII 标识符字符。');
       return;
     }
@@ -543,50 +607,75 @@ export function WorkActionControls({
       setSubmitError('config_sha256 必须是 64 位小写十六进制 SHA-256 摘要。');
       return;
     }
-    if (!cleanFp) {
-      setSubmitError('请填写 input_fingerprint（例如 sha256:<config_sha256>）。');
+    if (!cleanFp || UTF8_ENCODER.encode(cleanFp).length > 256) {
+      setSubmitError('请填写 256 字节以内的输入指纹。');
+      return;
+    }
+    if (!validProjectResourceId(evidenceLevel.trim()) || !deliveryKinds.includes(kind)) {
+      setSubmitError('请按当前研究台清单选择交付类型，填写有效的证据等级标识。');
       return;
     }
     if (!normalizedContent.trim()) {
-      setSubmitError('请粘贴 725 报告正文或 11 键 JSON 摘要。');
+      setSubmitError('请填写报告正文。');
       return;
     }
     if (UTF8_ENCODER.encode(finalContent).length > MAX_CONTENT_BYTES) {
-      setSubmitError('交付正文超过 64 KiB 上限，请提交规范 11 键摘要。');
+      setSubmitError('交付正文超过 64 KiB 上限，请按研究台要求精简。');
       return;
     }
-    setSubmitting(true);
+    const finish = draft.begin();
     setSubmitError(null);
     try {
       const res = await commands.submitProjectDelivery(session.client, work.project_id, work.work_id, {
         work_version: work.work_version,
         lease_epoch: work.lease_epoch,
         request_id: cleanReq,
-        kind: deliveryKinds.includes(kind) ? kind : deliveryKinds[0],
+        kind,
         input_fingerprint: cleanFp,
         config_sha256: cleanCfg,
-        evidence_level: evidenceLevel.trim() || 'numerical',
+        evidence_level: evidenceLevel.trim(),
         content: finalContent,
       });
-      setReceipt(res);
+      if (res.project_id !== work.project_id || res.work_id !== work.work_id ||
+          res.version !== work.work_version || res.work_version !== work.work_version ||
+          res.lease_epoch !== work.lease_epoch || res.request_id !== cleanReq ||
+          res.author_id !== session.memberId || !res.delivery_id || !SHA256_RE.test(res.content_sha256)) {
+        throw new Error('交付回执与请求不匹配，请核对交付记录。');
+      }
+      finish({ ...initial, receipt: res });
       onUpdated();
     } catch (cause) {
-      setSubmitError(errorMessage(cause));
+      setSubmitError(writeFailure(cause));
+      recover(cause);
     } finally {
-      setSubmitting(false);
+      finish();
     }
   };
 
   return (
     <section className="stack project-detail-section" data-gap="sm" aria-label="成员工单操作">
       <h3>成员操作</h3>
+      <p className="hint">项目 {work.project_id} · 工单 {revision} · 当前成员 {session.memberId}</p>
+      {earlier.length > 0 && (
+        <div className="stack" data-gap="xs">
+          <p role="status">工单或租约已变化。以下草稿仅供核对，请按当前版本重新填写。</p>
+          {earlier.map((old) => (
+            <details key={old.revision}>
+              <summary>查看旧稿 · {old.revision}</summary>
+              <p className="hint">请求 {old.value.requestId} · {old.value.kind} · {old.value.evidenceLevel}</p>
+              <p className="hint">配置摘要 {old.value.configSha} · 输入指纹 {old.value.inputFingerprint}</p>
+              <pre className="project-delivery-content">{old.value.content}</pre>
+            </details>
+          ))}
+        </div>
+      )}
       {claimError ? <p role="alert" className="notice">{claimError}</p> : null}
       {claimNotice ? <p role="status" className="hint">{claimNotice}</p> : null}
       {receipt ? (
         <div role="status" className="stack" data-gap="xs">
           <p>
             已提交交付{' '}
-            <Link to={`/projects/${encodeURIComponent(work.project_id)}/deliveries/${encodeURIComponent(receipt.delivery_id)}`}>
+            <Link state={state} to={`/projects/${encodeURIComponent(work.project_id)}/deliveries/${encodeURIComponent(receipt.delivery_id)}`}>
               <code>{receipt.delivery_id}</code>
             </Link>{' '}
             （版本 {receipt.version} · 摘要 <code>{receipt.content_sha256.slice(0, 16)}…</code>）
@@ -599,32 +688,39 @@ export function WorkActionControls({
           <button
             type="button"
             className="button button-small button-primary"
-            disabled={claiming}
+            disabled={readOnly || claiming || submitting}
             onClick={() => void claim()}
           >
             {claiming ? '正在认领…' : '认领工单'}
           </button>
           <span className="hint">
-            按版本 {work.work_version} / 轮次 {work.lease_epoch} 申请租约；默认租期由 Host 控制。
+            工单开放，项目成员可申请。服务端将核对成员资格、调度状态和当前轮次。
           </span>
         </div>
       ) : null}
 
       {isLeaseHolder ? (
         <form className="stack project-inline-form" data-gap="sm" onSubmit={submitDelivery}>
-          <h4>提交探针交付</h4>
-          {submitError ? <p role="alert" className="notice">{submitError}</p> : null}
+          <h4>{parity ? '提交探针交付' : '提交研究交付'}</h4>
+          {automaticPaused && <p role="status">自动复算研究台已暂停。可继续编辑，恢复后再提交。</p>}
+          {submitError ? (
+            <div role="alert" className="notice">
+              <span>{submitError}</span>{' '}
+              <button type="button" className="text-button" disabled={readOnly || submitting} onClick={onUpdated}>核对工单与回执</button>
+            </div>
+          ) : null}
           <div className="field">
             <label className="field-label" htmlFor="delivery-content">
-              报告正文（粘贴 pm-parity-lab 11 键 JSON 摘要时会自动提取配置摘要、输入指纹和证据等级；正文修改后请复核这些值）
+              报告正文{parity ? '（粘贴 pm-parity-lab 11 键 JSON 摘要时会自动提取配置摘要、输入指纹和证据等级，请核对）' : '（按当前研究台清单填写）'}
             </label>
             <textarea
               id="delivery-content"
+              disabled={submitting}
               className="input project-textarea-mono"
               rows={7}
               value={content}
               onChange={(event) => handleContentChange(event.target.value)}
-              placeholder='{"candidate_id": "...", "config_sha256": "...", "proof_status": "numerical", ...}'
+              placeholder={parity ? '{"candidate_id": "...", "config_sha256": "...", "proof_status": "numerical", ...}' : undefined}
               required
             />
           </div>
@@ -633,9 +729,10 @@ export function WorkActionControls({
               <label className="field-label" htmlFor="delivery-kind">交付类型（kind）</label>
               <select
                 id="delivery-kind"
+                disabled={submitting}
                 className="input"
                 value={deliveryKinds.includes(kind) ? kind : deliveryKinds[0]}
-                onChange={(event) => setKind(event.target.value)}
+                onChange={(event) => draft.patch({ kind: event.target.value })}
               >
                 {deliveryKinds.map((item) => (
                   <option key={item} value={item}>{item}</option>
@@ -646,11 +743,11 @@ export function WorkActionControls({
               <label className="field-label" htmlFor="delivery-evidence">证据等级（evidence_level）</label>
               <input
                 id="delivery-evidence"
+                disabled={submitting}
                 className="input"
                 value={evidenceLevel}
                 onChange={(event) => {
-                  autoFilledEvidenceRef.current = false;
-                  setEvidenceLevel(event.target.value);
+                  draft.patch({ autoEvidence: false, evidenceLevel: event.target.value });
                 }}
                 required
               />
@@ -659,9 +756,10 @@ export function WorkActionControls({
               <label className="field-label" htmlFor="delivery-req-id">幂等请求 ID（超时重试请勿更换）</label>
               <input
                 id="delivery-req-id"
+                disabled={submitting}
                 className="input"
                 value={requestId}
-                onChange={(event) => setCustomRequest({ lease: defaultRequestId, value: event.target.value })}
+                onChange={(event) => draft.patch({ requestId: event.target.value })}
                 required
               />
             </div>
@@ -669,11 +767,11 @@ export function WorkActionControls({
               <label className="field-label" htmlFor="delivery-config-sha">config_sha256（64 位小写十六进制）</label>
               <input
                 id="delivery-config-sha"
+                disabled={submitting}
                 className="input"
                 value={configSha}
                 onChange={(event) => {
-                  autoFilledConfigRef.current = false;
-                  setConfigSha(event.target.value);
+                  draft.patch({ autoConfig: false, configSha: event.target.value });
                 }}
                 required
               />
@@ -683,18 +781,18 @@ export function WorkActionControls({
             <label className="field-label" htmlFor="delivery-fingerprint">输入指纹（input_fingerprint）</label>
             <input
               id="delivery-fingerprint"
+              disabled={submitting}
               className="input"
               value={inputFingerprint}
               onChange={(event) => {
-                autoFilledFingerprintRef.current = false;
-                setInputFingerprint(event.target.value);
+                draft.patch({ autoFingerprint: false, inputFingerprint: event.target.value });
               }}
               placeholder="sha256:<config_sha256>"
               required
             />
           </div>
           <div className="cluster">
-            <button type="submit" className="button button-small button-primary" disabled={submitting}>
+            <button type="submit" className="button button-small button-primary" disabled={readOnly || automaticPaused || submitting || claiming || !draft.dirty}>
               {submitting ? '正在提交…' : '提交交付'}
             </button>
           </div>
@@ -709,19 +807,41 @@ export function WorkActionControls({
 export function DeliveryReviewControls({
   delivery,
   onReviewed,
+  stale = false,
 }: {
   delivery: DeliveryDetail;
   onReviewed: () => void;
+  stale?: boolean;
 }) {
-  const session = useSessionAccess();
-  const [note, setNote] = useState('');
+  const session = useSession();
+  const revision = `${delivery.delivery_id} · 版本 ${delivery.version} · 作者 ${delivery.author_id} · 租约轮次 ${delivery.lease_epoch} · SHA-256 ${delivery.content_sha256}`;
+  const draft = useResearchDraft('复核', revision, { note: '', notice: '' });
+  const { note, notice } = draft.value;
   const [acceptanceConfirmed, setAcceptanceConfirmed] = useState(false);
   const [busyDecision, setBusyDecision] = useState<ProjectDeliveryReviewDecision | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [denied, setDenied] = useState(false);
   const approvalNote = note.trim() || '已核对报告摘要与参数，允许下游引用。';
+  const readOnly = stale || session.healthLoading || Boolean(session.healthError) || session.hostMaintenance;
+  useEffect(() => {
+    setAcceptanceConfirmed(false);
+  }, [readOnly, revision, delivery.review_status, delivery.content, delivery.verification_status]);
 
-  if (!isBoundMember(session) || delivery.review_status !== 'pending') return null;
+  if (!isBoundMember(session)) return null;
+  if (notice) return <p role="status" className="hint">{notice}</p>;
+  if (denied) return (
+    <p role="alert">当前账号无法复核该交付。请核对项目成员资格与规划权限。
+      <button type="button" className="text-button" onClick={() => { setDenied(false); onReviewed(); }}>重新读取</button>
+    </p>
+  );
+  if (delivery.review_status !== 'pending') {
+    return draft.dirty ? (
+      <details>
+        <summary>复核状态已变，查看未提交的说明（只读）</summary>
+        <pre className="project-delivery-content">{note}</pre>
+      </details>
+    ) : null;
+  }
 
   if (session.memberId === delivery.author_id) {
     return (
@@ -734,10 +854,12 @@ export function DeliveryReviewControls({
     );
   }
 
-  if (!session.isPlanner) return null;
+  if (!canReviewDelivery(session, delivery.author_id)) return (
+    <p className="hint">你可查看报告和复核记录。复核需由项目中具备规划权限的非作者成员完成。</p>
+  );
 
   const decide = async (decision: ProjectDeliveryReviewDecision) => {
-    if (busyDecision) return;
+    if (readOnly || draft.pending || busyDecision || !canReviewDelivery(session, delivery.author_id)) return;
     if (decision === 'accepted' && !acceptanceConfirmed) {
       setError('请先确认已查看报告原文，并确认下面显示的通过声明。');
       return;
@@ -746,9 +868,13 @@ export function DeliveryReviewControls({
       setError('退修时请填写具体原因。');
       return;
     }
+    if (UTF8_ENCODER.encode(note.trim()).length > 4096) {
+      setError('复核说明不能超过 4096 字节，请精简后重试。');
+      return;
+    }
+    const finish = draft.begin();
     setBusyDecision(decision);
     setError(null);
-    setNotice(null);
     try {
       const result = await commands.reviewProjectDelivery(
         session.client,
@@ -760,11 +886,24 @@ export function DeliveryReviewControls({
           note: decision === 'accepted' ? approvalNote : note.trim(),
         },
       );
-      setNotice(`复核已记录：${result.review_status}（复核者 ${result.reviewer_id}）。`);
+      if (result.delivery_id !== delivery.delivery_id || result.version !== delivery.version ||
+          result.reviewer_id !== session.memberId || result.review_status !== decision) {
+        throw new Error('复核回执与请求不匹配，请核对复核记录。');
+      }
+      finish({
+        note: '',
+        notice: `复核已记录 · ${delivery.delivery_id} 版本 ${result.version} · ${decision === 'accepted' ? '通过' : '退修'} · 复核者 ${result.reviewer_id}`,
+      });
       onReviewed();
     } catch (cause) {
-      setError(errorMessage(cause));
+      setAcceptanceConfirmed(false);
+      setError(writeFailure(cause));
+      if (accessLost(cause)) {
+        draft.forgetTarget();
+        setDenied(true);
+      } else if (cause instanceof ApiError && cause.status === 409) onReviewed();
     } finally {
+      finish();
       setBusyDecision(null);
     }
   };
@@ -772,21 +911,34 @@ export function DeliveryReviewControls({
   return (
     <section className="stack project-detail-section" data-gap="sm" aria-label="交付复核操作">
       <h3>规划者复核</h3>
+      <p className="hint">项目 {delivery.project_id} · 工单 {delivery.work_id} · 交付 {revision}</p>
+      <p className="hint">仅限具备规划权限的非作者项目成员。退修将重新开放工单并增加工作版本。</p>
+      {draft.previous.map((old) => (
+        <details key={old.revision}>
+          <summary>原文或版本已变，请重新核对。查看旧复核说明（只读）</summary>
+          <p className="hint">{old.revision}</p>
+          <pre className="project-delivery-content">{old.value.note}</pre>
+        </details>
+      ))}
       <p className="hint">
         人工接受只代表认可该实验记录并允许同项目下游工作引用；不会将「{evidenceLabel(delivery.evidence_level)}」/「
         {verificationLabel(delivery.verification_status)}」自动升级为已证明。
       </p>
-      {error ? <p role="alert" className="notice">{error}</p> : null}
-      {notice ? <p role="status" className="hint">{notice}</p> : null}
+      {error ? (
+        <p role="alert" className="notice">{error}{' '}
+          <button type="button" className="text-button" disabled={readOnly || draft.pending} onClick={onReviewed}>核对复核记录</button>
+        </p>
+      ) : null}
       <div className="field">
         <label className="field-label" htmlFor="delivery-review-note">复核说明</label>
         <textarea
           id="delivery-review-note"
+          disabled={draft.pending}
           className="input"
           rows={3}
           value={note}
           onChange={(event) => {
-            setNote(event.target.value);
+            draft.patch({ note: event.target.value }, Boolean(event.target.value));
             setAcceptanceConfirmed(false);
           }}
           placeholder="通过时可补充核对结论；退修时必须填写具体原因。"
@@ -796,6 +948,7 @@ export function DeliveryReviewControls({
         <span className="cluster">
           <input
             type="checkbox"
+            disabled={readOnly || draft.pending}
             checked={acceptanceConfirmed}
             onChange={(event) => setAcceptanceConfirmed(event.target.checked)}
           />
@@ -807,7 +960,7 @@ export function DeliveryReviewControls({
         <button
           type="button"
           className="button button-small button-primary"
-          disabled={busyDecision !== null || !acceptanceConfirmed}
+          disabled={readOnly || draft.pending || !acceptanceConfirmed}
           onClick={() => void decide('accepted')}
         >
           {busyDecision === 'accepted' ? '提交中…' : '通过'}
@@ -815,7 +968,7 @@ export function DeliveryReviewControls({
         <button
           type="button"
           className="button button-small"
-          disabled={busyDecision !== null || !note.trim()}
+          disabled={readOnly || draft.pending || !note.trim()}
           onClick={() => void decide('needs_revision')}
         >
           {busyDecision === 'needs_revision' ? '提交中…' : '退修'}
@@ -951,13 +1104,12 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
   const setCursors = (list: string[]) => setCursorState({ scope: identityScope, list });
   const setLookup = (id: string) => setLookupState({ scope: identityScope, id });
   const searchRef = useRef<HTMLFormElement>(null);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [entryId, setEntryId] = useState('');
-  const [kind, setKind] = useState('barrier_note');
-  const [title, setTitle] = useState('');
-  const [tagsText, setTagsText] = useState('parity-725');
-  const [content, setContent] = useState('');
-  const [saving, setSaving] = useState(false);
+  const draft = useResearchDraft('知识', projectId, {
+    entryId: '', kind: 'barrier_note', title: '', tagsText: 'parity-725', content: '',
+  });
+  const [createOpen, setCreateOpen] = useState(draft.dirty);
+  const { entryId, kind, title, tagsText, content } = draft.value;
+  const saving = draft.pending;
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedState, setSavedState] = useState<{ scope: string; id: string | null }>({
     scope: identityScope,
@@ -985,7 +1137,7 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
     searchRef.current?.scrollIntoView?.({ block: 'start' });
   };
 
-  const canWrite = isBoundMember(session) && session.isPlanner;
+  const canWrite = canPlanProject(session);
 
   const search = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -996,12 +1148,12 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
 
   const publish = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (stale || saving) return;
+    if (stale || saving || !canWrite) return;
     const cleanId = entryId.trim();
     const cleanKind = kind.trim();
     const cleanTitle = title.trim();
     const cleanContent = content.trim();
-    if (!ID_RE.test(cleanId)) {
+    if (!validProjectResourceId(cleanId)) {
       setSaveError('条目 ID 需为 1–128 个 ASCII 标识符字符。');
       return;
     }
@@ -1013,7 +1165,7 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
       .split(/[\s,，]+/)
       .map((item) => item.trim())
       .filter(Boolean);
-    setSaving(true);
+    const finish = draft.begin();
     setSaveError(null);
     setSavedId(null);
     try {
@@ -1027,15 +1179,13 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
       });
       setSavedId(created.entry_id);
       setLookup('');
-      setEntryId('');
-      setTitle('');
-      setContent('');
+      finish(null);
       setCreateOpen(false);
       query.refresh();
     } catch (cause) {
       setSaveError(errorMessage(cause));
     } finally {
-      setSaving(false);
+      finish();
     }
   };
 
@@ -1072,7 +1222,7 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
           placeholder="整词检索标题或正文（websearch 语法）…"
         />
         <button type="submit" className="button button-small">检索</button>
-        {ID_RE.test(searchInput.trim()) ? (
+        {validProjectResourceId(searchInput.trim()) ? (
           <button type="button" className="button button-small" onClick={() => setLookup(searchInput.trim())}>
             按 ID 查看
           </button>
@@ -1131,7 +1281,7 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
                 className="input"
                 disabled={saving}
                 value={entryId}
-                onChange={(event) => setEntryId(event.target.value)}
+                onChange={(event) => draft.patch({ entryId: event.target.value })}
                 placeholder="例如 barrier-note-001"
                 required
               />
@@ -1143,7 +1293,7 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
                 className="input"
                 disabled={saving}
                 value={kind}
-                onChange={(event) => setKind(event.target.value)}
+                onChange={(event) => draft.patch({ kind: event.target.value })}
                 required
               />
             </div>
@@ -1154,7 +1304,7 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
                 className="input"
                 disabled={saving}
                 value={title}
-                onChange={(event) => setTitle(event.target.value)}
+                onChange={(event) => draft.patch({ title: event.target.value })}
                 required
               />
             </div>
@@ -1165,7 +1315,7 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
                 className="input"
                 disabled={saving}
                 value={tagsText}
-                onChange={(event) => setTagsText(event.target.value)}
+                onChange={(event) => draft.patch({ tagsText: event.target.value })}
               />
             </div>
           </div>
@@ -1177,7 +1327,7 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
               disabled={saving}
               rows={4}
               value={content}
-              onChange={(event) => setContent(event.target.value)}
+              onChange={(event) => draft.patch({ content: event.target.value })}
               required
             />
           </div>

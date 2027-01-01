@@ -7,11 +7,31 @@
 import { SITE } from '@/config/site';
 import { apiBase } from '@/api/config';
 import { paths } from '@/api/endpoints';
-import type { InstallerChannel } from '@/api/types';
+import type { BootstrapResponse, HostRuntime, InstallerChannel } from '@/api/types';
 import { safeInstallerOrigin } from '@/core/base';
 export { safeInstallerOrigin } from '@/core/base';
 
 export type Platform = 'windows' | 'linux' | 'macos';
+export const INSTALL_ROLES = ['prover', 'planner', 'verifier'] as const;
+export type InstallRole = typeof INSTALL_ROLES[number];
+
+/** Rebuild handoff links from public choices only. In particular, never forward
+ * invite/device codes, an arbitrary return URL or permission choices. */
+export function joinPath(role: InstallRole | readonly InstallRole[], platform?: Platform): string {
+  const query = new URLSearchParams();
+  const roles = typeof role === 'string' ? [role] : role;
+  for (const id of INSTALL_ROLES) if (roles.includes(id)) query.append('role', id);
+  if (platform && PLATFORMS.some(({ id }) => platform === id)) query.set('platform', platform);
+  return `/join${query.size ? `?${query}` : ''}#quick-start`;
+}
+
+export function joinChoices(search: string) {
+  const query = new URLSearchParams(search);
+  const requested = query.has('role') ? query.getAll('role').map((role) => role === 'researcher' ? 'prover' : role) : ['prover'];
+  const roles = INSTALL_ROLES.filter((id) => requested.includes(id));
+  const platform = PLATFORMS.find(({ id }) => id === query.get('platform'))?.id;
+  return { roles, platform };
+}
 
 export const PLATFORMS: Array<{ id: Platform; label: string; hint: string; openTerminal: string }> = [
   {
@@ -34,11 +54,18 @@ export const PLATFORMS: Array<{ id: Platform; label: string; hint: string; openT
   },
 ];
 
+export function browserPlatform(): Platform | undefined {
+  if (typeof navigator === 'undefined') return;
+  const agent = navigator.userAgent;
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(agent)
+      || (navigator.maxTouchPoints > 1 && /Macintosh/.test(agent))) return;
+  if (/Windows|Win32|Win64/i.test(agent)) return 'windows';
+  if (/Macintosh|Mac OS X|MacIntel|Darwin/i.test(agent)) return 'macos';
+  if (/Linux/i.test(agent)) return 'linux';
+}
+
 export function detectPlatform(): Platform {
-  const agent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
-  if (/Windows/i.test(agent)) return 'windows';
-  if (/Macintosh|Mac OS X/i.test(agent) && !/iPhone|iPad/i.test(agent)) return 'macos';
-  return 'linux';
+  return browserPlatform() ?? 'linux';
 }
 
 /** Single-quotes a POSIX shell URL argument when brackets (e.g. IPv6 `[::1]`) are present
@@ -95,11 +122,42 @@ export function installerChannel(
 
 export type AutoUpgradeFlag = 'enable' | 'disable';
 
-export type InstallRole = 'prover' | 'planner' | 'verifier';
+/** An announced channel identifies a distribution path, not a release or a
+ * Client version. Only the old coordinated deployments also configure a path
+ * at build time. Other missing origins need runtime evidence of local hosting. */
+export function installation(
+  bootstrap: BootstrapResponse & Pick<HostRuntime, 'client_artifacts_hosted'>,
+  ready: boolean,
+  runtime?: HostRuntime | null,
+) {
+  const advertised = bootstrap.installer_origin ?? runtime?.installer_origin;
+  const channel = installerChannel(advertised ?? null, bootstrap.github_device_pat, bootstrap.installer_channel ?? runtime?.installer_channel);
+  const legacyChannel = !bootstrap.installer_channel && !runtime?.installer_channel && channel.external;
+  const needsRuntime = ready && !advertised && !legacyChannel && !bootstrap.maintenance && bootstrap.client_artifacts_hosted == null;
+  const local = safeInstallerOrigin(apiBase() || location.origin);
+  const hosted = bootstrap.client_artifacts_hosted ?? runtime?.client_artifacts_hosted;
+  const localSource = !advertised || safeInstallerOrigin(advertised) === local;
+  let problem: string | null = null;
+  if (!ready) problem = '正在读取站点接入条件…';
+  else if (bootstrap.maintenance || runtime?.maintenance) problem = '站点维护中，请稍后重试。';
+  else if (!channel.scripts || (advertised && !safeInstallerOrigin(advertised))) {
+    problem = '安装地址无效，请向维护者确认本站的 HTTPS 安装地址。';
+  } else if (localSource && hosted === false) {
+    problem = '这台主机没有发布安装包，请向维护者索取本站接入说明。';
+  } else if (needsRuntime && hosted !== true) {
+    problem = '暂时无法确认本站是否提供安装包，请重试或查看成员接入文档。';
+  } else if (!bootstrap.github_enabled || bootstrap.github_device_pat === false) {
+    problem = '本站未开启新设备授权。已有有效凭据可继续使用，首次接入请联系维护者。';
+  } else if (bootstrap.github_device_pat !== true) {
+    problem = '本站未说明是否支持设备授权，请重试或向维护者确认客户端版本。';
+  }
+  const canInstallVerifier = !problem && bootstrap.remote_verifier === true && channel.scripts.startsWith('https://');
+  return { ...channel, problem, needsRuntime, canInstallVerifier };
+}
 
 export interface InstallCommandOptions {
-  roles?: InstallRole[];
   autoUpgrade?: AutoUpgradeFlag;
+  roles?: readonly InstallRole[];
 }
 
 export function installCommand(
@@ -107,17 +165,22 @@ export function installCommand(
   origin: string,
   options?: InstallCommandOptions,
 ): string {
-  const args: string[] = [...(options?.roles ?? [])];
-  if (options?.autoUpgrade) {
-    const enable = options.autoUpgrade === 'enable';
-    args.push(platform === 'windows'
-      ? (enable ? '-AutoUpgrade' : '-NoAutoUpgrade')
-      : (enable ? '--auto-upgrade' : '--no-auto-upgrade'));
-  }
+  const roles = INSTALL_ROLES.filter((role) => options?.roles?.includes(role));
+  if (options?.roles && !roles.length) return '';
+  // An omitted flag can enable Watchtower in a non-interactive install. Callers
+  // that explicitly request a Verifier must opt in for the current device.
+  const autoUpgrade = roles.includes('verifier')
+    ? options?.autoUpgrade ?? 'disable'
+    : options?.roles ? undefined : options?.autoUpgrade;
+  const args: string[] = [...roles];
   if (platform === 'windows') {
     const scriptUrl = `${origin}${paths.installPs1()}`;
-    return args.length ? `& ([scriptblock]::Create((irm ${scriptUrl}))) ${args.join(' ')}` : `irm ${scriptUrl} | iex`;
+    if (autoUpgrade) args.unshift(autoUpgrade === 'enable' ? '-AutoUpgrade' : '-NoAutoUpgrade');
+    return args.length
+      ? `& ([scriptblock]::Create((irm ${scriptUrl}))) ${args.join(' ')}`
+      : `irm ${scriptUrl} | iex`;
   }
   const scriptUrl = quotePosixUrl(`${origin}${paths.installSh()}`);
+  if (autoUpgrade) args.push(autoUpgrade === 'enable' ? '--auto-upgrade' : '--no-auto-upgrade');
   return `curl -fsSL ${scriptUrl} | sh${args.length ? ' -s -- ' + args.join(' ') : ''}`;
 }

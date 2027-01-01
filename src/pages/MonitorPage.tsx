@@ -8,26 +8,13 @@ import { Suspense, lazy, useEffect, useId, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
 import { SubTabs, TabFallback, subTabPanelProps } from '@/components/ui';
-import { readTaskScope, scoped } from '@/core/taskCatalogue';
-import { useLiveSnapshot } from '@/core/live';
-import { useSession } from '@/core/session';
-import {
-  OverviewTab,
-  alertLabel,
-  hasExactTaskStatusCounts,
-  taskStatusCounts,
-} from '@/features/monitor/OverviewTab';
+import { useMonitorSources, type MonitorSources } from '@/features/monitor/useMonitorSources';
+import { OverviewTab, alertLabel, taskStatusCounts } from '@/features/monitor/OverviewTab';
 import { SyncStatus } from '@/features/monitor/SyncStatus';
 import { MONITOR_TABS, parseMonitorTab, type MonitorTab } from '@/features/monitor/types';
 import '@/styles/monitor-join.css';
 
 export { alertLabel, parseMonitorTab, taskStatusCounts, type MonitorTab };
-
-const liveViews = {
-  tasks: 'tasks',
-  models: 'summary',
-  leaderboard: 'rankings',
-} as const;
 
 const loadTasksTab = () => import('@/features/monitor/TasksTab');
 const loadModelsTab = () => import('@/features/monitor/ModelsTab');
@@ -51,40 +38,15 @@ function prefetchMonitorTab(tab: MonitorTab): void {
 }
 
 export function MonitorPage() {
+  const sources = useMonitorSources();
+  return <MonitorView {...sources} />;
+}
+
+export function MonitorView({ activeTab, overviewQuery, tasksQuery, summaryQuery, rankingsQuery }: MonitorSources) {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabsId = useId();
-  const { bootstrap, bootstrapReady } = useSession();
-
-  const activeTab = parseMonitorTab(searchParams.get('tab'));
   const visitedTabs = useRef(new Set<MonitorTab>());
   visitedTabs.current.add(activeTab);
-
-  // Keep one stable query per snapshot view. On v4.8+ Hosts advertising
-  // `live_task_status_counts: true`, the default overview tab reuses the compact
-  // `summary` view (`omit=tasks_summary,leaderboards`, ~38 KB) instead of
-  // downloading 13k+ `tasks_summary` rows (~13.5 MB) every 15s; `tasks_summary`
-  // is fetched only when the user actually opens the Tasks tab (or on legacy Hosts).
-  const compactOverview = bootstrap.live_task_status_counts === true;
-  const overviewReady = activeTab === 'overview' && bootstrapReady;
-  const summaryQuery = useLiveSnapshot(
-    liveViews.models,
-    activeTab === 'models' || (overviewReady && compactOverview),
-  );
-  const summaryCountsDegraded =
-    compactOverview && Boolean(summaryQuery.data) && !hasExactTaskStatusCounts(summaryQuery.data);
-  const scope = readTaskScope(searchParams);
-  const scopedTasks = scoped(scope);
-  const allTasksQuery = useLiveSnapshot(
-    liveViews.tasks,
-    (activeTab === 'tasks' && !scopedTasks) || (overviewReady && (!compactOverview || summaryCountsDegraded)),
-  );
-  const filteredQuery = useLiveSnapshot(liveViews.tasks, activeTab === 'tasks' && scopedTasks, scope);
-  const tasksQuery = scopedTasks ? filteredQuery : allTasksQuery;
-  const rankingsQuery = useLiveSnapshot(liveViews.leaderboard, activeTab === 'leaderboard');
-  const overviewQuery =
-    compactOverview && (!summaryCountsDegraded || (!allTasksQuery.data && !allTasksQuery.error))
-      ? summaryQuery
-      : allTasksQuery;
   const activeQuery =
     activeTab === 'models'
       ? summaryQuery
@@ -106,9 +68,10 @@ export function MonitorPage() {
     setSearchParams(params, { replace });
   };
 
-  const countSnapshot = overviewQuery.data ?? tasksQuery.data ?? summaryQuery.data ?? rankingsQuery.data;
-  const taskCount = data?.outcomes?.tasks_total ?? data?.tasks_summary?.length ??
-    countSnapshot?.outcomes?.tasks_total ?? countSnapshot?.tasks_summary?.length;
+  // tasks_summary can be a capped sample. Only show a count for an actual total.
+  const taskCount = [data, overviewQuery.data, tasksQuery.data, summaryQuery.data, rankingsQuery.data]
+    .map((snapshot) => snapshot?.outcomes?.tasks_total)
+    .find((total) => typeof total === 'number' && Number.isSafeInteger(total) && total >= 0);
   const tabs = useMemo(() => {
     return MONITOR_TABS.map((tab) =>
       tab.id === 'tasks' && typeof taskCount === 'number' ? { ...tab, count: taskCount } : tab,

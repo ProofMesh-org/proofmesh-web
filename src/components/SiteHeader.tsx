@@ -1,7 +1,8 @@
 /* Site header: brand, page links, sign-in control and theme switch. */
 
-import { memo, useState, type FormEvent } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { ApiError } from '@/api/client';
 import { projectApi } from '@/api/config';
 import { paths } from '@/api/endpoints';
 import { SITE } from '@/config/site';
@@ -11,6 +12,7 @@ import { GithubMark, ProofMeshMark } from './icons';
 import { GithubAvatar } from './GithubAvatar';
 import { ThemeToggle } from './ThemeToggle';
 import { WelcomeLink } from './WelcomeLink';
+import './SiteHeader.css';
 
 export interface SiteHeaderProps {
   onPrefetchRoute?: (to: string) => void;
@@ -34,6 +36,25 @@ export function BellIcon() {
       <path d="M10 21h4" />
     </svg>
   );
+}
+
+/** Keep every destination a native link. Arrows can also reveal the ends of
+ *  the narrow rail without navigating or disabling normal Tab traversal. */
+function moveNavFocus(event: KeyboardEvent<HTMLElement>) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return;
+  if (!(event.target instanceof HTMLAnchorElement)) return;
+  const links = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>('a[href]'));
+  const index = links.indexOf(event.target);
+  let next: number;
+  switch (event.key) {
+    case 'Home': next = 0; break;
+    case 'End': next = links.length - 1; break;
+    case 'ArrowRight': next = (index + 1) % links.length; break;
+    case 'ArrowLeft': next = (index + links.length - 1) % links.length; break;
+    default: return;
+  }
+  event.preventDefault();
+  links[next]?.focus();
 }
 
 export const SiteHeader = memo(function SiteHeader({
@@ -73,21 +94,11 @@ export const SiteHeader = memo(function SiteHeader({
             </span>
           ) : null}
         </Link>
-        <a
-          className="icon-button repo-link"
-          href={SITE.repository}
-          target="_blank"
-          rel="noreferrer"
-          aria-label="ProofMesh GitHub 仓库"
-          title="ProofMesh GitHub 仓库"
-        >
-          <GithubMark />
-        </a>
-        <WelcomeLink />
+        <HeaderTools />
         <AuthControl />
         <ThemeToggle />
       </div>
-      <nav ref={navRef} className="site-nav sliding-tabs" aria-label="主导航">
+      <nav ref={navRef} className="site-nav sliding-tabs" aria-label="主导航" onKeyDown={moveNavFocus}>
         <span className="sliding-indicator" aria-hidden="true" />
         <Link to="/" aria-current={matches('/', true) ? 'page' : undefined}>
           首页
@@ -150,6 +161,77 @@ export const SiteHeader = memo(function SiteHeader({
   );
 });
 
+/** These are non-modal disclosures. Leaving by pointer or Tab should keep
+ *  focus at the new destination. Escape explicitly returns to the trigger. */
+function useHeaderDisclosure() {
+  const { key } = useLocation();
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  // Close for navigation before any first-paint click can open the new panel.
+  useLayoutEffect(() => setOpen(false), [key]);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: Event) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', outside, true);
+    document.addEventListener('click', outside, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('focusin', outside, true);
+      document.removeEventListener('click', outside, true);
+    };
+  }, [open]);
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!open || event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  };
+  return { open, setOpen, root, trigger, onKeyDown };
+}
+
+function HeaderTools() {
+  const { open, setOpen, root, trigger, onKeyDown } = useHeaderDisclosure();
+  const repo = useRef<HTMLAnchorElement>(null);
+  useLayoutEffect(() => {
+    if (open) repo.current?.focus({ preventScroll: true });
+  }, [open]);
+  return (
+    <div className="header-tools" ref={root} onKeyDown={onKeyDown}>
+      <button
+        ref={trigger}
+        type="button"
+        className="icon-button header-more"
+        aria-label="更多工具"
+        aria-expanded={open}
+        aria-controls="header-tool-links"
+        onClick={() => setOpen(!open)}
+      >
+        更多
+      </button>
+      <div id="header-tool-links" className="header-tool-links">
+        <a
+          ref={repo}
+          className="icon-button repo-link"
+          href={SITE.repository}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="ProofMesh GitHub 仓库"
+          title="ProofMesh GitHub 仓库"
+        >
+          <GithubMark />
+          <span>GitHub 仓库</span>
+        </a>
+        <WelcomeLink />
+      </div>
+    </div>
+  );
+}
+
 /** Waits for the deployment facts before rendering, so a signed-in visitor never
  *  sees the anonymous control flash first (#66).
  *
@@ -181,9 +263,7 @@ function GithubAuth() {
           <Link to="/account" className="account-name" title="个人中心" aria-current={accountPage ? 'page' : undefined}>
             <span className="account-name-text">已绑定成员</span>
           </Link>
-          <button type="button" className="text-button" onClick={() => void signOutGithub()}>
-            退出
-          </button>
+          <GithubLogout onLogout={signOutGithub} />
         </div>
       );
     }
@@ -203,86 +283,155 @@ function GithubAuth() {
         to="/account"
         className="account-name"
         title={unbound ? '个人中心：完成加入团队' : '个人中心'}
+        aria-label={unbound ? `${login} · 待绑定身份` : undefined}
         aria-current={accountPage ? 'page' : undefined}
       >
         <GithubAvatar login={login} size={18} className="header-avatar" />
-        <span className="account-name-text">{login}</span>
-        {unbound ? <span className="account-unbound-status"> · 待绑定身份</span> : null}
+        <span className="account-name-text" title={login}>{login}</span>
+        {unbound ? <span className="account-unbound-status"><span> · </span>待绑定<span>身份</span></span> : null}
       </Link>
-      <button type="button" className="text-button" onClick={() => void signOutGithub()}>
-        退出
-      </button>
+      <GithubLogout onLogout={signOutGithub} />
     </div>
+  );
+}
+
+function GithubLogout({ onLogout }: { onLogout: () => Promise<void> }) {
+  return (
+    <button
+      type="button"
+      className="text-button"
+      title="退出 GitHub 登录将清理当前会话关联的 Agent，并释放相应租约"
+      onClick={() => void onLogout()}
+    >
+      退出
+    </button>
   );
 }
 
 /** Member-token sign-in for Hosts that run without GitHub login. */
 function TokenAuth() {
-  const { token, setToken, health } = useSession();
+  const { token, setToken, health, healthLoading, healthError, refreshHealth, roles, authEpoch } = useSession();
   const location = useLocation();
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState('');
+  const { open, setOpen, root, trigger, onKeyDown } = useHeaderDisclosure();
+  const account = useRef<HTMLAnchorElement>(null);
   const accountPage =
     location.pathname === '/account'
     || location.pathname.startsWith('/account/')
     || location.pathname.startsWith(paths.githubAccount());
 
-  if (token) {
+  const verified = Boolean(token && health && health.ok !== false && !healthError &&
+    (health.member_id || (health.member_id === null && roles.length > 0)));
+  useLayoutEffect(() => {
+    if (verified && open) {
+      setOpen(false);
+      account.current?.focus({ preventScroll: true });
+    }
+  }, [verified, open, setOpen]);
+
+  if (verified) {
     return (
       <div className={accountPage ? 'account-chip is-current' : 'account-chip'}>
-        <Link to="/account" className="account-name" title="个人中心" aria-current={accountPage ? 'page' : undefined}>
-          {health?.member_id || '令牌已连接'}
+        <Link ref={account} to="/account" className="account-name" title="个人中心" aria-current={accountPage ? 'page' : undefined}>
+          <span className="account-name-text" title={health?.member_id || undefined}>{health?.member_id || '令牌已连接'}</span>
         </Link>
-        <button type="button" className="text-button" onClick={() => setToken('')}>
+        <button type="button" className="text-button" title="仅清除此浏览器保存的令牌，不吊销令牌" onClick={() => setToken('')}>
           退出
         </button>
       </div>
     );
   }
 
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setToken(draft);
-    setDraft('');
-    setOpen(false);
-  };
+  const checking = Boolean(token && healthLoading && !healthError);
+  const status = healthError instanceof ApiError ? healthError.status : null;
+  const label = !token ? '令牌登录' : checking ? '校验中…'
+    : status === 401 ? '令牌失效' : status === 403 ? '权限受限' : '校验失败';
 
   return (
-    <div className="token-auth">
+    <div className="token-auth" ref={root} onKeyDown={onKeyDown}>
       <button
+        ref={trigger}
         type="button"
         className="button button-primary button-small"
         aria-expanded={open}
-        aria-controls="token-form"
-        onClick={() => setOpen((value) => !value)}
+        aria-controls={open ? 'token-form' : undefined}
+        onClick={() => setOpen(!open)}
       >
-        令牌登录
+        <span aria-live={open ? 'off' : 'polite'}>{label}</span>
       </button>
       {open ? (
-        <form
-          id="token-form"
-          className="token-form"
-          onSubmit={submit}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') setOpen(false);
+        <TokenForm
+          key={authEpoch}
+          checking={checking}
+          status={status}
+          onConnect={(next) => {
+            trigger.current?.focus({ preventScroll: true });
+            if (next === token) refreshHealth();
+            else setToken(next);
           }}
-          autoComplete="off"
-        >
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/** The password stays in the mounted input only. Dismissal, substitution and
+ *  submission all discard it, including when the server echoes an error. */
+function TokenForm({ checking, status, onConnect }: {
+  checking: boolean;
+  status: number | null;
+  onConnect: (value: string) => void;
+}) {
+  const { token, healthLoading, refreshHealth } = useSession();
+  const input = useRef<HTMLInputElement>(null);
+  const [empty, setEmpty] = useState(false);
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (checking || !input.current) return;
+    const next = input.current.value.trim();
+    if (!next) {
+      setEmpty(true);
+      input.current.focus();
+      return;
+    }
+    input.current.value = '';
+    onConnect(next);
+  };
+  const guidance = status === 401 ? '令牌无效或已过期，请更换令牌。'
+    : status === 403 ? '当前令牌无权访问，请核对权限或更换令牌。'
+      : '暂时无法确认身份，请重试或更换令牌。';
+  return (
+    <form id="token-form" className="token-form" aria-label="令牌登录" onSubmit={submit} autoComplete="off" noValidate>
+      {checking ? <p role="status">正在校验令牌…</p> : (
+        <>
+          {token ? <p id="token-guidance" role="alert">{guidance}</p> : null}
           <label htmlFor="token-input">成员令牌</label>
           <input
+            ref={input}
             id="token-input"
             type="password"
-            value={draft}
             autoComplete="off"
             autoFocus
             required
-            onChange={(event) => setDraft(event.target.value)}
+            aria-invalid={empty || undefined}
+            aria-describedby={empty ? 'token-empty' : token ? 'token-guidance' : undefined}
+            onChange={() => setEmpty(false)}
           />
+          {empty ? <p id="token-empty" role="alert">请输入成员令牌。</p> : null}
           <button type="submit" className="button button-primary button-small">
-            连接
+            {token ? '更换令牌' : '连接'}
           </button>
-        </form>
+          {token ? (
+            <button type="button" className="button button-small" disabled={healthLoading} onClick={refreshHealth}>
+              {healthLoading ? '正在重试…' : '重新校验令牌'}
+            </button>
+          ) : null}
+        </>
+      )}
+      {token ? (
+        <button type="button" className="text-button" onClick={() => onConnect('')}>
+          清除本机令牌
+        </button>
       ) : null}
-    </div>
+    </form>
   );
 }

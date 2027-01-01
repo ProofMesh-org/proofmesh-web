@@ -60,8 +60,8 @@ afterEach(() => {
 
 describe('join section links', () => {
   async function flushBootstrap() {
-    // The prompt can render before the effect that scrolls and installs the history listener.
-    await screen.findByRole('region', { name: 'AI 代装提示词' });
+    // Wait for installation readiness even when no platform is selected.
+    await within(screen.getByRole('region', { name: '独立 Verifier 节点' })).findByText(/选择 Verifier/);
     await act(async () => {});
   }
 
@@ -91,6 +91,16 @@ describe('join section links', () => {
     } finally {
       history.replaceState(null, '', previous);
     }
+  });
+
+  it('preserves keyboard focus during bootstrap', async () => {
+    mockHost(defaultHost());
+    renderJoin('/join#verifier');
+    const nav = screen.getByRole('navigation', { name: '接入分区导航' });
+    const link = within(nav).getByRole('link', { name: '社群与帮助' });
+    link.focus();
+    await flushBootstrap();
+    expect(link).toHaveFocus();
   });
 
   it('leaves the visitor in place if they already scrolled during bootstrap', async () => {
@@ -285,7 +295,7 @@ describe('join page — Verifier node onboarding', () => {
     );
   });
 
-  it('defaults Verifier auto-upgrade ON and toggles command, security notice, and AI prompt on stable v3 channels', async () => {
+  it('defaults Verifier auto-upgrade OFF and toggles command, security notice, and AI prompt on stable v3 channels', async () => {
     const production = 'https://prod-fixture.example';
     vi.stubEnv('VITE_PRODUCTION_ORIGIN', production);
     vi.stubEnv('VITE_API_BASE', production);
@@ -324,10 +334,15 @@ describe('join page — Verifier node onboarding', () => {
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining(`使用安装命令 ${posixBase}。`));
     expect(writeText).not.toHaveBeenLastCalledWith(expect.stringContaining('--auto-upgrade'));
 
-    // Selecting Verifier reveals the auto-upgrade toggle (default ON) and attaches --auto-upgrade.
+    // Selecting Verifier never opts the participant into Docker management.
     const verifierCheckbox = within(wizard).getByRole('checkbox', { name: /^Verifier/ });
     fireEvent.click(verifierCheckbox);
     const toggle = within(wizard).getByRole('switch', { name: /开启验证节点自动更新/ });
+    expect(toggle).not.toBeChecked();
+    expect(wizard).toHaveTextContent('/var/run/docker.sock');
+    expect(wizard).toHaveTextContent('主机 root');
+    expect(document.querySelector('.install-command')?.textContent).toBe(posixNoAuto);
+    fireEvent.click(toggle);
     expect(toggle).toBeChecked();
     expect(document.querySelector('.install-command')).toHaveTextContent(posixAuto);
     await act(async () => {
@@ -335,12 +350,15 @@ describe('join page — Verifier node onboarding', () => {
     });
     expect(writeText).toHaveBeenCalledWith(posixAuto);
 
-    // Windows + Verifier attaches -AutoUpgrade by default.
+    // Switching the target platform requires a new decision.
     fireEvent.click(within(wizard).getByRole('tab', { name: 'Windows' }));
-    const winAuto = `& ([scriptblock]::Create((irm ${production}/client/v3/install.ps1))) prover verifier -AutoUpgrade`;
-    const winNoAuto = `& ([scriptblock]::Create((irm ${production}/client/v3/install.ps1))) prover verifier -NoAutoUpgrade`;
-    expect(document.querySelector('.install-command')).toHaveTextContent(winAuto);
-    expect(within(wizard).getByText(/我已确认开启 Verifier 自动更新/)).toHaveTextContent(winAuto);
+    const winAuto = `& ([scriptblock]::Create((irm ${production}/client/v3/install.ps1))) -AutoUpgrade prover verifier`;
+    const winNoAuto = `& ([scriptblock]::Create((irm ${production}/client/v3/install.ps1))) -NoAutoUpgrade prover verifier`;
+    expect(toggle).not.toBeChecked();
+    expect(document.querySelector('.install-command')?.textContent).toBe(winNoAuto);
+    fireEvent.click(toggle);
+    expect(document.querySelector('.install-command')?.textContent).toBe(winAuto);
+    expect(within(wizard).getByText(/执行前请再次向我确认该权限/)).toHaveTextContent(winAuto);
     await act(async () => {
       fireEvent.click(within(wizard).getByRole('button', { name: '复制AI 代装提示词' }));
     });
@@ -350,7 +368,7 @@ describe('join page — Verifier node onboarding', () => {
     fireEvent.click(toggle);
     expect(toggle).not.toBeChecked();
     expect(document.querySelector('.install-command')).toHaveTextContent(winNoAuto);
-    expect(within(wizard).getByText(/我已选择关闭 Verifier 自动更新/)).toHaveTextContent(winNoAuto);
+    expect(within(wizard).getByText(/仅使用固定镜像/)).toHaveTextContent(winNoAuto);
 
     fireEvent.click(within(wizard).getByRole('tab', { name: 'Linux / WSL' }));
     expect(document.querySelector('.install-command')).toHaveTextContent(posixNoAuto);

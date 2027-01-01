@@ -1136,7 +1136,9 @@ describe('STAGED first-proof siblings on the workbench route', () => {
       },
     }, '?node=root');
     const aside = await screen.findByRole('complementary', { name: '节点详检 root' });
-    fireEvent.click(within(aside).getByRole('button', { name: '重规划节点' }));
+    const replan = within(aside).getByRole('button', { name: '重规划节点' });
+    await waitFor(() => expect(replan).toBeEnabled());
+    fireEvent.click(replan);
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: '执行重规划' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(/等待首证.*拆分回滚.*刷新任务/);
@@ -1210,8 +1212,8 @@ describe('STAGED first-proof siblings on the workbench route', () => {
     expect(taskReads()).toContain(`${nodes}/node_0`);
 
     const draftSelect = screen.getByLabelText('目标节点 *') as HTMLSelectElement;
-    expect(draftSelect.options.length).toBe(300);
-    fireEvent.change(screen.getByLabelText('筛选目标节点'), { target: { value: 'leaf_tail_target' } });
+    expect(draftSelect.options.length).toBe(50);
+    fireEvent.change(screen.getByLabelText('搜索目标节点 *'), { target: { value: 'leaf_tail_target' } });
     await waitFor(() =>
       expect(Array.from(draftSelect.options).some((opt) => opt.value === 'leaf_tail_target')).toBe(true),
     );
@@ -1365,7 +1367,7 @@ describe('STAGED first-proof siblings on the workbench route', () => {
     );
 
     expect(await screen.findByText(/keep_only_goal/)).toBeVisible();
-    fireEvent.change(screen.getByLabelText('筛选目标节点'), { target: { value: 'keep_only_target' } });
+    fireEvent.change(screen.getByLabelText('搜索目标节点 *'), { target: { value: 'keep_only_target' } });
     const draftSelect = screen.getByLabelText('目标节点 *') as HTMLSelectElement;
     await waitFor(() => expect(draftSelect.options.length).toBe(1));
 
@@ -1378,7 +1380,7 @@ describe('STAGED first-proof siblings on the workbench route', () => {
     shrink = true;
     fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
     await waitFor(() => {
-      expect(screen.queryByLabelText('筛选目标节点')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('搜索目标节点 *')).not.toBeInTheDocument();
       expect(screen.queryByLabelText('筛选切换任务')).not.toBeInTheDocument();
       expect((screen.getByLabelText('目标节点 *') as HTMLSelectElement).options.length).toBe(12);
       expect((screen.getByRole('combobox', { name: '快速切换任务' }) as HTMLSelectElement).options.length).toBe(8);

@@ -10,6 +10,48 @@
     <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=20261215-black2" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=20261215-black2" />
     <title>ProofMesh · Lean 4 协作证明网络</title>
+    <!-- Keep the first-load fallback usable even if every asset is missing. -->
+    <style>
+      #pm-startup {
+        --ink: #1d2318;
+        --paper: #f6f3ea;
+        --action: #44562f;
+        position: fixed;
+        inset: 0;
+        overflow: auto;
+        display: grid;
+        place-items: center;
+        padding: 1.5rem;
+        background: var(--paper);
+        color: var(--ink);
+        font: 1rem/1.75 system-ui, sans-serif;
+      }
+      [data-theme="dark"] #pm-startup {
+        --ink: #e6eadb;
+        --paper: #0b0e0a;
+        --action: #b9c98f;
+      }
+      /* Delay visibility without motion, even with the app's reduced-motion reset.
+         If animations are disabled the message stays visible by default. */
+      @keyframes pm-startup-wait { from { visibility: hidden; } }
+      #pm-startup > div {
+        max-width: 23rem;
+        animation: pm-startup-wait 0s 1.5s backwards !important;
+      }
+      #pm-startup strong { color: var(--action); }
+      #pm-startup h1 { margin: .5rem 0; font-size: 1.5rem; }
+      #pm-startup p { margin: 0 0 1rem; }
+      #pm-startup a {
+        display: inline-block;
+        padding: .5rem 1.25rem;
+        border-radius: 2rem;
+        background: var(--action);
+        color: var(--paper);
+        text-decoration: none;
+      }
+      #pm-startup a:hover { text-decoration: underline; }
+      #pm-startup a:focus-visible { outline: 2px solid var(--action); outline-offset: 4px; }
+    </style>
     <!-- Pre-paint bootstrap lives in an external same-origin script so a strict
          CSP (script-src 'self', see deploy/nginx.conf.example) does not block it;
          deployments may override /bootstrap.js (e.g. proxy-injected
@@ -17,7 +59,17 @@
     <script src="/bootstrap.js"></script>
   </head>
   <body>
+    <!-- Release receivers require this exact empty mount. -->
     <div id="root"></div>
+    <main id="pm-startup">
+      <div>
+        <strong>ProofMesh</strong>
+        <h1>页面还没加载完成</h1>
+        <noscript><p>请先在浏览器中启用 JavaScript。</p></noscript>
+        <p>请检查网络连接，稍等片刻。如果页面仍未打开，可以从首页重新进入。</p>
+        <a href="%BASE_URL%" rel="noreferrer">重新打开首页</a>
+      </div>
+    </main>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

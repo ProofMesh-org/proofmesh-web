@@ -144,6 +144,8 @@ describe('Planner 建题配额', () => {
     expect(calls.filter((call) => call.method === 'POST')).toHaveLength(0);
     fireEvent.change(input, { target: { value: '0' } });
     fireEvent.click(within(form).getByRole('button', { name: '保存设置' }));
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(0);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
     await waitFor(() => expect(calls.filter((call) => call.method === 'POST')).toEqual([
       { method: 'POST', path: '/api/admin/settings', body: { key: settingKey, expected: 7, value: 0 } },
     ]));
