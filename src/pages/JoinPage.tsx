@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useMemo } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useSessionAccess } from '@/core/session';
 import { installerChannel } from '@/core/install';
 import { CommunityHelpSection } from '@/features/join/CommunityHelpSection';
@@ -13,6 +14,7 @@ import { VerifierEnrollSection } from '@/features/join/VerifierEnrollSection';
 import '@/styles/monitor-join.css';
 
 export function JoinPage() {
+  const { hash } = useLocation();
   const { bootstrap, bootstrapReady } = useSessionAccess();
   const channel = useMemo(
     () => installerChannel(bootstrap.installer_origin, bootstrap.github_device_pat, bootstrap.installer_channel),
@@ -24,6 +26,26 @@ export function JoinPage() {
   useEffect(() => {
     document.title = '接入指南 · ProofMesh';
   }, []);
+
+  useEffect(() => {
+    if (!bootstrapReady) return;
+    function showSection(fragment: string) {
+      const target = document.getElementById(fragment.slice(1));
+      if (!target?.classList.contains('join-section')) return;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'start' });
+    }
+
+    // The installer changes the layout after native fragment navigation.
+    const active = document.activeElement;
+    if (hash && window.scrollY === 0 && (active === document.body || active?.id === 'content')) {
+      showSection(hash);
+    }
+    // The app manages scroll restoration manually, including same-page history.
+    const onHashChange = () => showSection(window.location.hash);
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [bootstrapReady, hash]);
 
   return (
     <div className="join-page">

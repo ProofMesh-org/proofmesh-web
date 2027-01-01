@@ -14,7 +14,7 @@ export function VerifierEnrollSection({ canInstall, dev = false, githubEnabled }
   const { toolchainLabel, minMemoryGiB } = SITE.verifierRequirements;
   const minMemoryMiB = minMemoryGiB * 1024;
   return (
-    <section id="verifier" className="card join-section" aria-labelledby={`${baseId}-title`}>
+    <section id="verifier" className="card join-section" tabIndex={-1} aria-labelledby={`${baseId}-title`}>
       <h2 id={`${baseId}-title`}>独立 Verifier 节点</h2>
       <p className="section-intro">
         志愿者节点只检查不受信任的草稿，不签署或提交证明。正式可信验证由独立的{' '}
