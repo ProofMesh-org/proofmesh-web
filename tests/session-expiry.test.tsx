@@ -189,6 +189,10 @@ describe('session expiry clears credentials and loaded admin state', () => {
     renderAdminWithProbe();
 
     expect(await screen.findByRole('tab', { name: '总览与运维' })).toBeInTheDocument();
+    // The tab strip appears before the first protected overview completes.
+    // Exercise a real second read with different credentials on the Host.
+    await screen.findByText(/总览读取于/);
+    await waitFor(() => expect(screen.getByRole('button', { name: '刷新' })).toBeEnabled());
     revoked = true;
     fireEvent.click(screen.getByRole('button', { name: '刷新' }));
 
@@ -266,6 +270,8 @@ describe('session expiry clears credentials and loaded admin state', () => {
     expect(await screen.findByRole('tab', { name: '总览与运维' })).toBeInTheDocument();
     const healthCallsBefore = calls.filter((call) => call.path === '/api/health').length;
 
+    await screen.findByText(/总览读取于/);
+    await waitFor(() => expect(screen.getByRole('button', { name: '刷新' })).toBeEnabled());
     demoted = true;
     fireEvent.click(screen.getByRole('button', { name: '刷新' }));
 
@@ -430,12 +436,13 @@ describe('session expiry clears credentials and loaded admin state', () => {
     render(<SessionProvider><Probe /></SessionProvider>);
     const probe = () => JSON.parse(screen.getByTestId('probe').textContent!);
     await waitFor(() => expect(probe().memberId).toBe('lin'));
+    const previousEpoch = probe().authEpoch;
     fireEvent.click(screen.getByRole('button', { name: 'probe-protected' }));
     member = 'mei';
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });
     await waitFor(() => expect(probe().memberId).toBe('mei'));
     await act(async () => { release(Response.json({ error: 'expired' }, { status: 401 })); });
-    expect(probe()).toMatchObject({ connected: true, memberId: 'mei', githubBound: true });
+    expect(probe()).toMatchObject({ connected: true, memberId: 'mei', githubBound: true, authEpoch: previousEpoch + 1 });
   });
 
   it('keeps the newly signed-in account when an older delayed protected 401 arrives', async () => {

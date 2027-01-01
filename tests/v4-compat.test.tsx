@@ -417,6 +417,7 @@ describe('v4.0.0 compatibility fixes', () => {
     const controlCard = screen.getByText('Planner 建题权限').closest('article')!;
     fireEvent.click(within(controlCard).getByRole('switch'));
     fireEvent.click(within(controlCard).getByRole('button', { name: '应用' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
     await waitFor(() => {
       const settingCall = calls.find((call) => call.method === 'POST' && call.path === '/api/admin/settings');
       expect(settingCall?.body).toEqual({

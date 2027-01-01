@@ -137,8 +137,8 @@ describe('credits lazy markdown & monitor memoized panels', () => {
     expect(screen.getByText('gemini-3-pro')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: '预览' }));
-    expect(screen.queryByText(/## 贡献致谢清单/)).toBeNull();
     expect(await screen.findByRole('heading', { name: '贡献致谢清单' })).toBeVisible();
+    expect(screen.queryByText(/## 贡献致谢清单/)).toBeNull();
   });
 
   it('keeps model tier catalog and leaderboard efficiency panels interactive across input & filter toggles', async () => {
@@ -232,7 +232,7 @@ describe('credits lazy markdown & monitor memoized panels', () => {
     expect(screen.getByText('gemini-3-pro')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: '排行榜与动态' }));
-    expect(await screen.findByRole('heading', { name: '模型效率榜' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '模型贡献统计' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '只看在线' }));
     expect(screen.getByText('antigravity')).toBeInTheDocument();
   });

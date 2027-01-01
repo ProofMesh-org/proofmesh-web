@@ -2017,6 +2017,8 @@ main:focus {
 }
 
 .table-scroll {
+  /* Keep absolutely positioned copy announcements inside the scrolling table. */
+  position: relative;
   min-width: 0;
   overflow-x: auto;
   border: 1px solid var(--line);
@@ -3266,6 +3268,12 @@ main:focus {
 
 .notice-layer > .notice-bar {
   height: 100%;
+}
+
+/* The rear sheets are decorative. Text would bleed through the translucent
+   active card, particularly in the dark theme. Preserve each layer's height. */
+.notice-layer[aria-hidden="true"] .notice-bar > * {
+  visibility: hidden;
 }
 
 .notice-layer[data-depth='0'] {

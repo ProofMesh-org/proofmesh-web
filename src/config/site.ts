@@ -36,7 +36,6 @@ export const SITE = {
   get stagingOrigin(): string | null {
     return import.meta.env.VITE_STAGING_ORIGIN || null;
   },
-  verifierGuide: 'https://github.com/ProofMesh-org/proofmesh-client#独立验证节点',
   verifierRequirements: {
     toolchainLabel: import.meta.env.VITE_VERIFIER_TOOLCHAIN || 'Lean 4.36.0 与 Mathlib',
     minMemoryGiB: Number.isFinite(parsedMinMemoryGiB) && parsedMinMemoryGiB > 0 ? parsedMinMemoryGiB : 8,

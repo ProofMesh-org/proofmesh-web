@@ -1,9 +1,11 @@
 import { useLiveSnapshot } from '@/core/live';
+import { useSessionAccess } from '@/core/session';
 import { formatInteger } from '@/core/format';
 import { PROVER_STATE_META, proverPresenceSummary } from '@/core/proverPresence';
 
 /** Live count of distinct members active within the Host's presence window. */
 export function OnlineBadge() {
+  const { connected, rolesReady, healthFailed } = useSessionAccess();
   const { data, error, refresh } = useLiveSnapshot('online');
   const online = data?.online;
   const total = online?.total_nodes;
@@ -15,7 +17,20 @@ export function OnlineBadge() {
     provers.connectedCount !== null &&
     provers.workingCount + provers.connectedCount > 0;
 
-  if (!data && error) {
+  if (connected && !rolesReady && healthFailed) {
+    return <div className="online-badge" data-state="error" role="status">身份尚未核实，在线人数暂不可用</div>;
+  }
+
+  if (!data && !error) {
+    return (
+      <div className="online-badge" data-state="loading" role="status">
+        <span className="pulse" aria-hidden="true" />
+        <span>正在统计在线人数…</span>
+      </div>
+    );
+  }
+
+  if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0 || (total === 0 && error)) {
     return (
       <div className="online-badge" data-state="error" role="status">
         <span className="pulse" aria-hidden="true" />
@@ -27,16 +42,7 @@ export function OnlineBadge() {
     );
   }
 
-  if (!data) {
-    return (
-      <div className="online-badge" data-state="loading" role="status">
-        <span className="pulse" aria-hidden="true" />
-        <span>正在统计在线人数…</span>
-      </div>
-    );
-  }
-
-  if (typeof total !== 'number' || total <= 0) {
+  if (total === 0) {
     return (
       <div className="online-badge" data-state="empty" role="status">
         <span className="pulse" aria-hidden="true" />

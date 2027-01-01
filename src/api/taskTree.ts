@@ -1,6 +1,14 @@
 /** Paged workbench reads. A preview must never be treated as the complete task or proof. */
 import type { NodeRow, TaskDetail } from './types';
 
+export type TaskChoice = Pick<TaskDetail, 'task_id' | 'module_name'>;
+
+/** The editor projection has no statements, dependencies or topology. */
+export interface EditorIndex extends Pick<TaskDetail, 'task_id' | 'server_time' | 'pending_proposals'> {
+  nodes: (Pick<NodeRow, 'node_id' | 'status' | 'dispatch_paused' | 'claimed_by'
+    | 'draft_lease_matches' | 'lease_expires_at' | 'lease_epoch'> & { version: number })[];
+}
+
 export type TreeFilter = 'ALL' | 'OPEN' | 'STAGED' | 'LEASED' | 'VERIFYING' | 'VERIFIED' | 'DECOMPOSED' | 'NEEDS_REPLAN' | 'PAUSED' | 'FAILED_HISTORY';
 
 export interface TreeRow extends Omit<NodeRow, 'depends_on'> {

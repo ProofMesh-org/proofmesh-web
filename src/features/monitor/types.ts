@@ -1,8 +1,16 @@
 /* Shared types and pure formatting helpers for the Monitor tabs. */
 
 import type { BadgeTone } from '@/components/ui';
-import type { LiveTaskRow } from '@/api/live';
+import type { LiveOutcomes, LiveTaskRow } from '@/api/live';
 import type { Solvability, TaskCatalogueFields, TaskListItem, WorkerHardware } from '@/api/types';
+
+export function hasExactTaskStatusCounts(outcomes?: LiveOutcomes): boolean {
+  const groups = outcomes?.task_status_counts;
+  if (!groups || typeof groups !== 'object' || Array.isArray(groups)) return false;
+  const entries = Object.entries(groups);
+  return entries.every(([status, count]) => status.trim() && Number.isSafeInteger(count) && count >= 0)
+    && entries.reduce((sum, [, count]) => sum + count, 0) === outcomes.tasks_total;
+}
 
 export type MonitorTab = 'overview' | 'tasks' | 'models' | 'leaderboard';
 

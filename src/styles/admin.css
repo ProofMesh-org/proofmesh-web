@@ -37,6 +37,50 @@
   min-width: 0;
 }
 
+.admin-worker-slots {
+  white-space: normal;
+  min-width: 11rem;
+  max-width: 18rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+}
+
+.admin-worker-reasons {
+  margin-top: 6px;
+  font-size: var(--fs-sm, 13px);
+}
+
+.admin-worker-reasons summary {
+  cursor: pointer;
+  color: var(--accent-text);
+  padding-block: 4px;
+}
+
+.admin-worker-reasons[open] div {
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.admin-confirm-preview {
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.admin-confirm-preview .kv {
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-confirm-preview .kv dd {
+  min-width: 0;
+  white-space: pre-wrap;
+}
+
+.admin-confirm-preview .admin-notice-full-body {
+  max-height: min(28vh, 16rem);
+}
+
 /* Permission / 403 gate */
 
 .admin-gate {

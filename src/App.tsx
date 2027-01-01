@@ -21,7 +21,7 @@
  * /#invite…, /#admin) redirect seamlessly to their canonical routes.
  */
 
-import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   createBrowserRouter,
   createRoutesFromElements,
@@ -36,78 +36,78 @@ import {
   useParams,
 } from 'react-router-dom';
 import { basePath, relocateBareAuthCallback } from '@/core/base';
-import { activeNoticeQueue, useNoticeState, useSiteNotices } from '@/core/notices';
+import { activeNoticeQueue, sanitizeLegacyNoticeLocation, SiteNoticesProvider, useNoticeState, useSiteNotices } from '@/core/notices';
 import { SessionProvider, useSession } from '@/core/session';
 import { SiteHeader } from '@/components/SiteHeader';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ConfirmProvider, SiteNoticeBar, ToastProvider } from '@/components/ui';
 import { HomePage } from '@/pages/HomePage';
+import { routeChunk, canPrefetchCode } from '@/core/routeChunk';
+import { restoreRouteScroll } from '@/core/restoreRouteScroll';
+import { useMonitorSources, type MonitorSources } from '@/features/monitor/useMonitorSources';
+import { parseMonitorTab } from '@/features/monitor/types';
+import { directorySearch } from '@/features/workbench/directoryFilters';
+import { RecentTaskProvider } from '@/features/workbench/recentTask';
+import { parseWorkbenchTab } from '@/features/workbench/tabs';
 
-const loadLeaderboardPage = () => import('@/pages/LeaderboardPage');
-const loadMonitorPage = () => import('@/pages/MonitorPage');
-const loadWorkbenchPage = () => import('@/pages/WorkbenchPage');
-const loadProjectsPage = () => import('@/pages/ProjectsPage');
-const loadProjectWorkbenchPage = () => import('@/pages/ProjectWorkbenchPage');
-const loadNoticePage = () => import('@/pages/NoticePage');
-const loadNoticesPage = () => import('@/pages/NoticesPage');
-const loadJoinPage = () => import('@/pages/JoinPage');
-const loadAccountPage = () => import('@/pages/AccountPage');
-const loadProfilePage = () => import('@/pages/ProfilePage');
-const loadAdminPage = () => import('@/pages/AdminPage');
+const WelcomePage = routeChunk(
+  () => import('@/features/welcome/WelcomePage').then((m) => m.WelcomePage), PageFallback,
+);
+const LeaderboardPage = routeChunk(
+  () => import('@/pages/LeaderboardPage').then((m) => m.LeaderboardPage), PageFallback,
+);
+const MonitorPage = routeChunk<MonitorSources>(
+  () => import('@/pages/MonitorPage').then((m) => m.MonitorView), PageFallback,
+);
+const WorkbenchPage = routeChunk(
+  () => import('@/pages/WorkbenchPage').then((m) => m.WorkbenchPage), PageFallback,
+);
+const ProjectsPage = routeChunk(
+  () => import('@/pages/ProjectsPage').then((m) => m.ProjectsPage), PageFallback,
+);
+const ProjectWorkbenchPage = routeChunk(
+  () => import('@/pages/ProjectWorkbenchPage').then((m) => m.ProjectWorkbenchPage), PageFallback,
+);
+const NoticePage = routeChunk(
+  () => import('@/pages/NoticePage').then((m) => m.NoticePage), PageFallback,
+);
+const NoticesPage = routeChunk(
+  () => import('@/pages/NoticesPage').then((m) => m.NoticesPage), PageFallback,
+);
+const JoinPage = routeChunk(
+  () => import('@/pages/JoinPage').then((m) => m.JoinPage), PageFallback,
+);
+const AccountPage = routeChunk(
+  () => import('@/pages/AccountPage').then((m) => m.AccountPage), PageFallback,
+);
+const ProfilePage = routeChunk(
+  () => import('@/pages/ProfilePage').then((m) => m.ProfilePage), PageFallback,
+);
+const AdminPage = routeChunk(
+  () => import('@/pages/AdminPage').then((m) => m.AdminPage), PageFallback,
+);
 
-const WelcomePage = lazy(() =>
-  import('@/features/welcome/WelcomePage').then((module) => ({ default: module.WelcomePage })),
-);
-const LeaderboardPage = lazy(() =>
-  loadLeaderboardPage().then((module) => ({ default: module.LeaderboardPage })),
-);
-const MonitorPage = lazy(() =>
-  loadMonitorPage().then((module) => ({ default: module.MonitorPage })),
-);
-const WorkbenchPage = lazy(() =>
-  loadWorkbenchPage().then((module) => ({ default: module.WorkbenchPage })),
-);
-const ProjectsPage = lazy(() =>
-  loadProjectsPage().then((module) => ({ default: module.ProjectsPage })),
-);
-const ProjectWorkbenchPage = lazy(() =>
-  loadProjectWorkbenchPage().then((module) => ({ default: module.ProjectWorkbenchPage })),
-);
-const NoticePage = lazy(() =>
-  loadNoticePage().then((module) => ({ default: module.NoticePage })),
-);
-const NoticesPage = lazy(() =>
-  loadNoticesPage().then((module) => ({ default: module.NoticesPage })),
-);
-const JoinPage = lazy(() =>
-  loadJoinPage().then((module) => ({ default: module.JoinPage })),
-);
-const AccountPage = lazy(() =>
-  loadAccountPage().then((module) => ({ default: module.AccountPage })),
-);
-const ProfilePage = lazy(() =>
-  loadProfilePage().then((module) => ({ default: module.ProfilePage })),
-);
-const AdminPage = lazy(() =>
-  loadAdminPage().then((module) => ({ default: module.AdminPage })),
-);
+function MonitorRoute() {
+  const sources = useMonitorSources();
+  return <MonitorPage {...sources} />;
+}
 
 const ROUTE_PREFETCH: Record<string, () => Promise<unknown>> = {
-  '/leaderboard': loadLeaderboardPage,
-  '/monitor': loadMonitorPage,
-  '/workbench': loadWorkbenchPage,
-  '/projects': loadProjectsPage,
-  '/notices': loadNoticesPage,
-  '/join': loadJoinPage,
-  '/account': loadAccountPage,
-  '/auth/github/account': loadAccountPage,
-  '/profile': loadProfilePage,
-  '/admin': loadAdminPage,
+  '/leaderboard': LeaderboardPage.preload,
+  '/monitor': MonitorPage.preload,
+  '/workbench': WorkbenchPage.preload,
+  '/projects': ProjectsPage.preload,
+  '/notices': NoticesPage.preload,
+  '/join': JoinPage.preload,
+  '/account': AccountPage.preload,
+  '/auth/github/account': AccountPage.preload,
+  '/profile': ProfilePage.preload,
+  '/admin': AdminPage.preload,
 };
 
 function prefetchRoute(to: string): void {
   const load = ROUTE_PREFETCH[to];
-  if (load) void load().catch(() => undefined);
+  if (load && canPrefetchCode()) void load().catch(() => undefined);
 }
 
 function PageFallback() {
@@ -173,40 +173,7 @@ function RouteNavigationEffect() {
     pathRef.current = location.pathname;
     if (navigationType === 'POP') {
       const saved = positions.current.get(location.key) ?? 0;
-      if (saved <= 0) {
-        window.requestAnimationFrame(() => window.scrollTo(0, 0));
-        return;
-      }
-      // Lazy routes may still be mounting (skeleton shorter than `saved`), so keep
-      // re-applying the saved offset until the restored content is tall enough,
-      // and stop as soon as the visitor starts scrolling themselves.
-      let cancelled = false;
-      let frame = 0;
-      const attempt = () => {
-        if (cancelled) return;
-        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-        if (maxScroll >= saved) {
-          window.scrollTo(0, saved);
-          if (Math.abs(window.scrollY - saved) <= 1) return;
-        }
-        frame = window.requestAnimationFrame(attempt);
-      };
-      frame = window.requestAnimationFrame(attempt);
-      const cancel = () => {
-        cancelled = true;
-      };
-      const timeout = window.setTimeout(cancel, 3000);
-      window.addEventListener('wheel', cancel, { passive: true, once: true });
-      window.addEventListener('touchstart', cancel, { passive: true, once: true });
-      window.addEventListener('keydown', cancel, { once: true });
-      return () => {
-        cancelled = true;
-        window.cancelAnimationFrame(frame);
-        window.clearTimeout(timeout);
-        window.removeEventListener('wheel', cancel);
-        window.removeEventListener('touchstart', cancel);
-        window.removeEventListener('keydown', cancel);
-      };
+      return restoreRouteScroll(saved);
     }
     window.scrollTo(0, 0);
     document.getElementById('content')?.focus({ preventScroll: true });
@@ -250,23 +217,49 @@ function SiteFooter() {
   );
 }
 
+// Old links may include a secret or an arbitrary return URL. Rebuild the
+// destination from supported display options only, never forward the query.
+function monitorTarget(params: URLSearchParams) {
+  const tab = parseMonitorTab(params.get('tab'));
+  const next = new URLSearchParams();
+  if (tab !== 'overview') next.set('tab', tab);
+  if (tab === 'models' && params.get('queue_ready') === '1') next.set('queue_ready', '1');
+  return '/monitor' + (next.size ? '?' + next : '');
+}
+
+function workbenchTarget(task: string | undefined, params: URLSearchParams) {
+  if (!task) return '/workbench' + directorySearch(params);
+  const tab = parseWorkbenchTab(params.get('tab'));
+  const next = new URLSearchParams();
+  if (tab !== 'tree') next.set('tab', tab);
+  // Keep an explicitly empty or dead target, so the editor can require a new
+  // selection rather than acting on a different row.
+  if (params.has('node')) next.set('node', params.get('node') ?? '');
+  return '/workbench/' + encodeURIComponent(task) + (next.size ? '?' + next : '');
+}
+
 /** Resolves legacy hash console bookmarks (`/#live…`, `/#workbench…`, `/#invite…`, `/#admin`)
  *  to their canonical path routes while preserving invite query parameters. */
 export function resolveLegacyHash(hash: string, search: string): string | null {
   if (!hash) return null;
-  if (/^#live(\/|$|\?)/.test(hash)) return '/monitor';
+  const params = new URLSearchParams(search);
+  const queryStart = hash.indexOf('?');
+  if (queryStart !== -1) {
+    new URLSearchParams(hash.slice(queryStart)).forEach((value, key) => params.set(key, value));
+  }
+  if (/^#live(\/|$|\?)/.test(hash)) return monitorTarget(params);
 
   const wbMatch = /^#workbench(?:\/([^?]*))?(?:\?.*)?$/.exec(hash);
   if (wbMatch) {
     const rawTask = wbMatch[1]?.replace(/\/+$/, '') ?? '';
-    if (!rawTask) return '/workbench';
+    if (!rawTask) return workbenchTarget(undefined, params);
     let decoded = rawTask;
     try {
       decoded = decodeURIComponent(rawTask);
     } catch {
       /* keep raw segment if percent-encoding is malformed */
     }
-    return `/workbench/${encodeURIComponent(decoded)}`;
+    return workbenchTarget(decoded, params);
   }
 
   if (/^#invite(\/|$|\?)/.test(hash)) {
@@ -314,8 +307,13 @@ function NotFoundPage() {
 
 function TaskAliasRedirect() {
   const { taskId } = useParams<{ taskId?: string }>();
-  if (!taskId) return <Navigate to="/workbench" replace />;
-  return <Navigate to={`/workbench/${encodeURIComponent(taskId)}`} replace />;
+  const { search } = useLocation();
+  return <Navigate to={workbenchTarget(taskId, new URLSearchParams(search))} replace />;
+}
+
+function MonitorAliasRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={monitorTarget(new URLSearchParams(search))} replace />;
 }
 
 function SessionLayout() {
@@ -323,7 +321,11 @@ function SessionLayout() {
     <SessionProvider>
       <ToastProvider>
         <ConfirmProvider>
-          <Layout />
+          <SiteNoticesProvider>
+            <RecentTaskProvider>
+              <Layout />
+            </RecentTaskProvider>
+          </SiteNoticesProvider>
         </ConfirmProvider>
       </ToastProvider>
     </SessionProvider>
@@ -351,7 +353,7 @@ function createAppRouter() {
         <Route element={<SessionLayout />}>
           <Route index element={<Home />} />
           <Route path="leaderboard" element={<LeaderboardPage />} />
-          <Route path="monitor" element={<MonitorPage />} />
+          <Route path="monitor" element={<MonitorRoute />} />
           <Route path="notices" element={<NoticesPage />} />
           <Route path="notices/:noticeId" element={<NoticePage />} />
         <Route path="workbench" element={<WorkbenchPage />} />
@@ -360,7 +362,7 @@ function createAppRouter() {
         <Route path="projects/:projectId" element={<ProjectWorkbenchPage />} />
         <Route path="projects/:projectId/work/:workId" element={<ProjectWorkbenchPage />} />
         <Route path="projects/:projectId/deliveries/:deliveryId" element={<ProjectWorkbenchPage />} />
-          <Route path="tasks" element={<Navigate to="/workbench" replace />} />
+          <Route path="tasks" element={<TaskAliasRedirect />} />
           <Route path="tasks/:taskId" element={<TaskAliasRedirect />} />
           <Route path="join" element={<JoinPage />} />
           <Route path="join/form" element={<JoinPage />} />
@@ -370,8 +372,8 @@ function createAppRouter() {
           <Route path="profile" element={<ProfilePage />} />
           <Route path="contributors/:memberId" element={<ProfilePage />} />
           <Route path="admin" element={<AdminPage />} />
-          <Route path="live" element={<Navigate to="/monitor" replace />} />
-          <Route path="status" element={<Navigate to="/monitor" replace />} />
+          <Route path="live" element={<MonitorAliasRedirect />} />
+          <Route path="status" element={<MonitorAliasRedirect />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </>
@@ -382,6 +384,7 @@ export default function App() {
   const [router, setRouter] = useState<ReturnType<typeof createAppRouter> | null>(null);
   useLayoutEffect(() => {
     relocateBareAuthCallback();
+    sanitizeLegacyNoticeLocation();
     const current = createAppRouter();
     setRouter(current);
     return () => current.dispose();

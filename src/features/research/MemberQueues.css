@@ -34,9 +34,21 @@
 
 .member-summary ul,
 .member-queue ul {
+  min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.member-queue .member-review-guidance {
+  color: var(--accent-text);
+  font-weight: 500;
+}
+
+.member-queue footer,
+.member-queue header {
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .member-queue ul {

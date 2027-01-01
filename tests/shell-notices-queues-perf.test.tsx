@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SiteNoticeBar } from '../src/components/ui/SiteNoticeBar';
 import { SiteHeader } from '../src/components/SiteHeader';
+import { anonymousNoticeReader, READ_NOTICES_STORAGE_KEY, DISMISSED_NOTICES_STORAGE_KEY } from '../src/core/noticeState';
 import { noticeIsRead, readNoticeState, useNoticeState } from '../src/core/notices';
 import { SessionProvider, useSession, writeStoredToken } from '../src/core/session';
 import { MemberQueues } from '../src/features/research/MemberQueues';
@@ -23,8 +24,9 @@ afterEach(() => {
 
 describe('Shell chrome, notice state O(1) lookup, and MemberQueues isolation', () => {
   it('evaluates noticeIsRead via WeakMap Set cache while keeping readNoticeState plain-object shape', () => {
-    localStorage.setItem('proofmesh_read_notices_v1', JSON.stringify(['id:10']));
-    localStorage.setItem('proofmesh_dismissed_notices_v2', JSON.stringify(['id:20']));
+    const scope = anonymousNoticeReader().key;
+    localStorage.setItem(READ_NOTICES_STORAGE_KEY + ':' + scope, JSON.stringify(['id:10']));
+    localStorage.setItem(DISMISSED_NOTICES_STORAGE_KEY + ':' + scope, JSON.stringify(['id:20']));
     const state = readNoticeState();
     expect(state).toEqual({ read: ['id:10'], dismissed: ['id:20'] });
     expect(noticeIsRead({ id: 10, body: 'a' }, state)).toBe(true);

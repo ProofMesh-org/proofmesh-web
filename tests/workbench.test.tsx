@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useLayoutEffect } from 'react';
 import { createMemoryRouter, RouterProvider, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1334,6 +1334,7 @@ describe('WorkbenchPage · deep proof tree (#69) & node inspector actions', () =
     fireEvent.click(await screen.findByText('deep-2-side', { selector: '.wb-node-id' }, { timeout: 5000 }));
 
     const inspector = screen.getByLabelText('节点详检 deep-2-side');
+    await within(inspector).findByText('保留 hWindow 假设后重新拆分。');
     expect(within(inspector).queryByRole('button', { name: /指引/ })).not.toBeInTheDocument();
     expect(within(inspector).queryByRole('button', { name: '调整路由档位' })).not.toBeInTheDocument();
     expect(within(inspector).queryByRole('button', { name: '暂停派发' })).not.toBeInTheDocument();
@@ -1384,7 +1385,9 @@ describe('WorkbenchPage · community relay', () => {
 
   it('offers a versioned template only in an empty node note and preserves edits', async () => {
     writeStoredToken('tok-prover');
-    const { calls } = mockHost(authRoutes('prover'));
+    const { calls } = mockHost(authRoutes('prover', {
+      'GET /api/tasks/L-deep-tree-069/notes?limit=50': { body: { notes: [] } },
+    }));
     renderWorkbench('/workbench/L-deep-tree-069?tab=notes');
     const select = await screen.findByLabelText(/关联节点/);
     expect(screen.queryByText('填写交接模板')).toBeNull();
@@ -1677,6 +1680,8 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
 
     fireEvent.click(screen.getByRole('tab', { name: /^证明树/ }));
     fireEvent.click(screen.getByRole('tab', { name: /笔记与公告/ }));
+    const timeline = screen.getByRole('region', { name: '笔记与公告时间线' });
+    expect(await within(timeline).findByRole('button', { name: '刷新' })).toBeEnabled();
     expect(screen.getByLabelText(/内容/)).toHaveValue('尚未发布的笔记草稿');
   });
 
@@ -1817,6 +1822,7 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     fireEvent.change(screen.getByLabelText(/优先级/), { target: { value: '80' } });
     fireEvent.click(screen.getByRole('button', { name: '保存任务策略' }));
     await waitFor(() => expect(calls.some(({ path }) => path.endsWith('/policy'))).toBe(true));
+    expect(await screen.findByText('任务策略已更新')).toBeVisible();
     const body = calls.find(({ path }) => path.endsWith('/policy'))?.body;
     // lin co-plans this task. Including either membership field would cause a 403.
     expect(body).toEqual({ priority: 80 });
@@ -1833,7 +1839,10 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     // reach this window intermittently on a busy machine.
     function FirstEdit() {
       useLayoutEffect(() => {
-        fireEvent.change(screen.getByLabelText(/优先级/), { target: { value: '25' } });
+        // Already inside the render's act scope. Dispatch in this layout effect
+        // without asking fireEvent to start another render flush mid-commit.
+        const priority = screen.getByLabelText(/优先级/);
+        priority.dispatchEvent(createEvent.change(priority, { target: { value: '25' } }));
       }, []);
       return (
         <ProposalsPolicyTab
@@ -1847,13 +1856,27 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
         />
       );
     }
-    render(
-      <MemoryRouter>
-        <SessionProvider><ToastProvider><ConfirmProvider><FirstEdit /></ConfirmProvider></ToastProvider></SessionProvider>
-      </MemoryRouter>,
-    );
+    // Keep the edit in the first layout effect, then verify that it also
+    // survives the real bootstrap and member probe finishing asynchronously.
+    function IdentityReady() {
+      const session = useSession();
+      return session.bootstrapReady && session.rolesReady ? <output>{session.memberId}</output> : null;
+    }
+    await act(async () => {
+      render(
+        <MemoryRouter>
+          <SessionProvider><ToastProvider><ConfirmProvider>
+            <FirstEdit />
+            <IdentityReady />
+          </ConfirmProvider></ToastProvider></SessionProvider>
+        </MemoryRouter>,
+      );
+    });
+    await screen.findByText('lin', { selector: 'output' });
     expect(screen.getByLabelText(/优先级/)).toHaveValue(25);
-    fireEvent.click(screen.getByRole('button', { name: '保存任务策略' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '保存任务策略' }));
+    });
     expect(await screen.findByText('任务策略已更新')).toBeVisible();
     expect(calls.filter(({ path }) => path.endsWith('/policy')).map((c) => c.body)).toEqual([{ priority: 25 }]);
   });
@@ -2684,6 +2707,8 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
 
     /* Now submit a passing proof */
     fireEvent.change(screen.getByLabelText(/草稿 Lean 代码/), { target: { value: 'by\n  trivial' } });
+    // Rechecking the lease after the first verdict temporarily disables submit.
+    await waitFor(() => expect(screen.getByRole('button', { name: '提交草稿验证' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: '提交草稿验证' }));
 
     expect(await screen.findByText('编译通过')).toBeInTheDocument();
@@ -2880,6 +2905,7 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     await screen.findByRole('heading', { level: 1, name: 'Conjectures.Goldbach.Strong.DeepCase' });
     fireEvent.click(await screen.findByText('deep-8-alt', { selector: '.wb-node-id' }, { timeout: 5000 }));
     const inspector = screen.getByLabelText('节点详检 deep-8-alt');
+    await within(inspector).findByText('暂无 Planner 数学指引。');
     expect(within(inspector).getByText(/剩余 (?:19|20) 分/)).toBeVisible();
     expect(within(inspector).queryByText(/小时/)).toBeNull();
   });

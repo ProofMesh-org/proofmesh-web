@@ -76,7 +76,7 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
     expect(within(nav).getByRole('link', { name: '研究项目' })).toHaveAttribute('aria-current', 'page');
   });
 
-  it('lets an authorized planner/admin launch Parity-Lab 1218 in one click and transitions into the running workbench', async () => {
+  it('separates the ambiguous 404 from explicit creation and transitions into the running workbench', async () => {
     window.__PROOFMESH_CONFIG__ = { bootstrap: boundBootstrap('ada') };
     let launched = false;
     let benchEnabled = true;
@@ -209,7 +209,13 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
 
     renderAt(`/projects/${PARITY_LAB_PROJECT_ID}`);
 
+    await screen.findByRole('heading', { name: '项目不存在或当前身份无权查看' });
+    expect(screen.queryByRole('button', { name: '启动 Parity-Lab 1218 项目' })).toBeNull();
+    expect(calls.every(({ method }) => method === 'GET')).toBe(true);
+    fireEvent.click(await screen.findByRole('button', { name: /查看创建选项/ }));
     const launchBtn = await screen.findByRole('button', { name: '启动 Parity-Lab 1218 项目' });
+    expect(screen.getByRole('radio', { name: /私有/ })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: /公开/ }));
     expect(screen.getByRole('checkbox', { name: /此工单只做人工复核/ })).toBeChecked();
     fireEvent.change(screen.getByLabelText(/初始协作成员 ID/), { target: { value: 'bob, carol' } });
     fireEvent.click(launchBtn);
@@ -268,6 +274,7 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
       [`PUT ${base}/benches/parity-725`]: rejected,
     });
     renderAt(`/projects/${PARITY_LAB_PROJECT_ID}`);
+    fireEvent.click(await screen.findByRole('button', { name: /查看创建选项/ }));
     fireEvent.click(await screen.findByRole('button', { name: '启动 Parity-Lab 1218 项目' }));
     expect(await screen.findByText(/已停止后续操作/)).toHaveTextContent(conflict);
     expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(conflict === 'project_exists' ? 0 : 1);
@@ -285,6 +292,7 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
       [`POST ${base}/work`]: { status: 409, body: { error: 'work_id_conflict' } },
     });
     renderAt(`/projects/${PARITY_LAB_PROJECT_ID}`);
+    fireEvent.click(await screen.findByRole('button', { name: /查看创建选项/ }));
     fireEvent.click(await screen.findByRole('button', { name: '启动 Parity-Lab 1218 项目' }));
     expect(await screen.findByText(/同名基线工单已存在/)).toBeVisible();
     expect(calls.filter((c) => c.method === 'POST' && c.path === `${base}/work`)).toHaveLength(1);

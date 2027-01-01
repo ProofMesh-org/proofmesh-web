@@ -5,12 +5,15 @@
  */
 
 import { useDeferredValue, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
+import { hasVerifierPool } from '@/api/config';
 import { commands, reads } from '@/api/endpoints';
 import type { TokenRecord } from '@/api/types';
-import { Badge, DataTable, useConfirm, useToast, type DataColumn } from '@/components/ui';
-import { useQuery } from '@/core/hooks';
+import { Badge, DataTable, useToast, type DataColumn } from '@/components/ui';
 import { useSession } from '@/core/session';
+import { AdminPreview, uncertainWrite, useAdminConfirm } from './AdminPreview';
+import { useAdminRead } from './useAdminRead';
 import { formatTimestamp, hasVerifierRole } from './utils';
 
 const ROLE_OPTIONS: Array<{ value: string; label: string }> = [
@@ -52,16 +55,17 @@ function formatExpiry(row: TokenRecord): string {
 }
 
 export function AccessTab() {
-  const { client, authEpoch } = useSession();
-  const confirm = useConfirm();
+  const { client, authEpoch, bootstrap } = useSession();
+  const supportsPool = hasVerifierPool(bootstrap);
   const toast = useToast();
 
   const [tokenFilter, setTokenFilter] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [selectedMember, setSelectedMember] = useState<string | null>(null);
   const [busyTokenId, setBusyTokenId] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<{ message: string; verified: boolean } | null>(null);
 
-  const tokensQuery = useQuery<TokenRecord[]>({
+  const tokensQuery = useAdminRead<TokenRecord[]>({
     key: `admin-tokens:${authEpoch}`,
     fetcher: (signal) => reads.tokens(client, signal),
   });
@@ -118,45 +122,114 @@ export function AccessTab() {
   const activeTokens = useMemo(() => filteredTokens.filter((token) => token.active), [filteredTokens]);
   const historyTokens = useMemo(() => filteredTokens.filter((token) => !token.active), [filteredTokens]);
   const filterKey = `${tokenNeedle}|${roleFilter}|${effectiveMember ?? ''}`;
+  const { review, isCurrent } = useAdminConfirm(filterKey);
+  const currentTokens = useRef(tokens);
+  currentTokens.current = tokens;
 
   const handleToggleTrust = async (token: TokenRecord) => {
-    if (!token.token_id || busyTokenId) return;
-    const currentlyTrusted = token.roles.includes('trusted_verifier');
+    if (!token.token_id || token.source === 'static' || !token.active || busyTokenId) return;
+    const currentlyTrusted = tokenRoles(token).includes('trusted_verifier');
     const nextTrusted = !currentlyTrusted;
+    const target = token.participant_worker_id ?? token.member_id;
+    const confirmed = await review({
+      title: nextTrusted ? '设为可信算力' : '取消可信授权',
+      body: (
+        <AdminPreview rows={[
+          ['成员', <bdi>{token.member_id}</bdi>],
+          ['令牌', <bdi>{token.token_hint || '未提供掩码'}{token.label ? ` · ${token.label}` : ''}</bdi>],
+          ['参与者', <bdi>{target}</bdi>],
+          ['变更', nextTrusted ? '普通验证 → 可信验证' : '可信验证 → 普通验证'],
+        ]}>
+          <p>{nextTrusted
+            ? '同一令牌下的所有验证实例将获得可信授权。能否领取正式作业还取决于自检、调度和余量。'
+            : '同一令牌下的所有验证实例将失去可信授权，不能再凭此授权领取新的正式作业。'}</p>
+          <p className="hint">可在成员令牌页再次切换授权。{supportsPool && '请在验证节点页核对实际接单状态。'}</p>
+        </AdminPreview>
+      ),
+      confirmLabel: nextTrusted ? '确认设为可信' : '确认取消可信',
+    });
+    if (!confirmed) return;
     setBusyTokenId(token.token_id);
+    setReceipt(null);
     try {
-      await commands.setTokenTrust(client, token.token_id, nextTrusted);
-      toast.show(
-        nextTrusted
-          ? `已授权 ${token.participant_worker_id ?? token.member_id}，请在验证节点页确认接单状态`
-          : `已取消 ${token.participant_worker_id ?? token.member_id} 的可信授权`,
-        { tone: 'success' },
-      );
-      tokensQuery.refresh();
+      // There is no expected_roles field on this endpoint. Check the actual token before writing.
+      const before = await reads.tokens(client);
+      if (!isCurrent()) {
+        setReceipt({ message: '操作目标已改变，本次未提交。请重新选择令牌。', verified: false });
+        return;
+      }
+      const current = before.find((item) => item.token_id === token.token_id);
+      if (!current?.active || current.source === 'static' || current.member_id !== token.member_id ||
+          current.participant_worker_id !== token.participant_worker_id || !hasVerifierRole(tokenRoles(current)) ||
+          tokenRoles(current).includes('trusted_verifier') !== currentlyTrusted) {
+        tokensQuery.mutate(before);
+        setReceipt({ message: '令牌或可信状态已变化，本次未提交。请核对最新记录。', verified: false });
+        return;
+      }
+      let uncertain = false;
+      try {
+        await commands.setTokenTrust(client, token.token_id, nextTrusted);
+      } catch (err) {
+        if (!uncertainWrite(err)) {
+          setReceipt({ message: `更新可信状态失败：${errorMessage(err)}`, verified: false });
+          return;
+        }
+        uncertain = true;
+      }
+      if (!isCurrent()) {
+        tokensQuery.refresh();
+        return;
+      }
+      try {
+        const rows = await reads.tokens(client);
+        tokensQuery.mutate(rows);
+        const actual = rows.find((row) => row.token_id === token.token_id && row.member_id === token.member_id);
+        const verified = Boolean(actual?.active && tokenRoles(actual).includes('trusted_verifier') === nextTrusted);
+        setReceipt({
+          verified,
+          message: verified
+            ? `${uncertain ? '写入回执不明。' : ''}已回读 ${target} 的令牌，当前${nextTrusted ? '已获可信授权' : '已取消可信授权'}。`
+            : `${target} 的令牌回读结果与预期不符。请刷新列表核对，未自动重试。`,
+        });
+      } catch (err) {
+        setReceipt({ message: `可信状态暂未确认。回读失败：${errorMessage(err)}。请刷新列表核对。`, verified: false });
+        tokensQuery.refresh();
+      }
     } catch (err) {
-      toast.show(`更新可信状态失败：${errorMessage(err)}`, { tone: 'error' });
+      setReceipt({ message: `核对令牌失败，本次未提交：${errorMessage(err)}`, verified: false });
     } finally {
       setBusyTokenId(null);
     }
   };
 
   const handleRevokeToken = async (token: TokenRecord) => {
-    if (!token.token_id || busyTokenId) return;
+    if (!token.token_id || token.source === 'static' || !token.active || busyTokenId) return;
     const labelPart = token.label?.trim() ? `「${token.label.trim()}」` : '';
-    const ok = await confirm({
+    const ok = await review({
       title: '撤销成员令牌',
       body: `确认撤销成员 ${token.member_id} 的动态令牌${labelPart}（${token.token_hint ?? token.token_id}）？撤销后使用该令牌的 CLI、脚本及关联验证节点将立即失去访问权限；若这是该成员最后一枚活跃 Prover 令牌，其名下租约将被释放。`,
       confirmLabel: '确认撤销',
       tone: 'danger',
     });
     if (!ok) return;
+    if (!currentTokens.current.some((row) => row.token_id === token.token_id && row.member_id === token.member_id &&
+        row.active && row.source !== 'static')) {
+      setReceipt({ message: '令牌状态已改变，本次未撤销。请核对最新记录。', verified: false });
+      return;
+    }
     setBusyTokenId(token.token_id);
+    setReceipt(null);
     try {
       await commands.revokeToken(client, token.token_id);
       toast.show(`已撤销 ${token.member_id} 的令牌`, { tone: 'success' });
       tokensQuery.refresh();
     } catch (err) {
-      toast.show(`撤销令牌失败：${errorMessage(err)}`, { tone: 'error' });
+      if (uncertainWrite(err)) {
+        setReceipt({ message: '撤销结果尚未确认。已请求重新读取令牌列表，请核对状态。', verified: false });
+        tokensQuery.refresh();
+      } else {
+        toast.show(`撤销令牌失败：${errorMessage(err)}`, { tone: 'error' });
+      }
     } finally {
       setBusyTokenId(null);
     }
@@ -197,8 +270,8 @@ export function AccessTab() {
       key: 'trusted',
       header: '可信算力',
       render: (row) => {
-        if (row.roles.includes('trusted_verifier')) return <Badge tone="flesh">可信</Badge>;
-        if (hasVerifierRole(row.roles)) return <Badge tone="muted">普通验证</Badge>;
+        if (tokenRoles(row).includes('trusted_verifier')) return <Badge tone="flesh">可信</Badge>;
+        if (hasVerifierRole(tokenRoles(row))) return <Badge tone="muted">普通验证</Badge>;
         return <span className="muted">—</span>;
       },
     },
@@ -244,17 +317,17 @@ export function AccessTab() {
       key: 'actions',
       header: '操作',
       render: (row) => {
-        const isStatic = row.token_id === null;
-        const isVerifier = hasVerifierRole(row.roles);
-        const isTrusted = row.roles.includes('trusted_verifier');
+        const isStatic = !row.token_id || row.source === 'static';
+        const isVerifier = hasVerifierRole(tokenRoles(row));
+        const isTrusted = tokenRoles(row).includes('trusted_verifier');
         const busy = row.token_id !== null && busyTokenId === row.token_id;
         return (
           <div className="admin-cell-actions">
             {isVerifier ? (
               <button
                 type="button"
-                className="button button-small button-quiet"
-                disabled={isStatic || !row.active || busy}
+                className="button button-small button-danger"
+                disabled={isStatic || !row.active || busyTokenId !== null}
                 title={isStatic ? '静态令牌不支持在线修改可信状态' : undefined}
                 onClick={() => void handleToggleTrust(row)}
               >
@@ -264,7 +337,7 @@ export function AccessTab() {
             <button
               type="button"
               className="button button-small button-danger"
-              disabled={isStatic || !row.active || busy}
+              disabled={isStatic || !row.active || busyTokenId !== null}
               title={isStatic ? '静态令牌需在服务端配置文件修改' : undefined}
               onClick={() => void handleRevokeToken(row)}
             >
@@ -281,10 +354,17 @@ export function AccessTab() {
   return (
     <div className="admin-panel">
       <div>
-        <button type="button" className="button button-small button-quiet" onClick={tokensQuery.refresh}>
+        <button type="button" className="button button-small button-quiet" disabled={busyTokenId !== null}
+          onClick={() => { setReceipt(null); tokensQuery.refresh(); }}>
           刷新列表
         </button>
       </div>
+      {receipt && (
+        <p role={receipt.verified ? 'status' : 'alert'} className={receipt.verified ? 'notice' : 'field-error'}>
+          {receipt.message}
+          {receipt.verified && supportsPool && <Link to="/admin?tab=verifiers">核对节点接单状态</Link>}
+        </p>
+      )}
 
       <section className="card" aria-label="邀请码机制说明">
         <div className="card-head">
@@ -304,7 +384,7 @@ export function AccessTab() {
           </span>
         </div>
         <p className="muted">
-          可按成员、备注、参与者 ID 或角色筛选，并可点选成员查看其名下 PAT。有效令牌优先展示，过期或已吊销记录归入下方历史区。
+          可按成员、备注、参与者 ID 或角色筛选，并可点选成员查看其名下 PAT。静态令牌需在服务端配置中调整，过期或已吊销记录归入历史区。
         </p>
         <div className="admin-filter-bar" role="search" aria-label="筛选成员令牌">
           <MemberSearch label="按成员 ID 搜索令牌" value={tokenFilter} onChange={setTokenFilter} />

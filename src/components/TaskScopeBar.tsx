@@ -2,11 +2,24 @@ import { useSearchParams } from 'react-router-dom';
 import type { TaskScope } from '@/api/types';
 import { TOPICS, readTaskScope, setTaskScope } from '@/core/taskCatalogue';
 
-export function TaskScopeBar({ monitor = false, onChange }: { monitor?: boolean; onChange?: () => void }) {
+export function TaskScopeBar({
+  monitor = false,
+  onChange,
+  onScopeChange,
+}: {
+  monitor?: boolean;
+  onChange?: () => void;
+  onScopeChange?: (scope: TaskScope) => void;
+}) {
   const [params, setParams] = useSearchParams();
   const scope = readTaskScope(params);
   function change(patch: TaskScope) {
-    setParams(setTaskScope(params, { ...scope, ...patch }), { replace: true });
+    const nextScope: TaskScope = { ...scope, ...patch };
+    if (onScopeChange) {
+      onScopeChange(nextScope);
+    } else {
+      setParams(setTaskScope(params, nextScope), { replace: true });
+    }
     onChange?.();
   }
   return (

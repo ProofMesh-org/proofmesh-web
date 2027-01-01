@@ -711,6 +711,7 @@ describe('Tab 2: Member tokens (web#78, invites retired in v4)', () => {
     expect(within(tokensRegion).getByText('参与者 ID draft-test-02')).toBeVisible();
     const eliRow = within(tokensRegion).getByText('eli').closest('tr')!;
     fireEvent.click(within(eliRow).getByRole('button', { name: '设为可信算力' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认设为可信' }));
     await waitFor(() => {
       const trustCall = calls.find((c) => c.path === '/api/admin/tokens/tok_dyn2/trust');
       expect(trustCall?.body).toEqual({ trusted: true });
@@ -899,6 +900,7 @@ describe('Tab 3: Notices & settings (409 conflict, contract-only payloads)', () 
     /* Publish notice */
     fireEvent.change(screen.getByLabelText('公告正文'), { target: { value: '新版验证节点已上线' } });
     fireEvent.click(screen.getByRole('button', { name: '发布公告' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认发布' }));
     await waitFor(() => {
       const pub = calls.find((c) => c.method === 'POST' && c.path === '/api/admin/notices');
       expect(pub?.body).toMatchObject({ audience: 'human', level: 'info', action: 'inform', body: '新版验证节点已上线' });
@@ -926,6 +928,7 @@ describe('Tab 3: Notices & settings (409 conflict, contract-only payloads)', () 
     expect(screen.getByLabelText('公告正文')).toHaveValue('未发布的通知');
     expect(toggle).not.toBeChecked();
     fireEvent.click(within(settingCard).getByRole('button', { name: '保存设置' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
 
     await waitFor(() => {
       const req = calls.find(
@@ -942,6 +945,7 @@ describe('Tab 3: Notices & settings (409 conflict, contract-only payloads)', () 
 
     fireEvent.click(within(settingCard).getByRole('switch'));
     fireEvent.click(within(settingCard).getByRole('button', { name: '保存设置' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
     await waitFor(() => {
       const retryReq = calls
         .filter((c) => c.method === 'POST' && c.path === '/api/admin/settings')
@@ -1016,6 +1020,7 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
     expect(card.getByRole('alert')).toHaveTextContent(/编辑时.*v0.*开启.*当前.*v2.*开启.*草稿.*关闭/);
     expect(writes()).toEqual([]);
     fireEvent.click(card.getByRole('button', { name: '保存设置' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
     expect(await card.findByText(/409 冲突/)).toBeVisible();
     expect(writes()).toEqual([{ key, expected: 0, value: false }]);
     fireEvent.click(card.getByRole('button', { name: '重新应用草稿' }));
@@ -1023,6 +1028,7 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
     expect(toggle).not.toBeChecked();
     expect(writes()).toHaveLength(1);
     fireEvent.click(card.getByRole('button', { name: '保存设置' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
     expect(await card.findByText('v3')).toBeVisible();
     expect(writes()[1]).toEqual({ key, expected: 2, value: false });
   });
@@ -1073,6 +1079,7 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
     fireEvent.click(toggle);
     failRead = true;
     fireEvent.click(card.getByRole('button', { name: '保存设置' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
     expect(await screen.findByText(/读取运行时设置失败/)).toBeVisible();
     expect(toggle).not.toBeChecked();
     expect(card.queryByRole('button', { name: '重新应用草稿' })).toBeNull();
@@ -1085,6 +1092,7 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
     expect(await card.findByText('v4')).toBeVisible();
     expect(card.getByRole('alert')).toHaveTextContent(/编辑时.*v2.*当前.*v4/);
     fireEvent.click(card.getByRole('button', { name: '保存设置' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
     expect(await card.findByText(/409 冲突/)).toBeVisible();
     expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([
       { key, expected: 0, value: false },
@@ -1388,6 +1396,7 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
     /* While B is still pending, A must already be gone (not just after settle). */
     expect(screen.queryByText('身份A公告')).toBeNull();
     expect(screen.queryByText('身份B公告')).toBeNull();
+    await waitFor(() => expect(resolveB).toBeDefined());
     await act(async () => {
       resolveB?.(
         new Response(
@@ -1563,6 +1572,7 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
     expect(await screen.findByText('同身份公告')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('公告正文'), { target: { value: '触发同一身份刷新' } });
     fireEvent.click(screen.getByRole('button', { name: '发布公告' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认发布' }));
     expect(await screen.findByText(/显示上次成功加载的站点公告（可能不是最新）/)).toBeInTheDocument();
     expect(screen.getByText('同身份公告')).toBeInTheDocument();
     expect(screen.queryByText(/仅显示管理员概览/)).toBeNull();
@@ -1583,6 +1593,7 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
     expect(await screen.findByText('同身份公告')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('公告正文'), { target: { value: '触发格式异常' } });
     fireEvent.click(screen.getByRole('button', { name: '发布公告' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认发布' }));
     expect(await screen.findByText(/站点公告响应格式异常，显示上次成功加载的站点公告/)).toBeInTheDocument();
     expect(screen.getByText('同身份公告')).toBeInTheDocument();
   });

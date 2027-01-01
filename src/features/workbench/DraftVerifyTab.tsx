@@ -3,15 +3,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { hasMcpCapability } from '@/api/config';
-import { commands, mcpToolResult, reads } from '@/api/endpoints';
-import type { Json, NodeRow, TaskDetail } from '@/api/types';
+import { commands, mcpToolResult } from '@/api/endpoints';
+import type { Json, NodeDetail, NodeRow, TaskDetail } from '@/api/types';
 import { Badge, LeanCode, useToast } from '@/components/ui';
-import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
-import { formatInteger, formatMillis, summarizeText } from '@/core/format';
-import { useQuery } from '@/core/hooks';
+import { formatMillis, summarizeText } from '@/core/format';
 import { isVerifierOnlyRoles } from '@/core/roles';
 import { useSession } from '@/core/session';
-import { useCappedNodeFilter } from './nodeSelectFilter';
+import { DraftCopies, OtherDrafts, useDraftRevisions, useLocalEdits } from './DraftRevisions';
+import { NodePicker } from './NodePicker';
+import { useDraftNodeDetail } from './useDraftNodeDetail';
 import { nodeStatusMeta, parseListInput, STAGED_HINT } from './utils';
 
 interface DraftDiagnostic {
@@ -43,6 +43,7 @@ interface JobIdentity {
   job_id?: string;
   node_id?: string;
   node_version?: number;
+  agent_id?: string;
   lease_epoch?: number;
 }
 
@@ -60,9 +61,7 @@ interface DraftJob extends JobIdentity {
   error?: string;
 }
 
-const emptyDraft = { proofBody: '', helpers: '', importsRaw: '', revision: 0 };
 const recentJobLimit = 8;
-const MAX_DRAFT_NODE_OPTIONS = 300;
 
 function draftNodePriorityBucket(node: NodeRow, owned: boolean): number {
   if (owned) return 0;
@@ -92,11 +91,11 @@ function buildDraftNodeOptionLabel(
   return `${node.node_id} · ${nodeStatusMeta(node.status).label}${leaseTag}`;
 }
 
-class NodeVersionMismatchError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'NodeVersionMismatchError';
-  }
+// PM Host accepts 1–96 ASCII letters, digits, dots, underscores or hyphens.
+// getRandomValues is available even where randomUUID needs a secure context.
+function newSubmissionId() {
+  return crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 // A lookup can fill in metadata missing on older Hosts, but cannot establish
@@ -105,7 +104,7 @@ function identifyJob(job: DraftJob, payload: JobIdentity): DraftJob {
   if (job.job_id && payload.job_id && job.job_id !== payload.job_id) {
     throw new Error('Host 返回的作业 ID 与查询不一致');
   }
-  const matches = (['node_id', 'node_version', 'lease_epoch'] as const).every(
+  const matches = (['node_id', 'node_version', 'agent_id', 'lease_epoch'] as const).every(
     (key) => job[key] == null || payload[key] == null || payload[key] === job[key],
   );
   return {
@@ -115,6 +114,7 @@ function identifyJob(job: DraftJob, payload: JobIdentity): DraftJob {
     job_id: payload.job_id ?? job.job_id,
     node_id: payload.node_id ?? job.node_id,
     node_version: payload.node_version ?? job.node_version,
+    agent_id: payload.agent_id ?? job.agent_id,
     lease_epoch: payload.lease_epoch ?? job.lease_epoch,
   };
 }
@@ -125,6 +125,11 @@ export interface DraftVerifyTabProps {
   initialNodeId?: string | null;
   onNodeChange?: (nodeId: string) => void;
   onVerified?: () => void;
+  setDraftDirty?: (dirty: boolean) => void;
+  active?: boolean;
+  onObserveNodeDetail?: (detail: NodeDetail) => void;
+  editorUpdatedAt?: number;
+  editorReadFailed?: boolean;
 }
 
 function leaseProblem(node: NodeRow | null, memberId: string | null, clockOffsetMs: number) {
@@ -132,119 +137,64 @@ function leaseProblem(node: NodeRow | null, memberId: string | null, clockOffset
   if (node.status === 'STAGED') return STAGED_HINT;
   if (node.status === 'VERIFYING') return '该节点正在正式核验锁定中，核验结束前不可认领或验证草稿。';
   if (node.status !== 'LEASED') return '请先认领节点后再验证草稿（可直接在下方点击「认领此节点」或通过客户端认领）。';
+  if (node.lease_epoch != null && (!Number.isInteger(node.lease_epoch) || node.lease_epoch < 1 || node.lease_epoch > 2147483647)) {
+    return '租约轮次无效，请刷新任务后核对。';
+  }
   if (!(node.draft_lease_matches ?? (memberId && node.claimed_by === memberId))) {
     return '租约属于其他成员或代理，请使用认领节点的身份验证草稿。';
   }
-  if (!node.lease_expires_at || node.lease_expires_at * 1000 <= Date.now() + clockOffsetMs) {
+  if (!Number.isFinite(node.lease_expires_at) || !node.lease_expires_at || node.lease_expires_at * 1000 <= Date.now() + clockOffsetMs) {
     return '租约已到期或期限未知，请刷新工作台确认。';
   }
   return '';
 }
 
-export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChange, onVerified }: DraftVerifyTabProps) {
-  const { client, connected, authEpoch, memberId, roles, rolesReady, bootstrap } = useSession();
+export function DraftVerifyTab(props: DraftVerifyTabProps) {
+  const { memberId, authEpoch } = useSession();
+  return <DraftEditor key={JSON.stringify([props.task.task_id, memberId, authEpoch])} {...props} />;
+}
+
+function DraftEditor({
+  task, clockOffsetMs, initialNodeId, onNodeChange, onVerified, setDraftDirty,
+  active = true, onObserveNodeDetail, editorUpdatedAt, editorReadFailed,
+}: DraftVerifyTabProps) {
+  const { client, connected, memberId, roles, rolesReady, bootstrap } = useSession();
   const toast = useToast();
   const nodes = task.nodes ?? [];
   const hasMcp = hasMcpCapability(bootstrap);
   const canVerify = connected && rolesReady && !isVerifierOnlyRoles(roles) && hasMcp;
 
+  // Only an absent URL parameter permits a recommendation. Once shown, even
+  // an implicit target stays pinned through refreshes and lease changes.
+  const edits = useLocalEdits();
   const nodeById = useMemo(() => new Map(nodes.map((node) => [node.node_id, node])), [nodes]);
-
-  const nodeId = useMemo(() => {
-    if (initialNodeId && nodeById.has(initialNodeId)) return initialNodeId;
-    return (
-      nodes.find((node) => !leaseProblem(node, memberId, clockOffsetMs))?.node_id ??
-      nodes.find((node) => node.status === 'OPEN' && !node.dispatch_paused)?.node_id ??
-      nodes[0]?.node_id ??
-      ''
-    );
-  }, [initialNodeId, nodeById, nodes, memberId, clockOffsetMs]);
-
-  const [draftByNode, setDraftByNode] = useState<Record<string, typeof emptyDraft>>({});
-  const { proofBody, helpers, importsRaw, revision } = draftByNode[nodeId] ?? emptyDraft;
-  const hasUnsavedDraft = useMemo(
-    () =>
-      Object.values(draftByNode).some((draft) =>
-        Boolean(draft.proofBody.trim() || draft.helpers.trim() || draft.importsRaw.trim()),
-      ),
-    [draftByNode],
-  );
-  useUnsavedDraftGuard(hasUnsavedDraft);
-  const updateDraft = (field: 'proofBody' | 'helpers' | 'importsRaw', value: string) => {
-    setDraftByNode((drafts) => {
-      const draft = drafts[nodeId] ?? emptyDraft;
-      return { ...drafts, [nodeId]: { ...draft, [field]: value, revision: draft.revision + 1 } };
-    });
-  };
+  const [defaultNodeId, setDefaultNodeId] = useState(edits.defaultNodeId);
+  const nodeId = initialNodeId ?? defaultNodeId
+    ?? nodes.find((node) => !leaseProblem(node, memberId, clockOffsetMs))?.node_id
+    ?? nodes.find((node) => node.status === 'OPEN' && !node.dispatch_paused)?.node_id
+    ?? nodes[0]?.node_id ?? '';
+  useLayoutEffect(() => {
+    if (initialNodeId == null && nodeId) {
+      edits.defaultNodeId = nodeId;
+      setDefaultNodeId(nodeId);
+    }
+  }, [initialNodeId, nodeId, edits]);
   const [claiming, setClaiming] = useState(false);
   const [validation, setValidation] = useState<{ key: string; message: string }>();
   const [jobs, setJobs] = useState<DraftJob[]>([]);
   const [history, setHistory] = useState<{ key: string; id: string }>();
   const [lookupJobId, setLookupJobId] = useState('');
-  const {
-    nodeFilter,
-    setNodeFilter,
-    effectiveNeedle: effectiveNodeNeedle,
-    showFilterInput,
-  } = useCappedNodeFilter(nodes.length, MAX_DRAFT_NODE_OPTIONS);
-
   const selectedNode = useMemo(
     () => (nodeId ? (nodeById.get(nodeId) ?? null) : null),
     [nodeById, nodeId],
   );
-  const needsNodeDetail = Boolean(
-    canVerify && selectedNode && typeof selectedNode.statement !== 'string',
+  const { draft, previous, readOnly, updateDraft, startVersion, others } =
+    useDraftRevisions(nodeId, selectedNode, setDraftDirty);
+  const { proofBody, helpers, importsRaw, revision } = draft;
+  const detail = useDraftNodeDetail(
+    task.task_id, selectedNode, active && canVerify, onObserveNodeDetail, editorUpdatedAt, onVerified,
   );
-  const mismatchRefreshKeyRef = useRef<string | null>(null);
-  const onVerifiedRef = useRef(onVerified);
-  onVerifiedRef.current = onVerified;
-  const detailRequestKey = needsNodeDetail && selectedNode
-    ? JSON.stringify(['wb-draft-node', authEpoch, task.task_id, selectedNode.node_id, selectedNode.version ?? null])
-    : null;
-  const selectedDetailQuery = useQuery({
-    key: detailRequestKey,
-    enabled: needsNodeDetail,
-    clearDataOnUnauthorized: true,
-    fetcher: async (signal) => {
-      const expectedNode = selectedNode!;
-      const detail = await reads.taskNode(client, task.task_id, expectedNode.node_id, signal);
-      if (
-        !detail
-        || detail.task_id !== task.task_id
-        || detail.node_id !== expectedNode.node_id
-        || typeof detail.statement !== 'string'
-        || !Number.isInteger(detail.version)
-      ) {
-        throw new Error('节点详情不完整或与当前任务不匹配，请刷新任务后重试。');
-      }
-      if (expectedNode.version !== undefined && detail.version !== expectedNode.version) {
-        if (!signal.aborted && detailRequestKey && mismatchRefreshKeyRef.current !== detailRequestKey) {
-          mismatchRefreshKeyRef.current = detailRequestKey;
-          onVerifiedRef.current?.();
-        }
-        throw new NodeVersionMismatchError(
-          `节点 ${expectedNode.node_id} 版本已从 v${expectedNode.version} 更新为 v${detail.version}，已触发节点索引刷新，请确认最新版本后再验证草稿。`,
-        );
-      }
-      return detail;
-    },
-  });
-  const verifiedDetail =
-    needsNodeDetail
-    && selectedNode
-    && selectedDetailQuery.data
-    && selectedDetailQuery.data.task_id === task.task_id
-    && selectedDetailQuery.data.node_id === selectedNode.node_id
-    && (selectedNode.version === undefined || selectedDetailQuery.data.version === selectedNode.version)
-    && typeof selectedDetailQuery.data.statement === 'string'
-      ? selectedDetailQuery.data
-      : null;
-  const selectedStatement =
-    typeof selectedNode?.statement === 'string'
-      ? selectedNode.statement
-      : verifiedDetail?.statement ?? null;
-  const hasVersionMismatch =
-    needsNodeDetail && selectedDetailQuery.error instanceof NodeVersionMismatchError;
+  const writesBlocked = readOnly || detail.blocked || editorReadFailed;
 
   // Re-render when this lease expires, without polling or changing the draft target.
   const [expiredAt, setExpiredAt] = useState(0);
@@ -256,90 +206,15 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
     const timer = window.setTimeout(() => setExpiredAt(expiry), delay);
     return () => window.clearTimeout(timer);
   }, [expiry, clockOffsetMs]);
-
-  const draftNodeOptions = useMemo(() => {
-    void expiredAt;
-    if (nodes.length <= MAX_DRAFT_NODE_OPTIONS) {
-      return {
-        options: nodes.map((node) => {
-          const owned = !leaseProblem(node, memberId, clockOffsetMs);
-          return {
-            nodeId: node.node_id,
-            label: buildDraftNodeOptionLabel(node, owned),
-          };
-        }),
-        matchedCount: nodes.length,
-        truncated: false,
-      };
-    }
-
-    const matched: Array<{ node: NodeRow; owned: boolean; bucket: number }> = [];
-    for (const node of nodes) {
-      const statusLabel = nodeStatusMeta(node.status).label;
-      if (
-        effectiveNodeNeedle &&
-        !node.node_id.toLowerCase().includes(effectiveNodeNeedle) &&
-        !node.status.toLowerCase().includes(effectiveNodeNeedle) &&
-        !statusLabel.toLowerCase().includes(effectiveNodeNeedle) &&
-        !(node.claimed_by ?? '').toLowerCase().includes(effectiveNodeNeedle)
-      ) {
-        continue;
-      }
-      const owned = !leaseProblem(node, memberId, clockOffsetMs);
-      matched.push({
-        node,
-        owned,
-        bucket: draftNodePriorityBucket(node, owned),
-      });
-    }
-
-    const matchedCount = matched.length;
-    let slice = matched;
-    if (matched.length > MAX_DRAFT_NODE_OPTIONS) {
-      const buckets: [typeof matched, typeof matched, typeof matched, typeof matched] = [
-        [],
-        [],
-        [],
-        [],
-      ];
-      for (const item of matched) {
-        buckets[item.bucket]?.push(item);
-      }
-      slice = [...buckets[0], ...buckets[1], ...buckets[2], ...buckets[3]].slice(
-        0,
-        MAX_DRAFT_NODE_OPTIONS,
-      );
-    }
-
-    const options = slice.map(({ node, owned }) => ({
-      nodeId: node.node_id,
-      label: buildDraftNodeOptionLabel(node, owned),
-    }));
-    if (selectedNode && !options.some((opt) => opt.nodeId === selectedNode.node_id)) {
-      const owned = !leaseProblem(selectedNode, memberId, clockOffsetMs);
-      const selectedOption = {
-        nodeId: selectedNode.node_id,
-        label: buildDraftNodeOptionLabel(selectedNode, owned),
-      };
-      if (options.length >= MAX_DRAFT_NODE_OPTIONS) {
-        options.pop();
-      }
-      options.unshift(selectedOption);
-    }
-
+  const nodeOptions = useMemo(() => nodes.map((node) => {
+    const owned = !leaseProblem(node, memberId, clockOffsetMs);
     return {
-      options,
-      matchedCount,
-      truncated: matchedCount > MAX_DRAFT_NODE_OPTIONS,
+      value: node.node_id,
+      status: node.status,
+      priority: draftNodePriorityBucket(node, owned),
+      label: buildDraftNodeOptionLabel(node, owned),
     };
-  }, [
-    nodes,
-    selectedNode,
-    effectiveNodeNeedle,
-    memberId,
-    clockOffsetMs,
-    expiredAt,
-  ]);
+  }), [nodes, memberId, clockOffsetMs, expiredAt]);
   const unavailable = leaseProblem(selectedNode, memberId, clockOffsetMs);
   const leaseAgentId = selectedNode?.claimed_by ?? null;
   const leaseEpoch = selectedNode && 'lease_epoch' in selectedNode && typeof selectedNode.lease_epoch === 'number'
@@ -356,7 +231,7 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
     return () => { visibleKey.current = null; };
   }, [draftKey]);
 
-  const currentJob = jobs.find((job) => job.draftKey === draftKey);
+  const currentJob = readOnly ? undefined : jobs.find((job) => job.draftKey === draftKey);
   const busy = Boolean(currentJob?.busy);
   const pendingJob = currentJob?.pending ? currentJob.job_id : undefined;
   const parsedResult = currentJob?.result ?? null;
@@ -372,7 +247,7 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
     setJobs((items) => items.map((job) => job === target ? { ...job, ...patch } : job));
   };
   const canClaimSelected = Boolean(
-    selectedNode
+    !writesBlocked && selectedNode
     && selectedNode.status === 'OPEN'
     && !selectedNode.dispatch_paused,
   );
@@ -384,9 +259,11 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
     try {
       const response = await commands.callMcpTool(client, 'claim_node', { node_id: selectedNode.node_id });
       mcpToolResult(response);
+      if (visibleKey.current !== draftKey) return;
       toast.show(`已认领节点 ${selectedNode.node_id}`, { tone: 'success' });
       onVerified?.();
     } catch (caught) {
+      if (visibleKey.current !== draftKey) return;
       const msg = errorMessage(caught);
       const hint = /min_tier|tier|lease/i.test(msg)
         ? `${msg}（网页认领默认 model_id="unknown"；若节点设置了最低模型档位或租约上限，请改用具备对应模型的 CLI/MCP 客户端认领后再回来验证草稿。）`
@@ -400,11 +277,7 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!canVerify || busy || claiming || pendingJob) return;
-    if (hasVersionMismatch) {
-      setError('当前节点版本已过期，请先刷新节点索引确认最新命题与租约');
-      return;
-    }
+    if (!canVerify || writesBlocked || !selectedNode || busy || claiming || pendingJob) return;
     const problem = leaseProblem(selectedNode, memberId, clockOffsetMs);
     if (problem) {
       setError(problem);
@@ -416,16 +289,21 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
     }
 
     const imports = parseListInput(importsRaw);
+    // Keep a logical attempt across transport failures and temporary access
+    // loss. The draft key changes with the target, lease or any text edit.
+    const submissionId = leaseEpoch == null ? undefined : edits.submissions.get(draftKey) ?? newSubmissionId();
+    if (submissionId) edits.submissions.set(draftKey, submissionId);
     const args: Json = {
       mode: 'draft',
       node_id: nodeId,
       proof_body: proofBody,
+      ...(submissionId && leaseEpoch != null ? { lease_epoch: leaseEpoch, submission_id: submissionId } : {}),
       ...(imports.length ? { imports } : {}),
       ...(helpers.trim() ? { helpers } : {}),
       ...(leaseAgentId ? { agent_id: leaseAgentId } : {}),
     };
 
-    await requestVerification(args);
+    await requestVerification(args, undefined, submissionId);
   };
 
   const lookupJob = (id: string) => {
@@ -434,9 +312,15 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
     if (job_id && !job?.busy) void requestVerification({ job_id }, job ?? { job_id });
   };
 
-  const requestVerification = async (args: Json, previous?: DraftJob) => {
+  const requestVerification = async (args: Json, previous?: DraftJob, submissionId?: string) => {
+    const acknowledge = () => {
+      if (submissionId && edits.submissions.get(draftKey) === submissionId) edits.submissions.delete(draftKey);
+    };
     const request: DraftJob = {
-      ...(previous ?? { draftKey, node_id: nodeId, node_version: selectedNode?.version, lease_epoch: leaseEpoch, revision }),
+      ...(previous ?? {
+        draftKey, node_id: nodeId, node_version: selectedNode?.version, agent_id: leaseAgentId ?? undefined,
+        lease_epoch: leaseEpoch, revision,
+      }),
       busy: true, error: undefined, result: undefined,
     };
     // Each completion updates its own request, even if a second node has
@@ -456,12 +340,13 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
       const payload = mcpToolResult<DraftResponse>(response);
       const job = identifyJob(request, typeof payload === 'object' && payload ? payload : {});
       if (request.draftKey && !job.draftKey) {
-        if (!job.job_id) throw new Error('Host 返回的节点版本或租约与当前草稿不一致');
+        if (!job.job_id) throw new Error('Host 返回的节点版本、代理或租约与当前草稿不一致');
         if (isCurrent(request) && !previous) setHistory({ key: draftKey, id: job.job_id });
       }
       // Native Host returns a job envelope. Older hosts may return a direct result.
       if (payload && typeof payload === 'object' && (payload.pending || payload.status === 'pending')) {
         if (!payload.job_id) throw new Error('验证作业缺少作业 ID');
+        acknowledge();
         updateJob(request, { ...job, busy: false, pending: true });
         return;
       }
@@ -474,6 +359,7 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
         }
       }
       if (!result) throw new Error('Host 未返回草稿验证结果');
+      acknowledge();
       const verdict = draftVerdict(result);
       updateJob(request, {
         ...job, busy: false, pending: false,
@@ -534,39 +420,44 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
                 <label className="field-label" htmlFor="wb-draft-node">
                   目标节点 *
                 </label>
-                {showFilterInput ? (
-                  <input
-                    type="search"
-                    className="input wb-mono-input"
-                    aria-label="筛选目标节点"
-                    disabled={busy || claiming || Boolean(pendingJob)}
-                    placeholder={`筛选目标节点 ID 或状态（共 ${formatInteger(nodes.length)} 个）…`}
-                    value={nodeFilter}
-                    onChange={(event) => setNodeFilter(event.target.value)}
-                    style={{ marginBottom: 6 }}
-                  />
-                ) : null}
-                <select
+                <NodePicker
                   id="wb-draft-node"
+                  aria-label="目标节点 *"
                   disabled={busy || claiming || Boolean(pendingJob)}
                   className="select"
                   value={nodeId}
-                  onChange={(event) => onNodeChange?.(event.target.value)}
-                >
-                  {draftNodeOptions.options.map((opt) => (
-                    <option key={opt.nodeId} value={opt.nodeId}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                {draftNodeOptions.truncated ? (
-                  <span className="field-hint">
-                    当前展示 {formatInteger(draftNodeOptions.options.length)} / {formatInteger(draftNodeOptions.matchedCount)} 个节点（优先显示本人租约与待认领节点），输入关键字可检索任意节点。
-                  </span>
-                ) : null}
-                {!unavailable && leaseAgentId ? (
+                  placeholder={nodeId ? `${nodeId} · 当前不可用` : '请选择目标节点'}
+                  options={nodeOptions}
+                  onChange={(id) => {
+                    if (id && nodes.some((node) => node.node_id === id)) onNodeChange?.(id);
+                  }}
+                />
+                {!selectedNode && (
+                  <p className="notice" role="alert">
+                    {nodeId ? `当前任务中找不到节点 ${nodeId}。` : initialNodeId === ''
+                      ? '链接中的节点 ID 为空。' : '当前任务没有可选节点。'}
+                    请刷新任务或重新选择目标节点。选定前无法认领或验证草稿。
+                  </p>
+                )}
+                {editorReadFailed ? (
+                  <p role="status">暂时无法核实节点状态，请重试上方的任务读取。草稿仍保留在当前页。</p>
+                ) : detail.loading || editorUpdatedAt === -1 ? (
+                  <p role="status">正在核对目标节点…</p>
+                ) : detail.error ? (
+                  <div className="notice" role="alert">
+                    <strong>读取目标节点冻结命题失败</strong>
+                    <p>{detail.error.message}</p>
+                    <button type="button" className="button button-small" onClick={() => {
+                      if (onVerified) onVerified();
+                      else detail.retry();
+                    }}>{detail.error instanceof ApiError && detail.error.status >= 500 ? '重试读取命题' : '重新核对节点'}</button>
+                  </div>
+                ) : !unavailable && leaseAgentId ? (
                   <div className="cluster" style={{ marginTop: 6 }}>
                     <Badge tone="skin">使用租约 {leaseAgentId}</Badge>
+                    {leaseEpoch == null && (
+                      <span className="field-hint">旧版 Host 未提供租约轮次，无法严格核对提交时的租约或去重重试。请先确认租约和作业状态。</span>
+                    )}
                   </div>
                 ) : selectedNode ? (
                   <div className="cluster" style={{ marginTop: 6 }}>
@@ -601,7 +492,8 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
                 </label>
                 <input
                   id="wb-draft-imports"
-                  disabled={busy || claiming || Boolean(pendingJob)}
+                  readOnly={readOnly}
+                  disabled={claiming || Boolean(pendingJob)}
                   className="input wb-mono-input"
                   placeholder="例如 Mathlib.Data.Nat.Prime.Basic"
                   value={importsRaw}
@@ -610,44 +502,30 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
               </div>
             </div>
 
-            {selectedNode ? (
-              typeof selectedStatement === 'string' ? (
-                <LeanCode
-                  code={selectedStatement}
-                  title={`目标命题 · ${selectedNode.node_id}`}
-                  maxHeight={180}
-                />
-              ) : needsNodeDetail && selectedDetailQuery.error ? (
-                <div className="wb-callout" role="alert">
-                  <strong>
-                    {hasVersionMismatch
-                      ? '节点版本已变更，需同步最新编辑器索引'
-                      : '读取目标节点冻结命题失败'}
-                  </strong>
-                  <p className="hint">{errorMessage(selectedDetailQuery.error)}</p>
-                  <div>
-                    <button
-                      type="button"
-                      className="button button-small"
-                      onClick={() => {
-                        if (hasVersionMismatch) {
-                          onVerified?.();
-                        }
-                        selectedDetailQuery.refresh();
-                      }}
-                    >
-                      {hasVersionMismatch ? '刷新节点索引' : '重试读取命题'}
+            {selectedNode && detail.statement ? (
+              <LeanCode
+                code={detail.statement}
+                title={`目标命题 · ${selectedNode.node_id} · 版本 ${selectedNode.version ?? '未知'}`}
+                maxHeight={180}
+              />
+            ) : null}
+
+            {previous && (
+              <div className="wb-callout stack">
+                <p role="status">已保留节点 {previous.nodeId} 的版本 {previous.version ?? '未知'} 草稿，当前只读。</p>
+                <DraftCopies draft={previous} />
+                {selectedNode && (
+                  <div className="cluster">
+                    <button type="button" className="button button-small" onClick={() => startVersion(true)}>
+                      复制到当前版本 {selectedNode.version ?? '未知'}
+                    </button>
+                    <button type="button" className="button button-small button-quiet" onClick={() => startVersion(false)}>
+                      从空白草稿开始
                     </button>
                   </div>
-                </div>
-              ) : (
-                <LeanCode
-                  code="-- 正在按需读取节点冻结命题…"
-                  title={`目标命题 · ${selectedNode.node_id}`}
-                  maxHeight={180}
-                />
-              )
-            ) : null}
+                )}
+              </div>
+            )}
 
             <div className="field">
               <label className="field-label" htmlFor="wb-draft-code">
@@ -655,7 +533,8 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
               </label>
               <textarea
                 id="wb-draft-code"
-                disabled={busy || claiming || Boolean(pendingJob)}
+                readOnly={readOnly}
+                disabled={claiming || Boolean(pendingJob)}
                 className="textarea wb-code-input"
                 rows={8}
                 required
@@ -671,7 +550,8 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
               </label>
               <textarea
                 id="wb-draft-helpers"
-                disabled={busy || claiming || Boolean(pendingJob)}
+                readOnly={readOnly}
+                disabled={claiming || Boolean(pendingJob)}
                 className="textarea wb-code-input"
                 rows={3}
                 placeholder="lemma aux_step : ..."
@@ -717,7 +597,7 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
                 <button
                   type="submit"
                   className="button button-small button-primary"
-                  disabled={busy || claiming || Boolean(unavailable) || hasVersionMismatch}
+                  disabled={writesBlocked || busy || claiming || Boolean(unavailable)}
                 >
                   {busy ? '请求中…' : '提交草稿验证'}
                 </button>
@@ -732,6 +612,7 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
                 </button>
               ) : null}
             </div>
+            <OtherDrafts drafts={others} />
           </form>
         )}
       </section>
@@ -783,6 +664,7 @@ export function DraftVerifyTab({ task, clockOffsetMs, initialNodeId, onNodeChang
                 节点 {historicalJob.node_id ?? '未提供'}
                 {historicalJob.node_version != null && ` · 版本 ${historicalJob.node_version}`}
                 {historicalJob.lease_epoch != null && ` · 租约轮次 ${historicalJob.lease_epoch}`}
+                {historicalJob.agent_id && ` · 代理 ${historicalJob.agent_id}`}
                 {historicalJob.revision != null && ` · 草稿修订 ${historicalJob.revision}`}
               </span>
               {historicalJob.busy ? <span role="status">查询中…</span>

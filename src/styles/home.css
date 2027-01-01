@@ -1,0 +1,191 @@
+/* The two columns are independent, so longer online/role text can wrap
+   without moving the example's controls or clipping the quick installer. */
+.home .hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.07fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(24px, 3.6vw, 52px);
+  padding: clamp(30px, 5vw, 68px) 0 clamp(26px, 4vw, 48px);
+  text-align: left;
+}
+
+.hero-intro { min-width: 0; }
+
+.hero-brand, .home-links, .proof-example-head, .proof-steps {
+  display: flex;
+  align-items: center;
+}
+
+.hero-brand { gap: clamp(12px, 1.4vw, 18px); }
+.hero-brand .hero-logo { width: 54px; height: 54px; flex: none; box-shadow: none; }
+.hero-brand h1 { margin: 0; font-size: clamp(42px, 5.1vw, 62px); letter-spacing: -0.055em; }
+.hero-intro .tagline {
+  margin-top: 22px;
+  max-width: 27em;
+  font-size: clamp(16px, 1.55vw, 18px);
+  line-height: 1.85;
+  text-wrap: pretty;
+}
+.hero-intro .tagline .phrase { max-width: 100%; text-wrap: pretty; }
+.home .hero .online-badge { margin: 20px 0 0; }
+.hero-intro .hero-actions { justify-content: flex-start; margin-top: 26px; gap: 10px; }
+.home-links {
+  flex-wrap: wrap;
+  gap: 0 22px;
+  margin-top: 12px;
+  font-size: var(--fs-sm);
+}
+
+.home-links a, .proof-example-head a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 38px;
+  color: var(--accent-text);
+  font-weight: 550;
+  text-decoration: none;
+}
+.home-links a:hover, .proof-example-head a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.home-links svg, .proof-example-head svg { width: 14px; height: 14px; }
+.home-links svg { transform: rotate(-45deg); }
+
+.home .welcome-banner {
+  width: 100%;
+  margin: 0 0 20px;
+  background: var(--accent-soft);
+  border-color: var(--line);
+  box-shadow: none;
+}
+.home .welcome-banner-mark { background: none; }
+.home .welcome-banner-link { background: transparent; color: var(--accent-text); }
+.home .welcome-banner-link:hover { background: var(--surface); }
+
+.home-command-message { color: var(--muted); font-family: var(--font-sans); overflow-wrap: anywhere; }
+.home-command-message button { margin-left: 8px; }
+.home .command .install-command {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+
+.proof-example {
+  --leaf: #d7f6a4;
+  --graph-ink: #f4f5de;
+  --graph-wire: #90ab7a;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-width: 0;
+  padding: 16px 24px 20px;
+  color: var(--graph-ink);
+  border-radius: calc(var(--radius-lg) + 4px);
+  background:
+    radial-gradient(ellipse at 50% 33%, #49643e 0, transparent 74%),
+    linear-gradient(130deg, #233925, #182c20);
+  box-shadow: 0 20px 42px -30px rgba(23, 49, 26, 0.55), inset 0 0 0 1px #d0fdae35;
+}
+
+.proof-example::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(#c9ecab3b 0.8px, transparent 1px) center / 15px 15px;
+  mask-image: linear-gradient(transparent 3%, black 26%, black 56%, transparent 79%);
+}
+
+:root[data-theme="dark"] .proof-example {
+  background: radial-gradient(ellipse at 50% 32%, #334831 0, transparent 74%), #142218;
+}
+
+.proof-example-head {
+  justify-content: space-between;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.proof-example-head span { display: inline-flex; align-items: center; gap: 8px; }
+.proof-example-head i { width: 7px; height: 7px; border: 1px solid var(--leaf); transform: rotate(45deg); }
+.proof-example-head a { color: var(--leaf); font-weight: 500; }
+.proof-example :focus-visible { outline-color: var(--leaf); outline-offset: 2px; }
+
+.proof-graph { display: block; width: 100%; max-height: 205px; margin: 7px auto 14px; }
+.proof-wires, .proof-run, .proof-crosshair { fill: none; stroke: var(--graph-wire); stroke-width: 1.4; }
+.proof-crosshair { opacity: .55; stroke-width: 1; }
+.proof-run { stroke: var(--leaf); stroke-width: 2; stroke-dasharray: 7 6; }
+.proof-part rect { fill: #263e2c; stroke: var(--graph-wire); transition: fill 220ms; }
+.proof-part circle { fill: var(--leaf); }
+.proof-part text {
+  fill: var(--graph-ink);
+  font: italic 21px Georgia, 'Times New Roman', serif;
+  text-anchor: middle;
+}
+.proof-part[data-current="true"] rect { fill: var(--leaf); stroke: var(--leaf); }
+.proof-part[data-current="true"] text { fill: #162819; }
+.proof-steps { gap: 3px; border-bottom: 1px solid #d2f4ba38; }
+.proof-steps button {
+  flex: 1 1 auto;
+  min-height: 42px;
+  padding: 4px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 5px 5px 0 0;
+  background: none;
+  font-size: var(--fs-sm);
+  font-weight: 550;
+  color: #e1e9d8;
+  cursor: pointer;
+}
+.proof-steps button span { font-family: var(--font-mono); font-size: .88em; padding-right: 8px; }
+.proof-steps button[aria-pressed="true"] { color: var(--leaf); border-bottom-color: currentColor; }
+.proof-steps button:hover { background: #c9eea212; }
+.proof-example > p {
+  min-height: 3.5em;
+  margin: 14px 0 0;
+  font-size: var(--fs-sm);
+  line-height: 1.75;
+  color: #e3edd9;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .proof-run { animation: proof-travel 1.3s var(--ease) both; }
+  @keyframes proof-travel { from { stroke-dashoffset: 52; } to { stroke-dashoffset: 0; } }
+}
+
+@media (max-width: 1040px) {
+  .home-flow { display: none; }
+  .hero-brand .hero-logo { width: 45px; height: 45px; }
+}
+
+@media (max-width: 820px) {
+  .home .hero { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 32px 0 22px; }
+  .hero-brand h1 { font-size: clamp(36px, 10.5vw, 56px); }
+  .hero-intro .tagline { margin-top: 16px; }
+  .hero-intro .tagline .phrase { display: inline; }
+  .hero-intro .tagline { text-wrap: balance; }
+  .home .hero .online-badge { margin-top: 12px; }
+  .hero-intro .hero-actions { margin-top: 18px; }
+  .home-links { margin-top: 6px; }
+  .proof-example { padding: 12px 18px 16px; }
+  .proof-graph { max-height: 174px; margin: 4px auto 10px; }
+  .proof-example > p { margin-top: 10px; }
+}
+
+@media (max-width: 440px) {
+  .hero-brand .hero-logo { width: 39px; height: 39px; border-radius: 10px; }
+  .home .hero { gap: 14px; padding-top: 26px; }
+  .hero-intro .hero-actions .button { padding-inline: 14px; }
+  .home-links { gap: 0 16px; }
+  .proof-example { padding-inline: 14px; }
+  .proof-steps button span { padding-right: 4px; }
+  .proof-steps button { padding-inline: 0; }
+  .proof-example > p { min-height: 5.25em; }
+  .home .tabs [role="tab"] { padding-inline: clamp(7px, 3vw, 12px); }
+}
+
+@media (max-width: 360px) {
+  .proof-steps button span { display: none; }
+  .home .tabs [role="tab"] { padding-inline: 7px; }
+}

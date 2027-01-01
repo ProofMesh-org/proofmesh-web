@@ -231,6 +231,7 @@ describe('monitor page', () => {
     const tasksRegion = await screen.findByRole('region', { name: '任务' });
     expect(within(tasksRegion).getByText('已合并').nextElementSibling).toHaveTextContent('2');
     expect(within(tasksRegion).getByText('已归档 1')).toBeVisible();
+    expect(within(tasksRegion).getByText('进行中').nextElementSibling).toHaveTextContent('0');
     expect(calls.some((call) => call.path.includes('omit=tasks_summary%2Cleaderboards'))).toBe(true);
     expect(calls.some((call) => call.path.endsWith('omit=leaderboards'))).toBe(false);
 
@@ -679,7 +680,8 @@ describe('monitor data freshness', () => {
     status = 403;
     await poll();
     expect(screen.queryByText('retired-member')).toBeNull();
-    expect(screen.getByText('当前 Host 要求登录后查看贡献者排行榜。')).toBeVisible();
+    expect(screen.getByText('当前身份无权查看贡献者排行榜。')).toBeVisible();
+    expect(screen.getByRole('button', { name: '重试读取贡献者排行榜' })).toBeEnabled();
     status = 503;
     await poll();
     expect(screen.queryByText('retired-member')).toBeNull();
@@ -1177,7 +1179,7 @@ describe('monitor models & dispatch tab', () => {
     fireEvent.change(screen.getByLabelText('模拟模型 ID（留空按 unknown 查询）'), {
       target: { value: 'gpt-6.2-astra' },
     });
-    fireEvent.click(screen.getByRole('switch', { name: '仅看依赖就绪' }));
+    fireEvent.click(screen.getByRole('switch', { name: '仅看全部就绪' }));
     fireEvent.click(screen.getByRole('button', { name: '筛选队列' }));
 
     expect(await screen.findByText('L-q-ready')).toBeInTheDocument();

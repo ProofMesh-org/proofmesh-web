@@ -1,7 +1,7 @@
 /* Leaderboard & Activity tab:
  *   - Aggregated self-reported token totals (`snapshot.tokens` / `leaderboard.totals`)
  *   - Member contribution leaderboard (`reads.leaderboard`, graceful 401/403 prompt)
- *   - Model & Harness efficiency tables (`snapshot.leaderboards.models` / `.harnesses`)
+ *   - Model & Harness totals from the snapshot or the authorized board
  *   - Recent activity feed (`snapshot.recent_activity`, never rendering `member_key`,
  *     raw `worker_id`, or unauthenticated `node_id` from verifications)
  */
@@ -9,27 +9,71 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
-import { paths, reads } from '@/api/endpoints';
+import { reads } from '@/api/endpoints';
 import type { LiveCompletion, LiveEfficiencyRow, LiveProverState, LiveSnapshot, LiveVerificationRun } from '@/api/live';
 import type { CreditMember, Leaderboard } from '@/api/types';
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { StatusId } from '@/components/StatusId';
-import { formatBoardScore, formatClock, formatCompact, formatInteger, formatMillis, formatPercent } from '@/core/format';
+import { formatBoardScore, formatClock, formatCompact, formatInteger, formatMillis, formatPercent, NOT_REPORTED } from '@/core/format';
 import { normalizeProverState, PROVER_STATE_META } from '@/core/proverPresence';
-import { githubBindingState, useSession } from '@/core/session';
+import { useSessionAccess } from '@/core/session';
+import { MonitorAccess } from './MonitorAccess';
 import { QueryTime } from './QueryTime';
 import { tierTone } from './types';
 import { useMonitorQuery } from './useMonitorQuery';
 
+// The board endpoint can include public aggregates and its own presence flags.
+// Older versions only return scores. Never infer official ranks from array indexes.
+type HostBoard = Omit<Leaderboard, 'members'> & {
+  members: Array<CreditMember & { online?: boolean; rank?: number }>;
+  models?: LiveEfficiencyRow[];
+  harnesses?: LiveEfficiencyRow[];
+};
+
 interface RankedMember extends CreditMember {
-  rank: number;
+  position: number;
+  rank?: number;
   online?: boolean;
   proverState?: LiveProverState;
 }
 
-const EMPTY_EFFICIENCY_ROWS: LiveEfficiencyRow[] = [];
-const EMPTY_COMPLETIONS: LiveCompletion[] = [];
-const EMPTY_VERIFICATIONS: LiveVerificationRun[] = [];
+function boardRows(members: HostBoard['members'], snapshot: LiveSnapshot | null) {
+  const presence = new Map<string, boolean | undefined>();
+  for (const member of snapshot?.leaderboards?.members ?? []) {
+    if (typeof member.online !== 'boolean') continue;
+    const conflict = presence.has(member.member) && presence.get(member.member) !== member.online;
+    presence.set(member.member, conflict ? undefined : member.online);
+  }
+  const states = new Map<string, LiveProverState>();
+  for (const member of snapshot?.online?.provers?.members ?? []) {
+    const state = normalizeProverState(member.state);
+    if (member.member && state) states.set(member.member, state);
+  }
+  let fromBoard = 0;
+  let fromSnapshot = 0;
+  let onlineCount = 0;
+  let disagreements = 0;
+  let hasRanks = false;
+  const rows: RankedMember[] = members.map((item, index) => {
+    const live = presence.get(item.member);
+    const reported = typeof item.online === 'boolean';
+    const online = reported ? item.online : live;
+    if (reported) fromBoard++;
+    else if (live != null) fromSnapshot++;
+    if (online) onlineCount++;
+    if (reported && live != null && item.online !== live) disagreements++;
+    const rank = item.rank != null && Number.isSafeInteger(item.rank) && item.rank > 0 ? item.rank : undefined;
+    if (rank != null) hasRanks = true;
+    return {
+      ...item,
+      position: index + 1,
+      rank,
+      online,
+      proverState: online && live === true ? states.get(item.member) : undefined,
+    };
+  });
+  return { rows, fromBoard, fromSnapshot, onlineCount, disagreements, hasRanks };
+}
 
 const MODEL_EFFICIENCY_COLUMNS: Array<DataColumn<LiveEfficiencyRow>> = [
   {
@@ -125,66 +169,81 @@ const HARNESS_EFFICIENCY_COLUMNS: Array<DataColumn<LiveEfficiencyRow>> = [
   },
 ];
 
-const SnapshotEfficiencyAndActivity = memo(function SnapshotEfficiencyAndActivity({
-  modelRows,
-  harnessRows,
-  completions,
-  verifications,
+const SnapshotEfficiency = memo(function SnapshotEfficiency({
+  modelRows, harnessRows, modelSource, harnessSource, reportMissing,
 }: {
-  modelRows: LiveEfficiencyRow[];
-  harnessRows: LiveEfficiencyRow[];
-  completions: LiveCompletion[];
-  verifications: LiveVerificationRun[];
+  modelRows?: LiveEfficiencyRow[];
+  harnessRows?: LiveEfficiencyRow[];
+  modelSource: string;
+  harnessSource: string;
+  reportMissing: boolean;
 }) {
   return (
     <>
-      {/* 3. Model & Harness efficiency */}
-      <section className="card" aria-labelledby="model-efficiency-heading">
-        <div className="section-head">
-          <h2 id="model-efficiency-heading">模型效率榜</h2>
-          <span className="card-meta">{formatInteger(modelRows.length)} 个模型</span>
-        </div>
-        <DataTable
-          rows={modelRows}
-          columns={MODEL_EFFICIENCY_COLUMNS}
-          rowKey={(row) => row.model_id ?? `model-${row.verified_leaves ?? 0}`}
-          label="模型效率榜"
-          pageSize={10}
-          empty="暂无模型效率统计"
-        />
-      </section>
+      {reportMissing && (!modelRows || !harnessRows) && (
+        <p className="hint">
+          本次未上报{!modelRows && !harnessRows ? '模型与客户端' : !modelRows ? '模型' : '客户端'}贡献统计。
+        </p>
+      )}
+      {modelRows && (
+        <section className="card" aria-labelledby="model-efficiency-heading">
+          <div className="section-head">
+            <h2 id="model-efficiency-heading">模型贡献统计</h2>
+            <span className="card-meta">{modelSource} · {formatInteger(modelRows.length)} 个模型</span>
+          </div>
+          <DataTable
+            rows={modelRows}
+            columns={MODEL_EFFICIENCY_COLUMNS}
+            rowKey={(row) => row.model_id ?? `model-${row.verified_leaves ?? 0}`}
+            label="模型贡献统计"
+            pageSize={10}
+            empty="本次未返回模型统计"
+          />
+        </section>
+      )}
 
-      <section className="card" aria-labelledby="harness-efficiency-heading">
-        <div className="section-head">
-          <h2 id="harness-efficiency-heading">客户端 / Harness 效率榜</h2>
-          <span className="card-meta">{formatInteger(harnessRows.length)} 种客户端</span>
-        </div>
-        <DataTable
-          rows={harnessRows}
-          columns={HARNESS_EFFICIENCY_COLUMNS}
-          rowKey={(row) => row.harness ?? `harness-${row.verified_leaves ?? 0}`}
-          label="客户端效率榜"
-          pageSize={10}
-          empty="暂无客户端效率统计"
-        />
-      </section>
+      {harnessRows && (
+        <section className="card" aria-labelledby="harness-efficiency-heading">
+          <div className="section-head">
+            <h2 id="harness-efficiency-heading">客户端贡献统计</h2>
+            <span className="card-meta">{harnessSource} · {formatInteger(harnessRows.length)} 种客户端</span>
+          </div>
+          <DataTable
+            rows={harnessRows}
+            columns={HARNESS_EFFICIENCY_COLUMNS}
+            rowKey={(row) => row.harness ?? `harness-${row.verified_leaves ?? 0}`}
+            label="客户端贡献统计"
+            pageSize={10}
+            empty="本次未返回客户端统计"
+          />
+        </section>
+      )}
+    </>
+  );
+});
 
+const SnapshotActivity = memo(function SnapshotActivity({ completions, verifications }: {
+  completions?: LiveCompletion[];
+  verifications?: LiveVerificationRun[];
+}) {
+  return (
+    <>
       {/* 4. Recent activity (strictly aggregate/non-identifying) */}
       <div className="split">
         <section className="card" aria-labelledby="recent-completions-heading">
           <div className="section-head">
             <h2 id="recent-completions-heading">近期成果动态</h2>
-            <span className="card-meta">{formatInteger(completions.length)} 条</span>
+            {completions && <span className="card-meta">{formatInteger(completions.length)} 条</span>}
           </div>
-          {completions.length ? (
+          {completions?.length ? (
             <ul className="activity-list">
               {completions.map((item, index) => (
                 <li key={`${item.task_id ?? 'c'}-${item.ended_at ?? index}-${index}`} className="activity-item">
                   <div className="activity-main">
-                    <Badge tone={item.outcome === 'VERIFIED' ? 'flesh' : 'skin'}>
-                      {item.outcome === 'VERIFIED' ? '已验证' : item.outcome === 'DECOMPOSED' ? '已拆分' : item.outcome || '已完成'}
+                    <Badge tone={item.outcome === 'VERIFIED' ? 'flesh' : item.outcome === 'DECOMPOSED' ? 'skin' : 'muted'}>
+                      {item.outcome === 'VERIFIED' ? '已验证' : item.outcome === 'DECOMPOSED' ? '已拆分' : item.outcome || NOT_REPORTED}
                     </Badge>
-                    {item.task_id ? <span className="mono-text">{item.task_id}</span> : null}
+                    {item.task_id ? <Link className="mono-text" to={`/workbench/${encodeURIComponent(item.task_id)}`}>{item.task_id}</Link> : null}
                     {item.model_id ? <span className="muted">{item.model_id}</span> : null}
                   </div>
                   <div className="activity-meta">
@@ -198,23 +257,23 @@ const SnapshotEfficiencyAndActivity = memo(function SnapshotEfficiencyAndActivit
               ))}
             </ul>
           ) : (
-            <p className="muted">暂无近期成果记录</p>
+            <p className="muted">{completions ? '暂无近期成果记录' : '近期成果未上报'}</p>
           )}
         </section>
 
         <section className="card" aria-labelledby="recent-verifications-heading">
           <div className="section-head">
             <h2 id="recent-verifications-heading">近期验证记录</h2>
-            <span className="card-meta">{formatInteger(verifications.length)} 条</span>
+            {verifications && <span className="card-meta">{formatInteger(verifications.length)} 条</span>}
           </div>
-          {verifications.length ? (
+          {verifications?.length ? (
             <ul className="activity-list">
               {verifications.map((run, index) => (
                 <li key={`${run.run_id ?? 'v'}-${index}`} className="activity-item">
                   <div className="activity-main">
-                    <Badge tone={run.ok ? 'flesh' : 'pit'}>{run.ok ? '通过' : '失败'}</Badge>
+                    <Badge tone={run.ok === true ? 'flesh' : run.ok === false ? 'pit' : 'muted'}>{run.ok === true ? '通过' : run.ok === false ? '失败' : NOT_REPORTED}</Badge>
                     {run.tier ? <Badge tone="muted">{run.tier}</Badge> : null}
-                    {run.task_id ? <span className="mono-text">{run.task_id}</span> : null}
+                    {run.task_id ? <Link className="mono-text" to={`/workbench/${encodeURIComponent(run.task_id)}`}>{run.task_id}</Link> : null}
                   </div>
                   <div className="activity-meta">
                     {run.backend ? <span>{run.backend}</span> : null}
@@ -229,7 +288,7 @@ const SnapshotEfficiencyAndActivity = memo(function SnapshotEfficiencyAndActivit
               ))}
             </ul>
           ) : (
-            <p className="muted">暂无近期验证记录</p>
+            <p className="muted">{verifications ? '暂无近期验证记录' : '近期验证未上报'}</p>
           )}
         </section>
       </div>
@@ -237,18 +296,17 @@ const SnapshotEfficiencyAndActivity = memo(function SnapshotEfficiencyAndActivit
   );
 });
 
-export function LeaderboardTab({ snapshot, active, failed, retry }: {
+export const LeaderboardTab = memo(function LeaderboardTab({ snapshot, active, failed, retry }: {
   snapshot: LiveSnapshot | null;
   active: boolean;
   failed: boolean;
   retry: () => void;
 }) {
-  const { client, authEpoch, bootstrap, bootstrapReady, canOpenWorkbench, memberId } = useSession();
+  const { client, authEpoch, bootstrapReady, canOpenWorkbench, connected, memberId } = useSessionAccess();
   const canReadBoard = bootstrapReady && canOpenWorkbench;
-  const githubUnbound = githubBindingState(bootstrap) === 'unbound';
 
-  const leaderboardQuery = useMonitorQuery<Leaderboard>({
-    key: canReadBoard ? `monitor-leaderboard:${authEpoch}` : null,
+  const leaderboardQuery = useMonitorQuery<HostBoard>({
+    key: canReadBoard ? `monitor-leaderboard:${authEpoch}:${connected}` : null,
     enabled: active,
     fetcher: (signal) => reads.leaderboard(client, signal),
   });
@@ -257,7 +315,7 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
   const hasDualBoards = leaderboardQuery.data?.historical_available === true;
   const activeScope: 'season' | 'historical' = hasDualBoards && boardScope === 'historical' ? 'historical' : 'season';
 
-  const historicalQuery = useMonitorQuery<Leaderboard>({
+  const historicalQuery = useMonitorQuery<HostBoard>({
     key: canReadBoard && activeScope === 'historical' ? `monitor-leaderboard-historical:${authEpoch}` : null,
     enabled: active && activeScope === 'historical',
     fetcher: async (signal) => {
@@ -277,35 +335,7 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
   const leaderboardLoading =
     !bootstrapReady || (canReadBoard && !activeBoardQuery.data && !activeBoardQuery.error);
 
-  const tokens = useMemo(() => {
-    const snap = snapshot?.tokens;
-    const totals = unauthorized ? undefined : leaderboardQuery.data?.totals;
-    return {
-      total: snap?.self_reported_total ?? totals?.self_reported_total,
-      input: snap?.self_reported_input ?? totals?.self_reported_input,
-      output: snap?.self_reported_output ?? totals?.self_reported_output,
-      exploration: snap?.self_reported_exploration ?? totals?.self_reported_exploration,
-    };
-  }, [snapshot, leaderboardQuery.data, unauthorized]);
-
-  const presenceByMember = useMemo(() => {
-    const presence = new Map<string, boolean>();
-    for (const member of snapshot?.leaderboards?.members ?? []) {
-      if (typeof member.online === 'boolean') presence.set(member.member, member.online);
-    }
-    return presence;
-  }, [snapshot]);
-
-  const proverStateByMember = useMemo(() => {
-    const states = new Map<string, LiveProverState>();
-    if (!canReadBoard) return states;
-    for (const member of snapshot?.online?.provers?.members ?? []) {
-      const state = normalizeProverState(member.state);
-      if (member.member && state) states.set(member.member, state);
-    }
-    return states;
-  }, [snapshot, canReadBoard]);
-
+  const board = !unauthorized && canReadBoard ? activeBoardQuery.data : null;
   const seasonMembers = leaderboardQuery.data?.members ?? [];
   const historicalCount =
     historicalQuery.data?.members.length ??
@@ -316,33 +346,14 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
   const activeFormula = activeBoardQuery.data?.scoring_formula;
   const isPointsBoard = activeBoardQuery.data?.scoring_source === 'proofmesh-points';
 
-  const rankedMembers = useMemo<RankedMember[]>(
-    () =>
-      activeRawMembers.map((item, index) => {
-        const online = presenceByMember.has(item.member)
-          ? presenceByMember.get(item.member)
-          : typeof item.online === 'boolean'
-            ? item.online
-            : undefined;
-        const proverState = online !== false ? proverStateByMember.get(item.member) : undefined;
-        return {
-          ...item,
-          rank: index + 1,
-          online,
-          proverState,
-        };
-      }),
-    [activeRawMembers, presenceByMember, proverStateByMember],
+  const staleBoard = Boolean(board && activeBoardQuery.error);
+  const livePresence = connected && board && !failed && !staleBoard ? snapshot : null;
+  const { rows: rankedMembers, fromBoard, fromSnapshot, onlineCount, disagreements, hasRanks } = useMemo(
+    () => boardRows(board ? activeRawMembers : [], livePresence),
+    [activeRawMembers, board, livePresence],
   );
-
-  const hasOnlinePresence = useMemo(
-    () => rankedMembers.some((row) => typeof row.online === 'boolean'),
-    [rankedMembers],
-  );
-  const onlineCount = useMemo(
-    () => rankedMembers.filter((row) => row.online === true).length,
-    [rankedMembers],
-  );
+  const hasOnlinePresence = fromBoard + fromSnapshot > 0;
+  const unknownCount = rankedMembers.length - fromBoard - fromSnapshot;
   const [onlineOnly, setOnlineOnly] = useState(false);
 
   useEffect(() => {
@@ -358,14 +369,6 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
   const memberColumns = useMemo(() => {
     const common: Array<DataColumn<RankedMember>> = [
       {
-        key: 'rank',
-        header: '#',
-        mono: true,
-        width: '52px',
-        sortValue: (row) => row.rank,
-        render: (row) => formatInteger(row.rank),
-      },
-      {
         key: 'member',
         header: '成员',
         mono: true,
@@ -375,7 +378,7 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
             typeof row.online === 'boolean' ? (
               <StatusId id={row.member} online={row.online} />
             ) : (
-              row.member
+              <span title="在线状态未上报" aria-label={`${row.member}（在线状态未上报）`}>{row.member}</span>
             );
           const isSelf = Boolean(memberId && row.member.toLowerCase() === memberId.toLowerCase());
           const entryNode =
@@ -488,16 +491,46 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
     ]);
   }, [isPointsBoard, memberId]);
 
-  const modelRows = snapshot?.leaderboards?.models ?? EMPTY_EFFICIENCY_ROWS;
-  const harnessRows = snapshot?.leaderboards?.harnesses ?? EMPTY_EFFICIENCY_ROWS;
-  const completions = snapshot?.recent_activity?.recent_completions ?? EMPTY_COMPLETIONS;
-  const verifications = snapshot?.recent_activity?.recent_verifications ?? EMPTY_VERIFICATIONS;
+  // Rank is a property of this response. A board without ranks instead
+  // identifies rows by their original position, independent of score fields.
+  const columns = useMemo<Array<DataColumn<RankedMember>>>(() => [
+    {
+      key: hasRanks ? 'rank' : 'position',
+      header: hasRanks ? '名次' : '序号',
+      mono: true,
+      width: '52px',
+      sortValue: (row) => hasRanks ? row.rank ?? Number.MAX_SAFE_INTEGER : row.position,
+      render: (row) => formatInteger(hasRanks ? row.rank : row.position),
+    },
+    ...memberColumns,
+  ], [memberColumns, hasRanks]);
 
+  const models = !failed ? snapshot?.leaderboards?.models : undefined;
+  const harnesses = !failed ? snapshot?.leaderboards?.harnesses : undefined;
+  const modelRows = models ?? board?.models ?? snapshot?.leaderboards?.models;
+  const harnessRows = harnesses ?? board?.harnesses ?? snapshot?.leaderboards?.harnesses;
+  const sourceLabel = (live: unknown, fallback: unknown) => live ? '集群快照'
+    : fallback ? (staleBoard ? '上次贡献榜' : '贡献榜') : '上次集群快照';
+  const completions = snapshot?.recent_activity?.recent_completions;
+  const verifications = snapshot?.recent_activity?.recent_verifications;
+
+  // Never splice a total and components from two different sampling times.
+  const liveTokens = !failed ? snapshot?.tokens : undefined;
+  const tokenSource = liveTokens ?? board?.totals ?? snapshot?.tokens;
+  const tokens = {
+    total: tokenSource?.self_reported_total,
+    input: tokenSource?.self_reported_input,
+    output: tokenSource?.self_reported_output,
+    exploration: tokenSource?.self_reported_exploration,
+  };
   const tokenParts = [
-    { key: 'input', label: '会话输入', value: tokens.input ?? 0, tone: 'flesh' },
-    { key: 'output', label: '会话输出', value: tokens.output ?? 0, tone: 'skin' },
-    { key: 'exploration', label: '协同探索', value: tokens.exploration ?? 0, tone: 'pit' },
-  ].filter((part) => part.value > 0);
+    { key: 'input', label: '会话输入', value: tokens.input, tone: 'flesh' },
+    { key: 'output', label: '会话输出', value: tokens.output, tone: 'skin' },
+    { key: 'exploration', label: '协同探索', value: tokens.exploration, tone: 'pit' },
+  ];
+  const partialTokens = tokenParts.some(({ value }) => value == null || !Number.isFinite(value) || value < 0);
+  const sum = tokenParts.reduce((total, part) => total + (part.value ?? 0), 0);
+  const chartTokens = !partialTokens && tokens.total === sum ? tokenParts.filter(({ value }) => value && value > 0) : [];
 
   return (
     <div className="tab-section">
@@ -506,8 +539,9 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
         <div className="section-head">
           <div>
             <h2 id="token-summary-heading">聚合 Token 统计</h2>
-            <p className="section-intro">由在线 Agent 自报汇总的集群计算 Token 用量。</p>
+            <p className="section-intro">Agent 自报用量，未核验，仅作统计。</p>
           </div>
+          {tokenSource && <span className="card-meta">{sourceLabel(liveTokens, board?.totals)}</span>}
         </div>
         <dl className="stats">
           <div className="stat stat-emphasis">
@@ -535,16 +569,19 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
             </dd>
           </div>
         </dl>
-        {tokenParts.length ? (
+        {tokenSource && (partialTokens || tokens.total == null || tokens.total !== sum) && (
+          <p className="hint">{partialTokens || tokens.total == null ? '仅有部分 Token 数据，缺少总量或分项。' : '分项合计与自报总量不一致。'}暂不显示占比。</p>
+        )}
+        {chartTokens.length ? (
           <figure className="token-breakdown">
             <div className="token-bar" aria-hidden="true">
-              {tokenParts.map((part) => (
+              {chartTokens.map((part) => (
                 <span key={part.key} data-tone={part.tone} style={{ flexGrow: part.value }} />
               ))}
             </div>
             <figcaption>
               <ul className="legend">
-                {tokenParts.map((part) => (
+                {chartTokens.map((part) => (
                   <li key={part.key} data-tone={part.tone}>
                     {part.label} {formatCompact(part.value)}
                   </li>
@@ -570,21 +607,33 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
                   ? 'S1 动态积分榜，展示本赛季的求解分和算力分。'
                   : '基于已验证叶子、采纳拆解与协助交接计算的规范成员贡献。在线状态来自集群快照。'}
             </p>
+            {board && (
+              <div className="monitor-scope">
+                <strong>本次返回 {formatInteger(rankedMembers.length)} 位成员</strong>
+                <span>{hasRanks ? '名次按 Host 返回值显示，保留并列名次。' : '序号仅表示原始返回顺序，无法据此确定全局名次或同分排名。'}</span>
+                {connected && <Link to="/account">查看我的账户</Link>}
+              </div>
+            )}
             {!unauthorized && (!leaderboardQuery.error || leaderboardQuery.data) ? (
               <ul className="legend leaderboard-legend" aria-label="在线状态图例">
                 <li data-status="online">绿色 = 在线</li>
                 <li data-status="offline">红色 = 离线</li>
                 {hasOnlinePresence ? (
-                  <li className="leaderboard-legend-count">当前在线 {formatInteger(onlineCount)} 人</li>
+                  <>
+                    <li className="leaderboard-legend-count">{staleBoard ? '上次在线' : '当前在线'} {formatInteger(onlineCount)} 人</li>
+                    {unknownCount > 0 && <li>状态未知 {formatInteger(unknownCount)} 人</li>}
+                    <li>在线来源 · {fromBoard > 0 ? `贡献榜 ${formatInteger(fromBoard)} 人` : ''}{fromSnapshot > 0 ? ` 集群快照 ${formatInteger(fromSnapshot)} 人` : ''}</li>
+                    {disagreements > 0 && <li>两处状态不同的 {formatInteger(disagreements)} 人按贡献榜显示。</li>}
+                  </>
                 ) : !leaderboardLoading ? (
                   <li className="leaderboard-legend-note">实时在线状态暂不可用</li>
                 ) : null}
               </ul>
             ) : null}
           </div>
-          {!unauthorized && leaderboardQuery.data ? (
+          {board && (board.tasks_merged != null || board.tasks_total != null) ? (
             <span className="card-meta">
-              已合并 {formatInteger(leaderboardQuery.data.tasks_merged)} / {formatInteger(leaderboardQuery.data.tasks_total)} 任务
+              累计合并 {formatInteger(board.tasks_merged)} / {formatInteger(board.tasks_total)} 任务
             </span>
           ) : null}
         </div>
@@ -615,29 +664,7 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
         ) : null}
 
         {unauthorized ? (
-          <div className="auth-callout" role="status">
-            <p>
-              {githubUnbound
-                ? `GitHub 已登录为 ${bootstrap.github_username}，但尚未绑定 ProofMesh 成员身份；请先完成加入团队。`
-                : '当前 Host 要求登录后查看贡献者排行榜。'}
-            </p>
-            <div className="actions">
-              {githubUnbound ? (
-                <Link className="button button-primary button-small" to="/account">
-                  完成加入团队
-                </Link>
-              ) : bootstrap.github_enabled ? (
-                <a className="button button-primary button-small" href={paths.githubStart()}>
-                  使用 GitHub 登录
-                </a>
-              ) : null}
-              {!githubUnbound ? (
-                <Link className="button button-small" to="/join">
-                  前往接入页
-                </Link>
-              ) : null}
-            </div>
-          </div>
+          <MonitorAccess resource="贡献者排行榜" query={activeBoardQuery} />
         ) : activeBoardQuery.error && !activeBoardQuery.data ? (
           <div className="empty-state" role="alert">
             <p>暂时无法读取排行榜：{errorMessage(activeBoardQuery.error)}</p>
@@ -648,8 +675,9 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
         ) : (
           <>
             <DataTable
+              key={`${authEpoch}:${connected}`}
               rows={visibleMembers}
-              columns={memberColumns}
+              columns={columns}
               rowKey={(row) => row.member}
               label="贡献者排行榜"
               searchable
@@ -661,8 +689,9 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
               empty={
                 onlineFilterActive
                   ? onlineCount === 0
-                    ? '当前暂无在线成员'
+                    ? unknownCount ? '未确认有在线成员，部分状态未知' : '当前暂无在线成员'
                     : '未找到符合条件的在线成员'
+                  : rankedMembers.length ? '没有匹配的成员'
                   : activeScope === 'season' && hasDualBoards
                     ? '当前 S1 赛季暂无入账记录，可切换至「历史总贡献榜」查看过往贡献'
                     : '暂无成员排行数据'
@@ -680,31 +709,31 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
                 </button>
               }
             />
-            {activeFormula ? (
+            {board && activeFormula ? (
               <details className="formula-details">
                 <summary>查看计分公式</summary>
                 <pre className="formula-code">{activeFormula}</pre>
               </details>
-            ) : null}
+            ) : board ? <p className="hint">Host 未返回计分公式。</p> : null}
           </>
         )}
       </section>
 
+      {/* 3. Model & harness totals are independent of the activity feed. */}
+      <SnapshotEfficiency modelRows={modelRows} harnessRows={harnessRows}
+        modelSource={sourceLabel(models, board?.models)} harnessSource={sourceLabel(harnesses, board?.harnesses)}
+        reportMissing={Boolean(snapshot && !leaderboardLoading)} />
+
       {!snapshot ? (
         failed ? (
           <div className="card empty-state" role="alert">
-            <p>模型和客户端效率、近期活动读取失败。</p>
+            <p>集群快照读取失败，近期活动暂不可用。</p>
             <button type="button" className="button button-small" onClick={retry}>重试读取模型与近期活动</button>
           </div>
-        ) : <p role="status">正在读取模型和客户端效率、近期活动…</p>
+        ) : <p role="status">正在读取集群快照与近期活动…</p>
       ) : (
-        <SnapshotEfficiencyAndActivity
-          modelRows={modelRows}
-          harnessRows={harnessRows}
-          completions={completions}
-          verifications={verifications}
-        />
+        <SnapshotActivity completions={completions} verifications={verifications} />
       )}
     </div>
   );
-}
+});

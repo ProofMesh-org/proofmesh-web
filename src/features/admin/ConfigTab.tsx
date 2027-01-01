@@ -18,14 +18,16 @@ import type {
   AdminOverview,
   AdminSettingsResponse,
   BroadcastNotice,
+  PublishNoticeBody,
   RuntimeSettingValue,
   SettingControl,
   SiteNotice,
-  SiteNoticesResponse,
 } from '@/api/types';
-import { Badge, DataTable, Modal, useConfirm, useToast, type DataColumn } from '@/components/ui';
-import { useQuery } from '@/core/hooks';
+import { Badge, DataTable, Modal, useToast, type DataColumn } from '@/components/ui';
+import { useSiteNoticesQuery } from '@/core/notices';
 import { useSession } from '@/core/session';
+import { AdminPreview, uncertainWrite, useAdminConfirm } from './AdminPreview';
+import { useAdminRead } from './useAdminRead';
 import { useUnsavedDraft } from './configDrafts';
 import {
   formatSettingValue,
@@ -255,22 +257,10 @@ export function ConfigTab({ active = true, overview, overviewReady, overviewErro
   const { client, authEpoch, bootstrap } = useSession();
   const plannerFlow = hasPlannerFlowAdmin(bootstrap);
 
-  /* Track which authEpoch a payload was fetched for. `useQuery` keeps the previous
-   * `data` for one render after a key change (the reset effect runs post-commit),
-   * so a plain ref cache would leak the previous identity's notices for a frame. */
-  const siteDataEpochRef = useRef(authEpoch);
-  const siteCacheRef = useRef<{ epoch: number; notices: SiteNotice[] } | null>(null);
+  const siteNoticesQuery = useSiteNoticesQuery(active);
+  const siteCacheRef = useRef<{ scope: string; notices: SiteNotice[] } | null>(null);
 
-  const siteNoticesQuery = useQuery<SiteNoticesResponse>({
-    key: `admin-site-notices:${authEpoch}`,
-    enabled: active,
-    fetcher: (signal) => {
-      siteDataEpochRef.current = authEpoch;
-      return reads.siteNotices(client, signal);
-    },
-  });
-
-  const settingsQuery = useQuery<AdminSettingsResponse>({
+  const settingsQuery = useAdminRead<AdminSettingsResponse>({
     key: `admin-settings:${authEpoch}`,
     enabled: active,
     fetcher: (signal) => reads.adminSettings(client, signal),
@@ -286,25 +276,25 @@ export function ConfigTab({ active = true, overview, overviewReady, overviewErro
     onRefreshOverview();
   };
 
-  /* Identity isolation: only trust payloads fetched for the current authEpoch.
-   * This hides the previous epoch's data from the very first render after a token
-   * change, before the hook's key-reset effect has cleared it. */
-  const siteDataForEpoch = siteDataEpochRef.current === authEpoch ? siteNoticesQuery.data : undefined;
-  const rawSiteNotices = siteDataForEpoch?.notices;
-  const sitePayloadInvalid = Boolean(siteDataForEpoch) && !Array.isArray(rawSiteNotices);
+  const { scope, error: siteError } = siteNoticesQuery;
+  const withdrawn = siteError instanceof ApiError && (siteError.unauthorized || siteError.status === 404);
+  const rawSiteNotices = !withdrawn && scope != null ? siteNoticesQuery.data?.notices : undefined;
+  const sitePayloadInvalid = !withdrawn && Boolean(siteNoticesQuery.data) && !Array.isArray(rawSiteNotices);
   const siteCache = siteCacheRef.current;
-  const siteCacheMatchesEpoch = siteCache !== null && siteCache.epoch === authEpoch;
+  const siteCacheMatchesScope = siteCache !== null && siteCache.scope === scope;
 
   useEffect(() => {
-    if (Array.isArray(rawSiteNotices)) siteCacheRef.current = { epoch: authEpoch, notices: rawSiteNotices };
-  }, [rawSiteNotices, authEpoch]);
+    if (withdrawn || scope == null) siteCacheRef.current = null;
+    else if (Array.isArray(rawSiteNotices)) siteCacheRef.current = { scope, notices: rawSiteNotices };
+    else if (siteCacheRef.current?.scope !== scope) siteCacheRef.current = null;
+  }, [rawSiteNotices, scope, withdrawn]);
 
   /* Same-identity refetch keeps the cached rows; a malformed payload surfaces an
    * explicit warning instead of silently keeping or silently dropping data. A
    * cache from another identity is never reused. */
   const siteNotices = Array.isArray(rawSiteNotices)
     ? rawSiteNotices
-    : sitePayloadInvalid && siteCacheMatchesEpoch
+    : sitePayloadInvalid && siteCacheMatchesScope
       ? siteCache.notices
       : undefined;
   const siteRowsPresent = Array.isArray(siteNotices) && siteNotices.length > 0;
@@ -338,9 +328,7 @@ export function ConfigTab({ active = true, overview, overviewReady, overviewErro
   /* Initial `loading:false` is not enough: a request that has not settled yet has
    * `updatedAt === 0`. The epoch guard also keeps the previous identity's stale
    * payload from counting as settled. */
-  const siteNoticesSettled =
-    siteDataEpochRef.current === authEpoch &&
-    (siteNoticesQuery.updatedAt > 0 || Boolean(siteNoticesQuery.error));
+  const siteNoticesSettled = siteNoticesQuery.updatedAt > 0 || Boolean(siteNoticesQuery.error);
   const noticesLoading =
     mergedNotices.length === 0 && (siteNoticesQuery.loading || !siteNoticesSettled || overviewPending);
   const settingsSettled = settingsQuery.updatedAt > 0 || Boolean(settingsQuery.error);
@@ -360,6 +348,8 @@ export function ConfigTab({ active = true, overview, overviewReady, overviewErro
   return (
     <div className="admin-panel">
       <NoticesSection
+        active={active}
+        refreshing={siteNoticesQuery.loading}
         notices={mergedNotices}
         schedule={overview?.broadcasts?.schedule}
         loading={noticesLoading}
@@ -415,6 +405,7 @@ export function ConfigTab({ active = true, overview, overviewReady, overviewErro
             {settingsEntries.map(([settingKey, entry]) => (
               <VersionedSettingCard
                 key={settingKey}
+                active={active}
                 settingKey={settingKey}
                 entry={entry}
                 onSaved={refreshSettings}
@@ -426,6 +417,7 @@ export function ConfigTab({ active = true, overview, overviewReady, overviewErro
               .map((control) => (
                 <ControlSettingCard
                   key={control.key}
+                  active={active}
                   control={control}
                   onSaved={refreshSettings}
                   onReload={refreshSettings}
@@ -442,6 +434,8 @@ export function ConfigTab({ active = true, overview, overviewReady, overviewErro
 /* ----------------------------- Notices Section ----------------------------- */
 
 function NoticesSection({
+  active,
+  refreshing,
   notices,
   schedule,
   loading,
@@ -452,6 +446,8 @@ function NoticesSection({
   sitePayloadInvalid,
   onChanged,
 }: {
+  active: boolean;
+  refreshing: boolean;
   notices: MergedNoticeRow[];
   schedule?: { mode: string; generation: number; task_id?: string | null; deadline?: number | null };
   loading: boolean;
@@ -463,7 +459,6 @@ function NoticesSection({
   onChanged: () => void;
 }) {
   const { client } = useSession();
-  const confirm = useConfirm();
   const toast = useToast();
 
   const [audience, setAudience] = useState<'human' | 'agent'>('human');
@@ -479,7 +474,9 @@ function NoticesSection({
   const [formError, setFormError] = useState('');
   const [revokingId, setRevokingId] = useState<number | null>(null);
   const [viewingNotice, setViewingNotice] = useState<MergedNoticeRow | null>(null);
-  const requestKeyRef = useRef('');
+  const requestKeyRef = useRef<{ draft: string; key: string } | null>(null);
+  const [receipt, setReceipt] = useState<number | null>(null);
+  const [uncertain, setUncertain] = useState(false);
 
   const boundaryNowSec = useNoticeBoundaryNowSec(notices);
 
@@ -500,22 +497,37 @@ function NoticesSection({
   ));
 
   const scheduling = action !== 'inform';
+  const draft: Omit<PublishNoticeBody, 'request_key'> = {
+    audience: scheduling ? 'agent' : audience,
+    public: !scheduling && audience === 'human' && isPublic,
+    level,
+    action,
+    task_id: action === 'focus' ? taskId.trim() : null,
+    starts_at: fromDateTimeLocal(startsAt),
+    expires_at: fromDateTimeLocal(expiresAt),
+    deadline: action === 'focus' || action === 'pause' ? fromDateTimeLocal(deadline) : null,
+    body: body.trim(),
+  };
+  const fingerprint = JSON.stringify(draft);
+  const latestDraft = useRef(fingerprint);
+  latestDraft.current = fingerprint;
+  const { review } = useAdminConfirm(JSON.stringify([active, fingerprint, scheduling && schedule?.generation]));
 
   useEffect(() => {
     if (scheduling && audience !== 'agent') setAudience('agent');
     if (audience !== 'human' && isPublic) setIsPublic(false);
   }, [scheduling, audience, isPublic]);
 
-  const invalidateKey = () => {
-    requestKeyRef.current = '';
+  const clearFeedback = () => {
+    setFormError('');
+    setReceipt(null);
   };
 
   const handlePublish = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy) return;
+    if (!active || busy || (uncertain && refreshing)) return;
     setFormError('');
-    const trimmedBody = body.trim();
-    if (!trimmedBody) {
+    if (!draft.body) {
       setFormError('请输入公告正文。');
       return;
     }
@@ -523,35 +535,53 @@ function NoticesSection({
       setFormError('聚焦模式必须填写目标任务 ID。');
       return;
     }
-    if (action === 'pause') {
-      const confirmed = await confirm({
-        title: '发布暂停接单调度广播',
-        body: '确认向所有已接入智能体发布 pause 调度广播？生效后智能体将暂停领取新的证明节点（正在进行的租约会按截止时间完成或交接），需后续发布 normal 广播恢复常规调度。',
-        confirmLabel: '确认发布暂停广播',
-        tone: 'danger',
-      });
-      if (!confirmed) return;
+    if (draft.starts_at != null && draft.expires_at != null && draft.expires_at <= draft.starts_at) {
+      setFormError('过期时间需晚于生效时间。');
+      return;
     }
-    if (!requestKeyRef.current) requestKeyRef.current = generateRequestKey();
+    const confirmed = await review({
+      title: action === 'pause' ? '发布暂停接单调度广播' : scheduling ? '发布调度广播' : '发布公告',
+      body: (
+        <AdminPreview rows={[
+          ['受众', draft.audience === 'agent' ? '所有已接入智能体' : draft.public ? '匿名访客与全体成员' : '全体登录成员'],
+          ['级别与动作', `${level} · ${action}`],
+          ['目标任务', draft.task_id || '不限定任务'],
+          ['生效时间', draft.starts_at == null ? '立即' : formatTimestamp(draft.starts_at)],
+          ['过期时间', draft.expires_at == null ? '未设置' : formatTimestamp(draft.expires_at)],
+          ...(action === 'pause' || action === 'focus'
+            ? [['交接截止', draft.deadline == null ? '未设置' : formatTimestamp(draft.deadline)] as [string, string]]
+            : []),
+        ]}>
+          <div className="admin-notice-full-body" tabIndex={0} aria-label="待发布正文">{draft.body}</div>
+          <p>{action === 'pause'
+            ? '智能体将暂停领取新的证明节点，现有租约按截止时间完成或交接。发布 normal 广播可恢复常规调度。'
+            : action === 'focus'
+              ? '智能体将优先领取目标任务。发布 normal 广播可恢复常规调度。'
+              : action === 'normal'
+                ? '本次广播将结束当前暂停或聚焦调度，恢复常规接单。需要时可发布新的调度广播。'
+                : '发布后可在公告列表撤销，已读内容无法收回。'}</p>
+        </AdminPreview>
+      ),
+      confirmLabel: action === 'pause' ? '确认发布暂停广播' : '确认发布',
+    });
+    if (!confirmed) return;
+    if (requestKeyRef.current?.draft !== fingerprint) {
+      requestKeyRef.current = { draft: fingerprint, key: generateRequestKey() };
+    }
+    const requestKey = requestKeyRef.current.key;
     setBusy(true);
+    setReceipt(null);
+    setUncertain(false);
     try {
-      await commands.publishNotice(client, {
-        audience,
-        public: audience === 'human' ? isPublic : false,
-        level,
-        action,
-        task_id: action === 'focus' ? taskId.trim() : null,
-        starts_at: fromDateTimeLocal(startsAt),
-        expires_at: fromDateTimeLocal(expiresAt),
-        deadline: action === 'focus' || action === 'pause' ? fromDateTimeLocal(deadline) : null,
-        body: trimmedBody,
-        request_key: requestKeyRef.current,
-      });
-      toast.show('站点公告已发布', { tone: 'success' });
+      const result = await commands.publishNotice(client, { ...draft, request_key: requestKey });
+      if (!Number.isSafeInteger(result?.id) || result.id <= 0 || (result.request_key && result.request_key !== requestKey)) {
+        throw new Error('未收到匹配的公告回执。');
+      }
+      setReceipt(result.id);
+      toast.show(`Host 已接收公告 #${result.id}`, { tone: 'success' });
       onChanged();
-      // Editing during the request invalidates its key. Keep the newer draft.
-      if (!requestKeyRef.current) return;
-      requestKeyRef.current = '';
+      requestKeyRef.current = null;
+      if (latestDraft.current !== fingerprint) return;
       setAudience('human');
       setIsPublic(false);
       setLevel('info');
@@ -563,8 +593,13 @@ function NoticesSection({
       setBody('');
     } catch (err) {
       const msg = errorMessage(err);
-      setFormError(msg);
-      toast.show(`发布公告失败：${msg}`, { tone: 'error' });
+      if (uncertainWrite(err)) {
+        setUncertain(true);
+        onChanged();
+      } else {
+        setFormError(msg);
+        toast.show(`发布公告失败：${msg}`, { tone: 'error' });
+      }
     } finally {
       setBusy(false);
     }
@@ -584,7 +619,7 @@ function NoticesSection({
           ? '首页匿名访客与全体团队成员都将不再看到该公告'
           : '全体登录成员将不再看到该公告';
     const preview = summarizeNoticeBody(row.body).summary;
-    const ok = await confirm({
+    const ok = await review({
       title: '撤销公告',
       body: `确认撤销公告 #${row.id}（「${preview}」）？撤销后${targetScope}，该记录会归入历史公告区且不可恢复。`,
       confirmLabel: '确认撤销',
@@ -593,15 +628,21 @@ function NoticesSection({
     if (!ok) return;
     setRevokingId(row.id);
     try {
-      await commands.revokeNotice(client, row.id);
+      const result = await commands.revokeNotice(client, row.id);
+      if (!result?.revoked) throw new Error('未收到撤销回执。');
       toast.show(`公告 #${row.id} 已撤销`, { tone: 'success' });
       onChangedRef.current();
     } catch (err) {
-      toast.show(`撤销公告失败：${errorMessage(err)}`, { tone: 'error' });
+      if (uncertainWrite(err)) {
+        toast.show(`公告 #${row.id} 撤销结果待确认，正在重新读取公告列表。`, { tone: 'error' });
+        onChangedRef.current();
+      } else {
+        toast.show(`撤销公告失败：${errorMessage(err)}`, { tone: 'error' });
+      }
     } finally {
       setRevokingId(null);
     }
-  }, [client, confirm, revokingId, toast]);
+  }, [client, review, revokingId, toast]);
 
   const scheduleGeneration = schedule?.generation;
   const columns = useMemo<Array<DataColumn<MergedNoticeRow>>>(
@@ -697,6 +738,9 @@ function NoticesSection({
     <section className="card" aria-labelledby="admin-notices-heading">
       <div className="card-head">
         <h2 id="admin-notices-heading">站点公告与调度广播</h2>
+        <button type="button" className="button button-small button-quiet" disabled={refreshing || busy} onClick={onChanged}>
+          刷新公告
+        </button>
         {schedule ? (
           <span className="card-meta">
             当前调度：{schedule.mode} · 代次 {schedule.generation}
@@ -714,7 +758,7 @@ function NoticesSection({
               value={audience}
               disabled={scheduling}
               onChange={(event) => {
-                invalidateKey();
+                clearFeedback();
                 setAudience(event.target.value as 'human' | 'agent');
               }}
             >
@@ -729,7 +773,7 @@ function NoticesSection({
               className="select"
               value={level}
               onChange={(event) => {
-                invalidateKey();
+                clearFeedback();
                 setLevel(event.target.value as 'info' | 'warning' | 'critical');
               }}
             >
@@ -752,7 +796,7 @@ function NoticesSection({
               className="select"
               value={action}
               onChange={(event) => {
-                invalidateKey();
+                clearFeedback();
                 setAction(event.target.value as 'inform' | 'normal' | 'focus' | 'pause');
               }}
             >
@@ -773,7 +817,7 @@ function NoticesSection({
               required={action === 'focus'}
               value={taskId}
               onChange={(event) => {
-                invalidateKey();
+                clearFeedback();
                 setTaskId(event.target.value);
               }}
             />
@@ -786,7 +830,7 @@ function NoticesSection({
               className="input"
               value={startsAt}
               onChange={(event) => {
-                invalidateKey();
+                clearFeedback();
                 setStartsAt(event.target.value);
               }}
             />
@@ -799,7 +843,7 @@ function NoticesSection({
               className="input"
               value={expiresAt}
               onChange={(event) => {
-                invalidateKey();
+                clearFeedback();
                 setExpiresAt(event.target.value);
               }}
             />
@@ -813,7 +857,7 @@ function NoticesSection({
                 className="input"
                 value={deadline}
                 onChange={(event) => {
-                  invalidateKey();
+                  clearFeedback();
                   setDeadline(event.target.value);
                 }}
               />
@@ -830,7 +874,7 @@ function NoticesSection({
                   checked={isPublic}
                   disabled={audience !== 'human'}
                   onChange={(event) => {
-                    invalidateKey();
+                    clearFeedback();
                     setIsPublic(event.target.checked);
                   }}
                 />
@@ -852,7 +896,7 @@ function NoticesSection({
               placeholder="输入要向成员或智能体发布的公告内容…"
               value={body}
               onChange={(event) => {
-                invalidateKey();
+                clearFeedback();
                 setBody(event.target.value);
               }}
             />
@@ -864,12 +908,24 @@ function NoticesSection({
             {formError}
           </p>
         ) : null}
+        {uncertain && (
+          <p className="field-error" role="alert">
+            发布结果尚未确认。{refreshing ? '正在重新读取公告列表。' : '请先核对下方公告记录。'}
+            {requestKeyRef.current?.draft === fingerprint ? '重试原稿将复用同一请求编号。' : '内容已变更，再次提交会创建新公告。'}
+          </p>
+        )}
+        {receipt !== null && (
+          <p className="hint" role="status">
+            Host 已接收公告 #{receipt}。{notices.some((item) => item.id === receipt)
+              ? '已在公告列表中核对。' : '当前列表尚未返回该记录。'}
+          </p>
+        )}
 
         <div className="cluster">
           <button
             type="submit"
-            className={`button button-small ${action === 'pause' ? 'button-danger' : 'button-primary'}`}
-            disabled={busy}
+            className={`button button-small ${scheduling || draft.public ? 'button-danger' : 'button-primary'}`}
+            disabled={busy || (uncertain && refreshing)}
           >
             {busy ? '发布中…' : '发布公告'}
           </button>
@@ -1033,6 +1089,9 @@ function resolveWriteOutcome(
 ): { hasExpected: boolean; expected: unknown; resolvedValue: unknown; version?: number } {
   const record =
     updated && typeof updated === 'object' ? (updated as Record<string, unknown>) : null;
+  if (!record || record.ok === false || (!('value' in record) && record.ok !== true)) {
+    throw new Error('Host 未确认设置已更新。');
+  }
   const resolvedValue =
     record && 'value' in record ? record.value : submittedValue === null ? startup : submittedValue;
   if (record && typeof record.version === 'number') {
@@ -1046,7 +1105,35 @@ function resolveWriteOutcome(
 
 /* -------------------------- Versioned Setting Card ------------------------- */
 
+/** Only known permission, backend, sandbox and capacity controls require a second step. */
+function useSettingReview(active: boolean, key: string, current: RuntimeSettingValue, expected: unknown, draft: unknown) {
+  const { review } = useAdminConfirm(JSON.stringify([active, key, current, expected, draft]));
+  const meta = SETTING_LABELS[key];
+  return (value: unknown) => {
+    if (!active) return false;
+    if (!meta) return true;
+    const reset = value === null;
+    return review({
+      title: reset ? '恢复启动值' : '修改运行时设置',
+      confirmLabel: reset ? '确认恢复启动值' : '确认保存设置',
+      body: (
+        <AdminPreview rows={[
+          ['设置', `${meta.label}（${key}）`],
+          ['当前值', formatSettingValue(current.value)],
+          [typeof current.version === 'number' ? '提交版本' : '预期原值',
+            typeof current.version === 'number' ? `v${expected}` : formatSettingValue(expected)],
+          ['目标值', formatSettingValue(reset ? current.startup : value)],
+        ]}>
+          <p>{meta.effect}</p>
+          <p className="hint">生效后可再次修改。{reset ? '恢复启动值会替换当前覆盖值和未保存草稿。' : '可用「恢复启动值」撤去覆盖。'}</p>
+        </AdminPreview>
+      ),
+    });
+  };
+}
+
 interface VersionedSettingCardProps {
+  active: boolean;
   settingKey: string;
   entry: RuntimeSettingValue | null | undefined;
   onSaved: () => void;
@@ -1065,6 +1152,7 @@ function describeSetting({ value, version }: RuntimeSettingValue) {
 }
 
 function VersionedSettingCardBody({
+  active,
   settingKey,
   entry,
   onSaved,
@@ -1101,9 +1189,10 @@ function VersionedSettingCardBody({
   const meta = SETTING_LABELS[settingKey];
   const plannerQuota = settingKey === PLANNER_DEFAULT_KEY;
   const expected = typeof base.version === 'number' ? base.version : base.value;
+  const reviewSetting = useSettingReview(active, settingKey, current, expected, draft);
 
   const writeValue = async (value: unknown) => {
-    if (busy) return;
+    if (busy || !await reviewSetting(value)) return;
     // Even a reset without a draft needs a frozen base through a 409 refresh.
     if (!edit) setEdit({ base, draft });
     setBusy(true);
@@ -1122,7 +1211,7 @@ function VersionedSettingCardBody({
         },
       });
       setEdit(null);
-      toast.show(`${meta?.label ?? settingKey} 已更新`, { tone: 'success' });
+      toast.show(`${meta?.label ?? settingKey} 已提交，正在刷新设置`, { tone: 'success' });
       onSaved();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -1131,6 +1220,9 @@ function VersionedSettingCardBody({
         toast.show(msg, { tone: 'error' });
         // Refresh the comparison without discarding the draft. The server
         // may already have moved on from the last version shown in the card.
+        onReload();
+      } else if (uncertainWrite(err)) {
+        setLocalError('设置保存结果尚未确认。已请求重新读取设置，请核对当前值和版本后再操作。');
         onReload();
       } else {
         if (!edit) setEdit(null);
@@ -1299,10 +1391,12 @@ function VersionedSettingCardBody({
 /* ------------------------- Overview Control Card --------------------------- */
 
 function ControlSettingCard({
+  active,
   control,
   onSaved,
   onReload,
 }: {
+  active: boolean;
   control: SettingControl;
   onSaved: () => void;
   onReload: () => void;
@@ -1323,6 +1417,7 @@ function ControlSettingCard({
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const reviewSetting = useSettingReview(active, control.key, control, expected, draft);
 
   if (!dirty && !busy && !conflict && baselineKey !== syncedKey) {
     setSyncedKey(baselineKey);
@@ -1332,7 +1427,7 @@ function ControlSettingCard({
   }
 
   const writeValue = async (value: unknown) => {
-    if (busy) return;
+    if (busy || !await reviewSetting(value)) return;
     setBusy(true);
     setLocalError(null);
     setConflict(null);
@@ -1347,13 +1442,16 @@ function ControlSettingCard({
       if (outcome.hasExpected) setExpected(outcome.expected);
       setDirty(false);
       if (value === null) setDraft(formatDraft(outcome.resolvedValue));
-      toast.show(`${control.label} 已更新`, { tone: 'success' });
+      toast.show(`${control.label} 已提交，正在刷新设置`, { tone: 'success' });
       onSaved();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         const msg = '配置已被其他管理员更新（409 冲突），请先刷新重载后再保存。';
         setConflict(msg);
         toast.show(msg, { tone: 'error' });
+      } else if (uncertainWrite(err)) {
+        setLocalError('配置保存结果尚未确认。已请求重新读取配置，请核对当前值和版本后再操作。');
+        onReload();
       } else {
         const msg = errorMessage(err);
         setLocalError(msg);

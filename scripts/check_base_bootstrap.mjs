@@ -15,6 +15,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import { JSDOM } from 'jsdom';
 
 const require = createRequire(import.meta.url);
 const viteBin = join(dirname(require.resolve('vite/package.json')), 'bin', 'vite.js');
@@ -31,6 +32,17 @@ try {
     process.exit(1);
   }
   const html = readFileSync(join(outDir, 'index.html'), 'utf8');
+  // Both Web release checks and the staging receiver look for this literal
+  // marker. A comment, duplicate root or fallback inside it is not a mount.
+  const marker = '<div id="root"></div>';
+  const shell = new JSDOM(html).window.document;
+  const roots = shell.querySelectorAll('#root');
+  if (!html.includes(marker) || roots.length !== 1 || roots[0].outerHTML !== marker) {
+    throw new Error(`expected one empty React mount in the built HTML: ${marker}`);
+  }
+  if (shell.querySelector('#pm-startup a')?.getAttribute('href') !== BASE) {
+    throw new Error(`startup fallback must link to the site root under ${BASE}`);
+  }
   const expected = `${BASE}bootstrap.js`;
   if (!html.includes(`<script src="${expected}"></script>`)) {
     console.error(`bootstrap reference missing or not base-rewritten: expected <script src="${expected}">`);

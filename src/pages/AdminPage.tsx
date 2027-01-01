@@ -4,7 +4,8 @@
  * `session.isAdmin`, and syncs the active section with `?tab=...` via SubTabs.
  */
 
-import { Suspense, lazy, useEffect, useState, type FormEvent } from 'react';
+import { Suspense, useEffect, useState, type FormEvent } from 'react';
+import { canPrefetchCode, routeChunk } from '@/core/routeChunk';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   hasAdminControlCapability,
@@ -18,53 +19,68 @@ import { commands, paths, reads } from '@/api/endpoints';
 import type { AdminOverview } from '@/api/types';
 import { GithubMark } from '@/components/icons';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { Badge, SubTabs, TabFallback, subTabPanelProps, useToast, type SubTab } from '@/components/ui';
-import { formatClock } from '@/core/format';
-import { useQuery } from '@/core/hooks';
+import { Badge, ConfirmProvider, SubTabs, TabFallback, subTabPanelProps, useToast, type SubTab } from '@/components/ui';
+import { adminTarget, uncertainWrite } from '@/features/admin/AdminPreview';
+import { readTime, useAdminRead } from '@/features/admin/useAdminRead';
+import { useRetryCountdown } from '@/core/hooks';
 import { isMaintenanceError } from '@/core/retry';
 import { githubBindingState, useSession } from '@/core/session';
 import { DraftCounter } from '@/features/admin/configDrafts';
 import type { ConfigTabProps } from '@/features/admin/ConfigTab';
+import type { ModelTiersTabProps } from '@/features/admin/ModelTiersTab';
 import '@/styles/admin.css';
 
 export type AdminTabId = 'overview' | 'access' | 'config' | 'verifiers' | 'github' | 'goldbach' | 'attribution' | 'models' | 'feedback';
 
 /* Administrative panels are intentionally split by tab: opening the console
  * should not download/parse every operator surface up front. */
-const loadOverviewTab = () => import('@/features/admin/OverviewTab');
-const loadAccessTab = () => import('@/features/admin/AccessTab');
-const loadConfigTab = () => import('@/features/admin/ConfigTab');
-const loadVerifiersTab = () => import('@/features/admin/VerifiersTab');
-const loadGithubTab = () => import('@/features/admin/GithubTab');
-const loadGoldbachTab = () => import('@/features/admin/GoldbachTab');
-const loadModelTiersTab = () => import('@/features/admin/ModelTiersTab');
-const loadAttributionTab = () => import('@/features/admin/AttributionTab');
-const loadFeedbackTab = () => import('@/features/admin/FeedbackTab');
+function AdminTabFallback() {
+  return <TabFallback label="正在加载管理员页签…" />;
+}
 
-const OverviewTab = lazy(() => loadOverviewTab().then((module) => ({ default: module.OverviewTab })));
-const AccessTab = lazy(() => loadAccessTab().then((module) => ({ default: module.AccessTab })));
-const ConfigTab = lazy(() => loadConfigTab().then((module) => ({ default: module.ConfigTab })));
-const VerifiersTab = lazy(() => loadVerifiersTab().then((module) => ({ default: module.VerifiersTab })));
-const GithubTab = lazy(() => loadGithubTab().then((module) => ({ default: module.GithubTab })));
-const GoldbachTab = lazy(() => loadGoldbachTab().then((module) => ({ default: module.GoldbachTab })));
-const ModelTiersTab = lazy(() => loadModelTiersTab().then((module) => ({ default: module.ModelTiersTab })));
-const AttributionTab = lazy(() => loadAttributionTab().then((module) => ({ default: module.AttributionTab })));
-const FeedbackTab = lazy(() => loadFeedbackTab().then((module) => ({ default: module.FeedbackTab })));
+const OverviewTab = routeChunk(
+  () => import('@/features/admin/OverviewTab').then((m) => m.OverviewTab), AdminTabFallback,
+);
+const AccessTab = routeChunk(
+  () => import('@/features/admin/AccessTab').then((m) => m.AccessTab), AdminTabFallback,
+);
+const ConfigTab = routeChunk(
+  () => import('@/features/admin/ConfigTab').then((m) => m.ConfigTab), AdminTabFallback,
+);
+const VerifiersTab = routeChunk(
+  () => import('@/features/admin/VerifiersTab').then((m) => m.VerifiersTab), AdminTabFallback,
+);
+const GithubTab = routeChunk(
+  () => import('@/features/admin/GithubTab').then((m) => m.GithubTab), AdminTabFallback,
+);
+const GoldbachTab = routeChunk(
+  () => import('@/features/admin/GoldbachTab').then((m) => m.GoldbachTab), AdminTabFallback,
+);
+const AttributionTab = routeChunk(
+  () => import('@/features/admin/AttributionTab').then((m) => m.AttributionTab), AdminTabFallback,
+);
+
+const ModelTiersTab = routeChunk<ModelTiersTabProps>(
+  () => import('@/features/admin/ModelTiersTab').then((m) => m.ModelTiersTab), AdminTabFallback,
+);
+const FeedbackTab = routeChunk(
+  () => import('@/features/admin/FeedbackTab').then((m) => m.FeedbackTab), AdminTabFallback,
+);
 
 const ADMIN_TAB_PREFETCH: Record<AdminTabId, () => Promise<unknown>> = {
-  overview: loadOverviewTab,
-  access: loadAccessTab,
-  config: loadConfigTab,
-  verifiers: loadVerifiersTab,
-  github: loadGithubTab,
-  goldbach: loadGoldbachTab,
-  models: loadModelTiersTab,
-  attribution: loadAttributionTab,
-  feedback: loadFeedbackTab,
+  overview: OverviewTab.preload,
+  access: AccessTab.preload,
+  config: ConfigTab.preload,
+  verifiers: VerifiersTab.preload,
+  github: GithubTab.preload,
+  goldbach: GoldbachTab.preload,
+  attribution: AttributionTab.preload,
+  models: ModelTiersTab.preload,
+  feedback: FeedbackTab.preload,
 };
 
 function prefetchAdminTab(tab: AdminTabId): void {
-  void ADMIN_TAB_PREFETCH[tab]().catch(() => undefined);
+  if (canPrefetchCode()) void ADMIN_TAB_PREFETCH[tab]().catch(() => undefined);
 }
 
 function parseTab(raw: string | null): AdminTabId {
@@ -125,12 +141,14 @@ export function AdminPage() {
     }, { replace });
   };
 
-  const overviewQuery = useQuery<AdminOverview>({
-    key: isAdmin && hasAdminControl ? `admin-overview:${authEpoch}` : null,
+  const overviewQuery = useAdminRead<AdminOverview>({
+    key: isAdmin && hasAdminControl ? JSON.stringify(['admin-overview', authEpoch, memberId]) : null,
     enabled: isAdmin && hasAdminControl,
     interval: POLL_INTERVAL_MS,
     fetcher: (signal) => reads.adminOverview(client, signal),
   });
+  const overviewRetry = useRetryCountdown(overviewQuery.error);
+  const canRefreshOverview = hasAdminControl && !overviewQuery.loading && !overviewRetry.blocked;
 
   const checkingAccess =
     !bootstrapReady || (connected && health === null && !healthTimedOut && !healthError);
@@ -159,9 +177,13 @@ export function AdminPage() {
             connected={connected}
             onSetToken={setToken}
             onRecover={async () => {
-              await commands.setMaintenance(client, false);
-              await refreshBootstrap();
-              refreshHealth();
+              try {
+                const result = await commands.setMaintenance(client, false);
+                if (result?.enabled !== false) throw new Error('Host 未确认维护模式已关闭。');
+              } finally {
+                await refreshBootstrap();
+                refreshHealth();
+              }
             }}
           />
         ) : !connected && githubBindingState(bootstrap) === 'unbound' ? (
@@ -193,13 +215,21 @@ export function AdminPage() {
     if (exitingMaintenance) return;
     setExitingMaintenance(true);
     try {
-      await commands.setMaintenance(client, false);
+      const result = await commands.setMaintenance(client, false);
+      if (result.enabled !== false) throw new Error('Host 未确认维护模式已关闭。');
       toast.show('维护模式已关闭，正在刷新控制台…', { tone: 'success' });
       await refreshBootstrap();
       refreshHealth();
       overviewQuery.refresh();
     } catch (err) {
-      toast.show(`关闭维护模式失败：${errorMessage(err)}`, { tone: 'error' });
+      if (uncertainWrite(err)) {
+        toast.show('关闭维护的结果尚未确认，正在重新读取站点状态。', { tone: 'error' });
+        void refreshBootstrap();
+        refreshHealth();
+        overviewQuery.refresh();
+      } else {
+        toast.show(`关闭维护模式失败：${errorMessage(err)}`, { tone: 'error' });
+      }
     } finally {
       setExitingMaintenance(false);
     }
@@ -225,21 +255,21 @@ export function AdminPage() {
         </div>
         <div className="admin-head-meta">
           {maintenanceOn ? <Badge tone="pit">维护模式已开启</Badge> : null}
-          {overview?.live?.runtime?.server_time ? (
+          {hasAdminControl && (overview || overviewQuery.error) ? (
             <span className="sync-status" data-state={overviewQuery.error ? 'stale' : 'live'}>
               <span className="pulse" aria-hidden="true" />
-              {overviewQuery.error
-                ? '刷新失败，显示上次数据'
-                : `更新于 ${formatClock(overview.live.runtime.server_time)}`}
+              {overview ? `总览读取于 ${readTime(overviewQuery.updatedAt)}` : '总览读取失败'}
+              {overview && overviewQuery.error ? ' · 刷新失败，显示上次数据' : null}
             </span>
           ) : null}
           {hasAdminControl ? (
             <button
               type="button"
               className="button button-small button-quiet"
+              disabled={!canRefreshOverview}
               onClick={overviewQuery.refresh}
             >
-              刷新
+              {overviewRetry.blocked ? `${overviewRetry.remainingSeconds} 秒后可刷新总览` : activeTab === 'verifiers' ? '刷新总览' : '刷新'}
             </button>
           ) : (
             <Badge tone="muted">管理控制面未启用</Badge>
@@ -271,7 +301,7 @@ export function AdminPage() {
         <section className="card admin-callout" role="status" aria-label="维护模式恢复">
           <div className="admin-callout-body">
             <strong>Host 当前处于维护模式（503 host_maintenance）</strong>
-            <span className="hint">除维护开关外其余接口均暂停响应。可直接关闭维护模式以恢复正常服务。</span>
+            <span className="hint">关闭后将恢复 <bdi>{adminTarget()}</bdi> 的任务派发和写操作。</span>
           </div>
           <button
             type="button"
@@ -285,28 +315,38 @@ export function AdminPage() {
       ) : null}
 
       {hasAdminControl && (
-        <ConfigPanel
-          key={`${authEpoch}:${memberId}`}
-          active={activeTab === 'config'}
-          overview={overview}
-          overviewReady={overview !== null || overviewQuery.error !== null}
-          overviewError={overviewQuery.error}
-          onRefreshOverview={overviewQuery.refresh}
-        />
+        <ConfirmProvider key={`${authEpoch}:${memberId}`}>
+          <ConfigPanel
+            active={activeTab === 'config'}
+            overview={overview}
+            overviewReady={overview !== null || overviewQuery.error !== null}
+            overviewError={overviewQuery.error}
+            onRefreshOverview={overviewQuery.refresh}
+          />
+        </ConfirmProvider>
       )}
 
       {(!hasAdminControl || activeTab !== 'config') && (
         <div {...subTabPanelProps('admin', activeTab)}>
-          <ErrorBoundary key={activeTab} label="管理员控制台内容">
-            <Suspense fallback={<TabFallback label="正在加载管理员页签…" />}>
+          <ErrorBoundary key={`${authEpoch}:${memberId}:${activeTab}`} label="管理员控制台内容">
+            <ConfirmProvider>
+              <Suspense fallback={<TabFallback label="正在加载管理员页签…" />}>
               {activeTab === 'verifiers' ? (
                 hasVerifierPool(bootstrap) ? (
                   <VerifiersTab
                     overview={overview}
-                    onRefreshOverview={hasAdminControl ? overviewQuery.refresh : () => {}}
+                    onRefreshOverview={canRefreshOverview ? overviewQuery.refresh : undefined}
+                    overviewStale={Boolean(overviewQuery.error)}
                   />
                 ) : (
-                  <p className="hint">当前站点暂未提供独立验证节点的统计与管理功能。</p>
+                  <section className="card empty-state" role="status">
+                    <p className="hint">当前站点暂未提供独立验证节点的统计与管理功能。</p>
+                    {hasAdminControl && (
+                      <button type="button" className="button button-small" onClick={() => setActiveTab('overview')}>
+                        返回管理总览
+                      </button>
+                    )}
+                  </section>
                 )
               ) : !hasAdminControl ? (
                 <section className="card empty-state" role="status">
@@ -316,6 +356,11 @@ export function AdminPage() {
                   <p className="hint">
                     如需开启管理控制面，请在 Host 配置的 PROOFMESH_CAPABILITIES 中加入 admin-control 后重启服务。
                   </p>
+                  {hasVerifierPool(bootstrap) && (
+                    <button type="button" className="button button-small" onClick={() => setActiveTab('verifiers')}>
+                      查看验证节点
+                    </button>
+                  )}
                 </section>
               ) : activeTab === 'overview' ? (
                 <OverviewTab
@@ -347,7 +392,8 @@ export function AdminPage() {
               ) : activeTab === 'attribution' ? (
                 <AttributionTab key={authEpoch} />
               ) : null}
-            </Suspense>
+              </Suspense>
+            </ConfirmProvider>
           </ErrorBoundary>
         </div>
       )}
@@ -407,9 +453,9 @@ function MaintenanceRecoveryCard({
       await onRecover();
       toast.show('维护模式已关闭，正在恢复控制台…', { tone: 'success' });
     } catch (caught) {
-      const msg = errorMessage(caught);
+      const msg = uncertainWrite(caught) ? '关闭维护的结果尚未确认，已请求重新读取站点状态。' : errorMessage(caught);
       setError(msg);
-      toast.show(`关闭维护模式失败：${msg}`, { tone: 'error' });
+      toast.show(msg, { tone: 'error' });
     } finally {
       setBusy(false);
     }
@@ -423,6 +469,7 @@ function MaintenanceRecoveryCard({
       <h2 id="admin-maintenance-recovery-title">维护模式恢复</h2>
       <p className="hint">
         当前 Host 已开启维护模式（<code>host_maintenance</code>），除维护开关外的所有接口均返回 503，无法预检管理员身份。
+        关闭后将恢复 <bdi>{adminTarget()}</bdi> 的任务派发和写操作。
         {connected
           ? '请直接点击下方按钮使用当前管理员会话或令牌关闭维护模式。'
           : '如果你当前浏览器保留了管理员登录态（Cookie）可直接关闭，或输入管理员 Bearer 令牌后关闭。'}
