@@ -16,7 +16,10 @@ import { Modal, useToast } from '@/components/ui';
 import { MarkdownEditor } from '@/components/MarkdownPreview';
 import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
 import { useSession } from '@/core/session';
-import { DISPATCH_PAUSE_CATEGORIES, MISSING_LEASE_EPOCH, parseListInput, releaseEpoch } from './utils';
+import {
+  DISPATCH_PAUSE_CATEGORIES, FIRST_PROOF_RELEASE_WARNING, MISSING_LEASE_EPOCH,
+  nodeChangeError, parseListInput, releaseEpoch,
+} from './utils';
 
 function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).length;
@@ -210,7 +213,7 @@ export function RoutingModal({
       onSaved();
       onClose();
     } catch (caught) {
-      setError(errorMessage(caught));
+      setError(nodeChangeError(errorMessage(caught)));
     } finally {
       setBusy(false);
     }
@@ -481,6 +484,7 @@ export function DispatchModal({
               />
               <span>同时强制释放当前租约{epoch !== null ? `（${node?.claimed_by}，第 ${epoch} 轮）` : ''}</span>
             </label>
+            {forceRelease && <p className="hint">{FIRST_PROOF_RELEASE_WARNING}</p>}
             {node?.status === 'LEASED' && epoch === null ? <p className="hint">{MISSING_LEASE_EPOCH}</p> : null}
           </>
         ) : (
@@ -661,7 +665,7 @@ export function ReplanModal({
       onSaved();
       onClose();
     } catch (caught) {
-      setError(errorMessage(caught));
+      setError(nodeChangeError(errorMessage(caught)));
     } finally {
       setBusy(false);
     }

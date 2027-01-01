@@ -4,7 +4,7 @@
  * Legacy invite issuance/revocation routes are retired in v4 (GitHub Device Flow + PAT).
  */
 
-import { useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { errorMessage } from '@/api/client';
 import { commands, reads } from '@/api/endpoints';
 import type { TokenRecord } from '@/api/types';
@@ -67,21 +67,31 @@ export function AccessTab() {
   });
 
   const tokens = tokensQuery.data ?? [];
-  const tokenNeedle = tokenFilter.trim().toLowerCase();
+  const deferredTokenFilter = useDeferredValue(tokenFilter);
+  const tokenNeedle = (tokens.length >= 250 ? deferredTokenFilter : tokenFilter)
+    .trim()
+    .toLowerCase();
+
+  const indexedTokens = useMemo(
+    () =>
+      tokens.map((token) => ({
+        token,
+        roles: tokenRoles(token),
+        searchText: `${token.member_id}\n${token.participant_worker_id ?? ''}\n${token.label ?? ''}\n${token.token_hint ?? ''}`.toLowerCase(),
+      })),
+    [tokens],
+  );
 
   const roleAndSearchMatched = useMemo(
     () =>
-      tokens.filter((token) => {
-        if (roleFilter && !tokenRoles(token).includes(roleFilter)) return false;
-        if (!tokenNeedle) return true;
-        return (
-          token.member_id.toLowerCase().includes(tokenNeedle) ||
-          Boolean(token.participant_worker_id?.toLowerCase().includes(tokenNeedle)) ||
-          Boolean(token.label?.toLowerCase().includes(tokenNeedle)) ||
-          Boolean(token.token_hint?.toLowerCase().includes(tokenNeedle))
-        );
-      }),
-    [tokens, roleFilter, tokenNeedle],
+      indexedTokens
+        .filter((item) => {
+          if (roleFilter && !item.roles.includes(roleFilter)) return false;
+          if (!tokenNeedle) return true;
+          return item.searchText.includes(tokenNeedle);
+        })
+        .map((item) => item.token),
+    [indexedTokens, roleFilter, tokenNeedle],
   );
 
   const memberSummaries = useMemo(() => {

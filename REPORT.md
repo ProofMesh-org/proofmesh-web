@@ -28,6 +28,13 @@ pages/ & App.tsx (路由装配、懒加载与预取)
 
 ## 2. 后端契约与鉴权边界
 
+- **Planner 自助申请与后审**（[Host #1471](https://github.com/ProofMesh-org/ProofMesh/issues/1471)）
+  - 仅当 Host 明确声明 `planner_flow` 时，已登录成员才可从接入页或个人中心申请开通。旧令牌不会自动增加 Planner 权限。工作台遵照服务端配额，限流期间保留表单，禁止自动重试。
+  - 所有已绑定的成员均可通过 `/account?tab=feedback` 查询本人反馈和提出申诉。工单正文及回复按纯文本显示。
+  - `/admin?tab=feedback` 需要管理员身份、`admin-control` 和 `planner_flow_admin`。只有通过提额工单时才可随回复提交额度。单成员上限为零表示禁止建题，清空后跟随全局默认。后审中的拆分举报、语义探针拒绝次数与返分惩罚参数独立可选，未提供的数据不显示。
+  - 纯验证身份可查询状态和反馈，申请出题权限须先切换成员身份。收到成员档案版本 `profile_version` 后，后审、随单提额和单独调整配额都会回传 `expected_profile_version`（包括 0）。发生 409 时刷新数据，由管理员重新核对后提交。未提供版本的旧接口无法防止跨管理员覆盖。
+  - 本地测试可运行 `npx vitest run tests/planner-*.test.tsx`。这些测试使用模拟响应，独立 Mock 服务仍模拟未开通此能力的旧 Host。
+
 - **URL 单一事实源**：全部后端路径收口在 [src/api/endpoints.ts](src/api/endpoints.ts)（`paths.*` / `reads.*` / `commands.*`），全部部署域名常量收口在 [src/config/site.ts](src/config/site.ts)。
 - **反向代理**：[deploy/nginx.conf.example](deploy/nginx.conf.example) 暴露 `pm-router` v4.2+ 全部公开与成员面路由（含 `/api/`、`/v1/` 12 条 Verifier Worker POST 路由（非 POST 返回 405，内部路径 404）、`/auth/github/`、`/mcp`、`/install.sh`、`/install.ps1`、`/client/v3/`（静态文件）），`/auth/github/account` 按 `Accept` 头协商 SPA HTML 与 API JSON，并对齐 `4m` 请求体上限与默认上游端口 `8788`。
 - **会话与安全边界**：
@@ -36,6 +43,7 @@ pages/ & App.tsx (路由装配、懒加载与预取)
   - 管理员控制台（[src/pages/AdminPage.tsx](src/pages/AdminPage.tsx)）与工作台策略面板（[src/features/workbench/ProposalsPolicyTab.tsx](src/features/workbench/ProposalsPolicyTab.tsx)）统一使用 `hasGoldbachAdmin(bootstrap)` 门控 Goldbach 同步能力组并在进入 `<SubTabs>` 前截断非法 `?tab=goldbach`。
 - **工作台与管理台规范**：
   - [单题证明树与首屏复测](docs/PROOF_TREE_PAGING.md) 说明 `task_tree_pages` 能力、分支与搜索游标、深链路径，以及旧 Host 兼容行为。
+  - 个人中心沿用 `GET /api/me/tokens` 和 `GET /api/me/agents?activity=1`。可选 `work[]` 通过 `claim_token_id` 关联认领来源，界面仅展示脱敏标识。账号租约以 Host 配额统计为准，已归还名额的验证节点仍可查看。可选 `pat_pings` 只表示 Host 收到该 PAT 的 MCP 心跳，不能证明某个 Agent 在线。旧 Host 缺字段时保留原有租约和授权管理。
   - 个人积分与全站排行榜共享 `GET /api/leaderboard`。Host 如提供具名成员专属积分流水，可在 bootstrap 发布 `member_points` 并实现同源 `GET /api/me/points`。该接口按当前会话返回 `member_id` 和可选的 `breakdown`（分项净积分）、`entries`（含贡献类型及 Unix 秒结算时间）、`daily`（UTC 日净积分，允许负值）、`lease_quota`（额外租约与下一档所需积分）。字段定义见 `AccountPointsDetails`。旧 Host 跳过该接口，显示排行榜分项和已有的解决记录。
   - `DraftVerifyTab` 调用规范 `submit_proof(mode: 'draft')` 与一键 `claim_node`，并透传 `agent_id`，按节点保留草稿与作业查询历史；
   - `NodeModals` 调用 `update_node(action: 'dispatch')`、`replan_node(action: 'execute')`（仅 `reopen` / `decompose`）、`POST .../guidance`（携带 `expected: { version, planner_guidance }` 乐观锁防覆盖）与 `POST .../review-count-counterexample`；

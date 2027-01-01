@@ -153,6 +153,7 @@ describe('routes', () => {
     const nav = screen.getByRole('navigation', { name: '主导航' });
     expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual([
       '首页',
+      '排行榜',
       '监控',
       '工作台',
       '研究项目',

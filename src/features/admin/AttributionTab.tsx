@@ -1,11 +1,11 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { memo, useCallback, useMemo, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, reads } from '@/api/endpoints';
 import type { ContributorChange, ContributorCorrectionBody, NodeAttribution } from '@/api/types';
 import { Badge, DataTable, Modal, type DataColumn } from '@/components/ui';
 import { summarizeText } from '@/core/format';
 import { useQuery } from '@/core/hooks';
-import { useSession } from '@/core/session';
+import { useSessionAccess } from '@/core/session';
 import { difficultyLabel, nodeStatusMeta } from '@/core/proofLabels';
 import { formatTimestamp } from './utils';
 
@@ -40,16 +40,116 @@ interface PendingCorrection {
   body: ContributorCorrectionBody;
 }
 
-export function AttributionTab() {
-  const { client } = useSession();
-  const [nodeId, setNodeId] = useState('');
-  const [selected, setSelected] = useState('');
-  const [contributor, setContributor] = useState('');
-  const [reason, setReason] = useState('');
-  const [pending, setPending] = useState<PendingCorrection | null>(null);
-  const [viewingHistory, setViewingHistory] = useState<ContributorChange | null>(null);
-  const [saving, setSaving] = useState(false);
+interface AttributionDraftSnapshot {
+  scope: string;
+  contributor: string;
+  reason: string;
+}
 
+const EMPTY_DRAFT: AttributionDraftSnapshot = {
+  scope: '',
+  contributor: '',
+  reason: '',
+};
+
+const AttributionCorrectionCard = memo(function AttributionCorrectionCard({
+  scope,
+  draftRef,
+  node,
+  editable,
+  busy,
+  onReview,
+}: {
+  scope: string;
+  draftRef: MutableRefObject<AttributionDraftSnapshot>;
+  node: NodeAttribution;
+  editable: boolean;
+  busy: boolean;
+  onReview: (pending: PendingCorrection) => void;
+}) {
+  const [contributor, setContributor] = useState(() =>
+    draftRef.current.scope === scope ? draftRef.current.contributor : '',
+  );
+  const [reason, setReason] = useState(() =>
+    draftRef.current.scope === scope ? draftRef.current.reason : '',
+  );
+
+  const name = contributor.trim();
+  const member = previewMember(name);
+  const explanation = reason.trim();
+  // UTF-16 code unit count >= Unicode codepoint count; avoid allocating an
+  // Array of up to 1,000 strings on every keystroke while <= 1,000 units.
+  const tooLong = explanation.length > 1000 && Array.from(explanation).length > 1000;
+  const canSubmit = editable && member && explanation && !tooLong && name !== node.contributor && !busy;
+
+  function updateContributor(next: string) {
+    setContributor(next);
+    draftRef.current = { scope, contributor: next, reason };
+  }
+
+  function updateReason(next: string) {
+    setReason(next);
+    draftRef.current = { scope, contributor, reason: next };
+  }
+
+  function review(event: FormEvent) {
+    event.preventDefault();
+    if (!member || !canSubmit) return;
+    onReview({
+      node,
+      member,
+      body: { contributor: name, reason: explanation, expected_contributor: node.contributor },
+    });
+  }
+
+  return (
+    <section className="card stack" aria-labelledby="attribution-edit">
+      <h2 id="attribution-edit">更正归属</h2>
+      {!editable ? (
+        <p className="notice">
+          当前状态为「{nodeStatusMeta(node.status).label}」，仅「已验证」和「已拆解」节点可更正归属。
+        </p>
+      ) : null}
+      <form className="stack" onSubmit={review}>
+        <div className="field">
+          <label className="field-label" htmlFor="attribution-name">新贡献者</label>
+          <input
+            id="attribution-name" className="input" autoComplete="off" spellCheck={false}
+            value={contributor} required disabled={!editable || busy}
+            onChange={(event) => updateContributor(event.target.value)}
+            aria-describedby="attribution-preview" aria-invalid={Boolean(name && !member)}
+          />
+          <span className="field-hint" id="attribution-preview" aria-live="polite">
+            {name && !member ? '请检查格式。成员名最多 32 位，工具名最多 64 位，不能包含空白。'
+              : member ? `排行榜成员将显示为 ${member}` : '支持 member 或 member:harness，按冒号前的成员名计分。'}
+          </span>
+          {name && name === node.contributor ? <span className="field-hint">与当前归属相同。</span> : null}
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor="attribution-reason">更正原因（必填）</label>
+          <textarea
+            id="attribution-reason" className="textarea" required rows={3} value={reason}
+            placeholder="说明代交情况和核实依据，最多 1000 字"
+            onChange={(event) => updateReason(event.target.value)} disabled={!editable || busy}
+            aria-invalid={tooLong}
+          />
+          {tooLong ? <span className="field-error">更正原因不能超过 1000 字。</span> : null}
+        </div>
+        <div className="actions">
+          <button type="submit" className="button button-primary button-small" disabled={!canSubmit}>提交更正</button>
+        </div>
+      </form>
+    </section>
+  );
+});
+
+const AttributionHistoryTable = memo(function AttributionHistoryTable({
+  history,
+  onViewHistory,
+}: {
+  history: ContributorChange[];
+  onViewHistory: (row: ContributorChange) => void;
+}) {
   const historyColumns = useMemo<DataColumn<ContributorChange>[]>(
     () => [
       { key: 'id', header: '审计 ID', mono: true, render: (row) => row.id },
@@ -76,7 +176,7 @@ export function AttributionTab() {
                 <button
                   type="button"
                   className="admin-link-button"
-                  onClick={() => setViewingHistory(row)}
+                  onClick={() => onViewHistory(row)}
                 >
                   查看全文
                 </button>
@@ -92,30 +192,66 @@ export function AttributionTab() {
           <button
             type="button"
             className="button button-small button-quiet"
-            onClick={() => setViewingHistory(row)}
+            onClick={() => onViewHistory(row)}
           >
             详情
           </button>
         ),
       },
     ],
-    [],
+    [onViewHistory],
   );
+
+  return (
+    <section className="card" aria-labelledby="attribution-history">
+      <div className="card-head"><h2 id="attribution-history">最近变更记录</h2></div>
+      <DataTable
+        rows={history}
+        rowKey={(row) => String(row.id)}
+        columns={historyColumns}
+        caption="节点归属变更记录"
+        empty="暂无归属变更记录"
+        pageSize={10}
+        maxHeight="360px"
+      />
+    </section>
+  );
+});
+
+export function AttributionTab() {
+  const { client, authEpoch } = useSessionAccess();
+  const [nodeId, setNodeId] = useState('');
+  const [selected, setSelected] = useState('');
+  const [formResetNonce, setFormResetNonce] = useState(0);
+  const draftRef = useRef<AttributionDraftSnapshot>(EMPTY_DRAFT);
+  const [pending, setPending] = useState<PendingCorrection | null>(null);
+  const [viewingHistory, setViewingHistory] = useState<ContributorChange | null>(null);
+  const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
   const query = useQuery({
-    key: selected ? `admin-node:${selected}` : null,
+    clearDataOnUnauthorized: true,
+    key: selected ? `admin-node:${authEpoch}:${selected}` : null,
     fetcher: (signal) => reads.adminNode(client, selected, signal),
   });
+  const authDenied =
+    query.error instanceof ApiError && (query.error.status === 401 || query.error.status === 403);
+  if (authDenied && draftRef.current.scope !== '') {
+    draftRef.current = EMPTY_DRAFT;
+  }
   const node = query.error ? null : query.data;
-  const editable = node?.status === 'VERIFIED' || node?.status === 'DECOMPOSED';
-  const name = contributor.trim();
-  const member = previewMember(name);
-  const explanation = reason.trim();
-  const tooLong = Array.from(explanation).length > 1000;
+  const editable = Boolean(node && (node.status === 'VERIFIED' || node.status === 'DECOMPOSED'));
   const busy = saving || query.loading || Boolean(pending);
-  const canSubmit = editable && member && explanation && !tooLong && name !== node.contributor && !busy;
+  const draftScope = `${authEpoch}:${selected}:${formResetNonce}`;
+
+  const handleReview = useCallback((nextPending: PendingCorrection) => {
+    setPending(nextPending);
+  }, []);
+
+  const handleViewHistory = useCallback((row: ContributorChange) => {
+    setViewingHistory(row);
+  }, []);
 
   function lookup(event: FormEvent) {
     event.preventDefault();
@@ -125,16 +261,6 @@ export function AttributionTab() {
     setNotice('');
     if (selected === id) query.refresh();
     else setSelected(id);
-  }
-
-  function review(event: FormEvent) {
-    event.preventDefault();
-    if (!node || !member || !canSubmit) return;
-    setPending({
-      node,
-      member,
-      body: { contributor: name, reason: explanation, expected_contributor: node.contributor },
-    });
   }
 
   async function save() {
@@ -147,10 +273,14 @@ export function AttributionTab() {
       setNotice(result.changed
         ? `归属已更正为 ${result.new_contributor}，审计 ID 为 ${result.audit_id}。`
         : '归属未变化，未新增审计记录。');
-      setContributor('');
-      setReason('');
+      draftRef.current = EMPTY_DRAFT;
+      setFormResetNonce((n) => n + 1);
       query.refresh();
     } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        draftRef.current = EMPTY_DRAFT;
+        setFormResetNonce((n) => n + 1);
+      }
       if (err instanceof ApiError && err.status === 409) {
         setError('节点状态或归属已变化，本次未写入。请核对最新信息后重新确认。');
         query.refresh();
@@ -179,8 +309,8 @@ export function AttributionTab() {
               onChange={(event) => {
                 setNodeId(event.target.value);
                 setSelected('');
-                setContributor('');
-                setReason('');
+                draftRef.current = EMPTY_DRAFT;
+                setFormResetNonce((n) => n + 1);
                 setNotice('');
                 setError('');
               }}
@@ -214,56 +344,20 @@ export function AttributionTab() {
               </dl>
             </section>
 
-            <section className="card stack" aria-labelledby="attribution-edit">
-              <h2 id="attribution-edit">更正归属</h2>
-              {!editable ? (
-                <p className="notice">
-                  当前状态为「{nodeStatusMeta(node.status).label}」，仅「已验证」和「已拆解」节点可更正归属。
-                </p>
-              ) : null}
-              <form className="stack" onSubmit={review}>
-                <div className="field">
-                  <label className="field-label" htmlFor="attribution-name">新贡献者</label>
-                  <input
-                    id="attribution-name" className="input" autoComplete="off" spellCheck={false}
-                    value={contributor} required disabled={!editable || busy}
-                    onChange={(event) => setContributor(event.target.value)}
-                    aria-describedby="attribution-preview" aria-invalid={Boolean(name && !member)}
-                  />
-                  <span className="field-hint" id="attribution-preview" aria-live="polite">
-                    {name && !member ? '请检查格式。成员名最多 32 位，工具名最多 64 位，不能包含空白。'
-                      : member ? `排行榜成员将显示为 ${member}` : '支持 member 或 member:harness，按冒号前的成员名计分。'}
-                  </span>
-                  {name && name === node.contributor ? <span className="field-hint">与当前归属相同。</span> : null}
-                </div>
-                <div className="field">
-                  <label className="field-label" htmlFor="attribution-reason">更正原因（必填）</label>
-                  <textarea
-                    id="attribution-reason" className="textarea" required rows={3} value={reason}
-                    placeholder="说明代交情况和核实依据，最多 1000 字"
-                    onChange={(event) => setReason(event.target.value)} disabled={!editable || busy}
-                    aria-invalid={tooLong}
-                  />
-                  {tooLong ? <span className="field-error">更正原因不能超过 1000 字。</span> : null}
-                </div>
-                <div className="actions">
-                  <button type="submit" className="button button-primary button-small" disabled={!canSubmit}>提交更正</button>
-                </div>
-              </form>
-            </section>
-          </div>
-          <section className="card" aria-labelledby="attribution-history">
-            <div className="card-head"><h2 id="attribution-history">最近变更记录</h2></div>
-            <DataTable
-              rows={node.history}
-              rowKey={(row) => String(row.id)}
-              columns={historyColumns}
-              caption="节点归属变更记录"
-              empty="暂无归属变更记录"
-              pageSize={10}
-              maxHeight="360px"
+            <AttributionCorrectionCard
+              key={draftScope}
+              scope={draftScope}
+              draftRef={draftRef}
+              node={node}
+              editable={editable}
+              busy={busy}
+              onReview={handleReview}
             />
-          </section>
+          </div>
+          <AttributionHistoryTable
+            history={node.history}
+            onViewHistory={handleViewHistory}
+          />
         </>
       ) : null}
 

@@ -6,7 +6,7 @@
  * catalogue item policy (POST /api/admin/goldbach/catalogue/{task_id}).
  */
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { memo, useCallback, useMemo, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, reads } from '@/api/endpoints';
 import type {
@@ -37,6 +37,33 @@ export interface GoldbachTabProps {
   overview: AdminOverview | null;
   onRefreshOverview: () => void;
 }
+
+const GoldbachCatalogueTable = memo(function GoldbachCatalogueTable({
+  rows,
+  columns,
+  searchText,
+  loading,
+}: {
+  rows: CatalogueRow[];
+  columns: Array<DataColumn<CatalogueRow>>;
+  searchText: (row: CatalogueRow) => string;
+  loading: boolean;
+}) {
+  return (
+    <DataTable
+      rows={rows}
+      columns={columns}
+      rowKey={(row) => row.task_id}
+      label="Goldbach 目录"
+      searchable
+      searchPlaceholder="按 Gap ID 或标签筛选…"
+      searchText={searchText}
+      loading={loading}
+      empty="暂无 Goldbach 目录项"
+      pageSize={10}
+    />
+  );
+});
 
 export function GoldbachTab({ overview, onRefreshOverview }: GoldbachTabProps) {
   const { client, authEpoch } = useSession();
@@ -106,9 +133,9 @@ export function GoldbachTab({ overview, onRefreshOverview }: GoldbachTabProps) {
     onRefreshOverview();
   };
 
-  const openGapDetail = (gapId: string) => {
+  const openGapDetail = useCallback((gapId: string) => {
     setSelectedGap(gapId);
-  };
+  }, []);
 
   const openCreateModal = () => {
     setNewTaskId('');
@@ -174,14 +201,14 @@ export function GoldbachTab({ overview, onRefreshOverview }: GoldbachTabProps) {
     }
   };
 
-  const openPolicyModal = (row: CatalogueRow) => {
+  const openPolicyModal = useCallback((row: CatalogueRow) => {
     setPolicyRow(row);
     setPolicyPaused(row.catalogue_paused);
     setPolicyPriority(String(row.priority));
     setPolicyTags(row.tags.join(', '));
     setPolicyError('');
     setPolicyConflict(false);
-  };
+  }, []);
 
   const handleSavePolicy = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -223,133 +250,144 @@ export function GoldbachTab({ overview, onRefreshOverview }: GoldbachTabProps) {
     }
   };
 
-  const catalogueColumns: Array<DataColumn<CatalogueRow>> = [
-    {
-      key: 'task_id',
-      header: 'Gap ID',
-      mono: true,
-      sortValue: (row) => row.task_id,
-      render: (row) => (
-        <button
-          type="button"
-          className="admin-link-button"
-          onClick={(event) => {
-            event.stopPropagation();
-            openGapDetail(row.task_id);
-          }}
-        >
-          {row.task_id}
-        </button>
-      ),
-    },
-    {
-      key: 'priority',
-      header: '优先级',
-      align: 'right',
-      mono: true,
-      sortValue: (row) => row.priority,
-      render: (row) => formatInteger(row.priority),
-    },
-    {
-      key: 'status',
-      header: '目录状态',
-      render: (row) => (
-        <div className="admin-badge-list">
-          <Badge tone={row.catalogue_paused ? 'pit' : 'flesh'}>{row.catalogue_paused ? '已暂停' : '同步中'}</Badge>
-          <Badge tone={row.dispatch_enabled ? 'skin' : 'muted'}>{row.dispatch_enabled ? '可派发' : '停派'}</Badge>
-          {row.isCandidate ? <Badge tone="flesh">候选池</Badge> : null}
-        </div>
-      ),
-    },
-    {
-      key: 'tags',
-      header: '标签',
-      render: (row) =>
-        row.tags.length > 0 ? (
-          <div className="admin-badge-list">
-            {row.tags.map((tag) => (
-              <Badge key={tag} tone="muted">
-                {tag}
-              </Badge>
-            ))}
-          </div>
-        ) : (
-          <span className="muted">—</span>
-        ),
-    },
-    {
-      key: 'root',
-      header: '根节点',
-      mono: true,
-      hideOnMobile: true,
-      render: (row) => row.root ?? '—',
-    },
-    {
-      key: 'actions',
-      header: '操作',
-      render: (row) => (
-        <div className="admin-cell-actions">
+  const catalogueSearchText = useCallback(
+    (row: CatalogueRow) => `${row.task_id} ${row.tags.join(' ')} ${row.root ?? ''}`,
+    [],
+  );
+
+  const catalogueColumns = useMemo<Array<DataColumn<CatalogueRow>>>(
+    () => [
+      {
+        key: 'task_id',
+        header: 'Gap ID',
+        mono: true,
+        sortValue: (row) => row.task_id,
+        render: (row) => (
           <button
             type="button"
-            className="button button-small button-quiet"
+            className="admin-link-button"
             onClick={(event) => {
               event.stopPropagation();
               openGapDetail(row.task_id);
             }}
           >
-            查看详情
+            {row.task_id}
           </button>
-          <button
-            type="button"
-            className="button button-small button-quiet"
-            onClick={(event) => {
-              event.stopPropagation();
-              openPolicyModal(row);
-            }}
-          >
-            调整策略
-          </button>
-        </div>
-      ),
-    },
-  ];
+        ),
+      },
+      {
+        key: 'priority',
+        header: '优先级',
+        align: 'right',
+        mono: true,
+        sortValue: (row) => row.priority,
+        render: (row) => formatInteger(row.priority),
+      },
+      {
+        key: 'status',
+        header: '目录状态',
+        render: (row) => (
+          <div className="admin-badge-list">
+            <Badge tone={row.catalogue_paused ? 'pit' : 'flesh'}>{row.catalogue_paused ? '已暂停' : '同步中'}</Badge>
+            <Badge tone={row.dispatch_enabled ? 'skin' : 'muted'}>{row.dispatch_enabled ? '可派发' : '停派'}</Badge>
+            {row.isCandidate ? <Badge tone="flesh">候选池</Badge> : null}
+          </div>
+        ),
+      },
+      {
+        key: 'tags',
+        header: '标签',
+        render: (row) =>
+          row.tags.length > 0 ? (
+            <div className="admin-badge-list">
+              {row.tags.map((tag) => (
+                <Badge key={tag} tone="muted">
+                  {tag}
+                </Badge>
+              ))}
+            </div>
+          ) : (
+            <span className="muted">—</span>
+          ),
+      },
+      {
+        key: 'root',
+        header: '根节点',
+        mono: true,
+        hideOnMobile: true,
+        render: (row) => row.root ?? '—',
+      },
+      {
+        key: 'actions',
+        header: '操作',
+        render: (row) => (
+          <div className="admin-cell-actions">
+            <button
+              type="button"
+              className="button button-small button-quiet"
+              onClick={(event) => {
+                event.stopPropagation();
+                openGapDetail(row.task_id);
+              }}
+            >
+              查看详情
+            </button>
+            <button
+              type="button"
+              className="button button-small button-quiet"
+              onClick={(event) => {
+                event.stopPropagation();
+                openPolicyModal(row);
+              }}
+            >
+              调整策略
+            </button>
+          </div>
+        ),
+      },
+    ],
+    [openGapDetail, openPolicyModal],
+  );
 
   const gatewayJobs = overview?.gateway?.jobs ?? [];
-  const gatewayColumns: Array<DataColumn<GatewayJob>> = [
-    {
-      key: 'task',
-      header: '题目',
-      mono: true,
-      render: (row) => (
-        <button type="button" className="admin-link-button" onClick={() => openGapDetail(row.task)}>
-          {row.task}
-        </button>
-      ),
-    },
-    { key: 'account', header: '提交账号', mono: true, hideOnMobile: true, render: (row) => row.account },
-    {
-      key: 'state',
-      header: '状态',
-      render: (row) => (
-        <Badge tone={row.state === 'accepted' ? 'flesh' : row.state === 'rejected' || row.state === 'error' ? 'pit' : 'skin'}>
-          {GATEWAY_STATES[row.state] ?? row.state}
-        </Badge>
-      ),
-    },
-    { key: 'version', header: '版本', mono: true, align: 'right', render: (row) => String(row.version ?? '—') },
-    {
-      key: 'receipt',
-      header: '主站回执',
-      mono: true,
-      hideOnMobile: true,
-      render: (row) => (row.published_sha ? row.published_sha.slice(0, 12) : row.submission_id ?? '—'),
-    },
-    {
-      key: 'diagnostic',
-      header: '诊断',
-      render: (row) => <div className="admin-cell-wrap">{row.diagnostic || '—'}</div>,
-    },
-  ];
+  const gatewayColumns = useMemo<Array<DataColumn<GatewayJob>>>(
+    () => [
+      {
+        key: 'task',
+        header: '题目',
+        mono: true,
+        render: (row) => (
+          <button type="button" className="admin-link-button" onClick={() => openGapDetail(row.task)}>
+            {row.task}
+          </button>
+        ),
+      },
+      { key: 'account', header: '提交账号', mono: true, hideOnMobile: true, render: (row) => row.account },
+      {
+        key: 'state',
+        header: '状态',
+        render: (row) => (
+          <Badge tone={row.state === 'accepted' ? 'flesh' : row.state === 'rejected' || row.state === 'error' ? 'pit' : 'skin'}>
+            {GATEWAY_STATES[row.state] ?? row.state}
+          </Badge>
+        ),
+      },
+      { key: 'version', header: '版本', mono: true, align: 'right', render: (row) => String(row.version ?? '—') },
+      {
+        key: 'receipt',
+        header: '主站回执',
+        mono: true,
+        hideOnMobile: true,
+        render: (row) => (row.published_sha ? row.published_sha.slice(0, 12) : row.submission_id ?? '—'),
+      },
+      {
+        key: 'diagnostic',
+        header: '诊断',
+        render: (row) => <div className="admin-cell-wrap">{row.diagnostic || '—'}</div>,
+      },
+    ],
+    [openGapDetail],
+  );
 
   return (
     <div className="admin-panel">
@@ -435,17 +473,11 @@ export function GoldbachTab({ overview, onRefreshOverview }: GoldbachTabProps) {
             读取目录失败：{errorMessage(catalogueQuery.error)}
           </p>
         ) : (
-          <DataTable
+          <GoldbachCatalogueTable
             rows={catalogueRows}
             columns={catalogueColumns}
-            rowKey={(row) => row.task_id}
-            label="Goldbach 目录"
-            searchable
-            searchPlaceholder="按 Gap ID 或标签筛选…"
-            searchText={(row) => `${row.task_id} ${row.tags.join(' ')} ${row.root ?? ''}`}
+            searchText={catalogueSearchText}
             loading={catalogueQuery.loading && !catalogueQuery.data}
-            empty="暂无 Goldbach 目录项"
-            pageSize={10}
           />
         )}
       </section>

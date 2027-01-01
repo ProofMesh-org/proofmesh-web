@@ -2,13 +2,14 @@
  *
  * Supports both Host authentication modes:
  *   - GitHub OAuth: reads account summary via `POST /auth/github/account {}`,
- *     shows credits breakdown, personal access tokens, and online Prover agents.
+ *     shows credits breakdown, personal access tokens, and lease usage and Agent activity.
  *   - Member token (`!bootstrap.github_enabled`): identifies the caller via
- *     `session.health` and renders personal access tokens & online Prover agents.
+ *     `session.health` and renders personal access tokens & lease usage and Agent activity.
  */
 
-import { useEffect, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Suspense, lazy, useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { hasPlannerFlow } from '@/api/config';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { GithubAccount } from '@/api/types';
@@ -18,10 +19,13 @@ import { useToast } from '@/components/ui';
 import { AccountSummaryCard } from '@/features/account/AccountSummaryCard';
 import { AccountPointsPanel } from '@/features/account/AccountPointsPanel';
 import { AgentsSection } from '@/features/account/AgentsSection';
-import { PersonalTokensSection } from '@/features/account/PersonalTokensSection';
 import { AccountErrorCard, GithubSignInCard, TokenSignInCard } from '@/features/account/SignedOutCard';
 import { TokenIdentityCard } from '@/features/account/TokenIdentityCard';
 import '@/styles/account.css';
+
+const MemberFeedback = lazy(() =>
+  import('@/features/account/MemberFeedback').then((module) => ({ default: module.MemberFeedback })),
+);
 
 export function AccountPage() {
   const {
@@ -97,6 +101,10 @@ export function AccountPage() {
 
   const account = accountQuery.data;
   const accountError = accountQuery.error;
+  const feedbackEnabled = memberId && hasPlannerFlow(bootstrap) &&
+    (token || (githubAccountEnabled && account?.member_id === memberId));
+  const search = new URLSearchParams(location.search);
+  const showFeedback = search.get('tab') === 'feedback';
 
   const renderContent = () => {
     if (!bootstrapReady) {
@@ -121,14 +129,11 @@ export function AccountPage() {
             client={client}
             capabilities={bootstrap.capabilities}
           />
-          {memberId ? (
-            <PersonalTokensSection
-              identityKey={`token:${authEpoch}:${memberId}`}
-              availableRoles={roles}
-              autoFocusSection={isTokensRoute}
-            />
-          ) : null}
-          <AgentsSection identityKey={`token:${authEpoch}:${memberId ?? ''}`} />
+          <AgentsSection
+            identityKey={`token:${authEpoch}:${memberId ?? ''}`}
+            availableRoles={memberId ? roles : undefined}
+            autoFocusSection={isTokensRoute}
+          />
         </>
       );
     }
@@ -159,15 +164,12 @@ export function AccountPage() {
             solved={account.work?.solved?.nodes}
           />
           {account.member_id ? (
-            <PersonalTokensSection
+            <AgentsSection
               identityKey={`github:${authEpoch}:${account.member_id}`}
               availableRoles={account.roles ?? []}
               autoFocusSection={isTokensRoute}
+              onRevoke={accountQuery.refresh}
             />
-          ) : null}
-
-          {account.member_id ? (
-            <AgentsSection identityKey={`github:${authEpoch}:${account.member_id}`} />
           ) : null}
         </>
       );
@@ -192,7 +194,22 @@ export function AccountPage() {
     <div className="account">
       <div className="page-head">
         <h1>个人中心</h1>
+        <div className="actions">
+          {memberId ? (
+            <Link className="button button-small button-quiet" to="/profile">
+              个人主页与本地导出
+            </Link>
+          ) : null}
+          {feedbackEnabled && <Link className="button button-small" to={showFeedback ? '/account' : '/account?tab=feedback'}>
+            {showFeedback ? '收起反馈' : '我的反馈与提额'}
+          </Link>}
+        </div>
       </div>
+      {feedbackEnabled && showFeedback && (
+        <Suspense fallback={<div className="card skeleton-card" aria-busy="true" />}>
+          <MemberFeedback key={`${authEpoch}:${memberId}`} category={search.get('category')} />
+        </Suspense>
+      )}
       {renderContent()}
     </div>
   );

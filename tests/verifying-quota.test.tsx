@@ -244,10 +244,8 @@ describe('AgentsSection verifying quota UI', () => {
     });
 
     renderAppAt('/account');
-    const agentsSection = await screen.findByRole('region', { name: '我的在线节点与 Agent 管理' });
-    await within(agentsSection).findByText('octo:prover-1-abc', { selector: 'td' });
-
-    const solvingLabel = within(agentsSection).getByText('解题中');
+    const agentsSection = await screen.findByRole('region', { name: '租约与 Agent 活动' });
+    const solvingLabel = await within(agentsSection).findByText('解题中');
     expect(solvingLabel.parentElement).toHaveTextContent('1');
     const verifyingLabel = within(agentsSection).getByText('验证中');
     expect(verifyingLabel.parentElement).toHaveTextContent('2');
@@ -293,14 +291,13 @@ describe('AgentsSection verifying quota UI', () => {
     });
 
     renderAppAt('/account');
-    const agentsSection = await screen.findByRole('region', { name: '我的在线节点与 Agent 管理' });
-    await within(agentsSection).findByText('octo:legacy-1');
+    const agentsSection = await screen.findByRole('region', { name: '租约与 Agent 活动' });
+    const activeLabel = await within(agentsSection).findByText('活跃租约');
 
     expect(within(agentsSection).queryByText('解题中')).toBeNull();
     expect(within(agentsSection).queryByText('验证中')).toBeNull();
     expect(within(agentsSection).queryByRole('list', { name: '验证中节点列表' })).toBeNull();
 
-    const activeLabel = within(agentsSection).getByText('活跃租约');
     expect(activeLabel.parentElement).toHaveTextContent('1 / 4');
     const remainingLabel = within(agentsSection).getByText('可用名额');
     expect(remainingLabel.parentElement).toHaveTextContent('3 / 4');

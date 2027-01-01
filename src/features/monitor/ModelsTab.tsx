@@ -6,7 +6,7 @@
  *      public or overview monitor views).
  */
 
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { hasVerifierPool, POLL_INTERVAL_MS } from '@/api/config';
@@ -31,6 +31,69 @@ const DEFAULT_TIER_LABELS: Record<string, string> = {
   C: '基础',
   U: '未定级',
 };
+
+const EMPTY_QUEUE_ROWS: QueueItem[] = [];
+
+const TierCatalogGrid = memo(function TierCatalogGrid({
+  keys,
+  tierMap,
+}: {
+  keys: string[];
+  tierMap: Map<string, { models: string[]; label?: string; description?: string }>;
+}) {
+  return (
+    <div className="tier-grid">
+      {keys.map((tier) => {
+        const info = tierMap.get(tier)!;
+        return (
+          <article key={tier} className="tier-card">
+            <div className="tier-card-head">
+              <span className="tier-letter">
+                <Badge tone={tierTone(tier)}>{tier}</Badge>
+                <span>{info.label ?? DEFAULT_TIER_LABELS[tier] ?? tier}</span>
+              </span>
+              <span className="card-meta">{formatInteger(info.models.length)} 个示例</span>
+            </div>
+            {info.description ? <p className="tier-desc">{info.description}</p> : null}
+            {info.models.length ? (
+              <ul className="tier-models">
+                {info.models.map((model) => (
+                  <li key={model}>{model}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted">暂无示例模型</p>
+            )}
+          </article>
+        );
+      })}
+    </div>
+  );
+});
+
+const DispatchQueueTable = memo(function DispatchQueueTable({
+  rows,
+  columns,
+  loading,
+  onRowClick,
+}: {
+  rows: QueueItem[];
+  columns: Array<DataColumn<QueueItem>>;
+  loading: boolean;
+  onRowClick: (row: QueueItem) => void;
+}) {
+  return (
+    <DataTable
+      rows={rows}
+      columns={columns}
+      rowKey={(row) => `${row.task_id}:${row.node_id}`}
+      label="调度队列列表"
+      loading={loading}
+      onRowClick={onRowClick}
+      empty="当前条件下暂无可派发节点"
+    />
+  );
+});
 
 function QueueDependencyStatus({ row }: { row: QueueItem }) {
   const hasReady = row.deps_ready !== undefined;
@@ -245,32 +308,7 @@ function ModelTiersSection({ snapshot, active, revision }: { snapshot: LiveSnaps
           ))}
         </div>
       ) : tiersView.keys.length ? (
-        <div className="tier-grid">
-          {tiersView.keys.map((tier) => {
-            const info = tiersView.tierMap.get(tier)!;
-            return (
-              <article key={tier} className="tier-card">
-                <div className="tier-card-head">
-                  <span className="tier-letter">
-                    <Badge tone={tierTone(tier)}>{tier}</Badge>
-                    <span>{info.label ?? DEFAULT_TIER_LABELS[tier] ?? tier}</span>
-                  </span>
-                  <span className="card-meta">{formatInteger(info.models.length)} 个示例</span>
-                </div>
-                {info.description ? <p className="tier-desc">{info.description}</p> : null}
-                {info.models.length ? (
-                  <ul className="tier-models">
-                    {info.models.map((model) => (
-                      <li key={model}>{model}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="muted">暂无示例模型</p>
-                )}
-              </article>
-            );
-          })}
-        </div>
+        <TierCatalogGrid keys={tiersView.keys} tierMap={tiersView.tierMap} />
       ) : catalogQuery.error ? null : (
         <p className="muted" style={{ marginTop: 16 }}>
           暂无模型分级数据
@@ -374,6 +412,14 @@ function DispatchQueueSection({ active, revision }: { active: boolean; revision:
       },
     ],
     [],
+  );
+
+  const queueRows = queueQuery.data?.queue ?? EMPTY_QUEUE_ROWS;
+  const handleQueueRowClick = useCallback(
+    (row: QueueItem) => {
+      navigate(`/workbench/${encodeURIComponent(row.task_id)}?tab=tree&node=${encodeURIComponent(row.node_id)}`);
+    },
+    [navigate],
   );
 
   const onApply = (event: FormEvent<HTMLFormElement>) => {
@@ -500,14 +546,11 @@ function DispatchQueueSection({ active, revision }: { active: boolean; revision:
                 </dl>
               ) : null}
 
-              <DataTable
-                rows={queueQuery.data?.queue ?? []}
+              <DispatchQueueTable
+                rows={queueRows}
                 columns={columns}
-                rowKey={(row) => `${row.task_id}:${row.node_id}`}
-                label="调度队列列表"
                 loading={queueQuery.loading && !queueQuery.data}
-                onRowClick={(row) => navigate(`/workbench/${encodeURIComponent(row.task_id)}?tab=tree&node=${encodeURIComponent(row.node_id)}`)}
-                empty="当前条件下暂无可派发节点"
+                onRowClick={handleQueueRowClick}
               />
             </div>
           )}
@@ -550,6 +593,15 @@ function VerifierHealthSection({ snapshot, active }: { snapshot: LiveSnapshot | 
     () => orderWorkersByDefault(poolQuery.data?.workers ?? []),
     [poolQuery.data],
   );
+  const workerCounts = useMemo(() => {
+    let online = 0;
+    let trusted = 0;
+    for (const row of workerRows) {
+      if (isWorkerOnline(row)) online += 1;
+      if (!isWorkerQuarantined(row) && Boolean(row.trusted)) trusted += 1;
+    }
+    return { online, trusted };
+  }, [workerRows]);
 
   const columns = useMemo<Array<DataColumn<PoolWorker>>>(
     () => [
@@ -713,7 +765,7 @@ function VerifierHealthSection({ snapshot, active }: { snapshot: LiveSnapshot | 
                 <dt>在线节点</dt>
                 <dd>
                   <span className="stat-value">
-                    {formatInteger(workerRows.filter((row) => isWorkerOnline(row)).length)}
+                    {formatInteger(workerCounts.online)}
                   </span>
                   <small>共 {formatInteger(workerRows.length)} 个</small>
                 </dd>
@@ -722,7 +774,7 @@ function VerifierHealthSection({ snapshot, active }: { snapshot: LiveSnapshot | 
                 <dt>可信算力</dt>
                 <dd>
                   <span className="stat-value">
-                    {formatInteger(workerRows.filter((row) => !isWorkerQuarantined(row) && Boolean(row.trusted)).length)}
+                    {formatInteger(workerCounts.trusted)}
                   </span>
                 </dd>
               </div>

@@ -255,6 +255,31 @@ describe('DataTable', () => {
     expect(firstCell(container)).toBe('item 45');
   });
 
+  it('indexes searchText lazily once per dataset instead of re-evaluating every row on each keystroke', async () => {
+    const largeRows: Row[] = Array.from({ length: 400 }, (_, index) => ({
+      id: `task-${index + 1}`,
+      name: `Module.${index + 1}`,
+      score: index % 5,
+    }));
+    const searchText = vi.fn((row: Row) => `${row.id} ${row.name}`);
+    const { container } = render(
+      <DataTable rows={largeRows} columns={columns} rowKey={(row) => row.id} searchable searchText={searchText} />,
+    );
+    // Idle mount with empty query allocates zero search strings.
+    expect(searchText).not.toHaveBeenCalled();
+
+    const box = screen.getByRole('searchbox');
+    fireEvent.change(box, { target: { value: 'task-' } });
+    await waitFor(() => expect(searchText).toHaveBeenCalledTimes(largeRows.length));
+
+    // Subsequent keystrokes reuse the memoized lowercase corpus (0 extra searchText calls).
+    fireEvent.change(box, { target: { value: 'task-39' } });
+    fireEvent.change(box, { target: { value: 'task-399' } });
+    await waitFor(() => expect(bodyRows(container)).toHaveLength(1));
+    expect(firstCell(container)).toBe('Module.399');
+    expect(searchText).toHaveBeenCalledTimes(largeRows.length);
+  });
+
   it('sorts by a column header and exposes aria-sort', () => {
     const { container } = render(<DataTable rows={rows} columns={columns} rowKey={(row) => row.id} pageSize={0} />);
     expect(container.querySelector('.pager')).toBeNull();

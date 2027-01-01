@@ -44,7 +44,7 @@ export function hasVerifierPool(bootstrap: BootstrapResponse): boolean {
   return bootstrap.capabilities?.includes('verifiers') ?? true;
 }
 
-/** Account Prover agent slot management (/api/me/agents). Defaults to true on legacy Hosts without a manifest. */
+/** Member lease usage and Agent activity (/api/me/agents). Defaults to true on legacy Hosts without a manifest. */
 export function hasAgentsCapability(bootstrap: BootstrapResponse): boolean {
   return hasCapability(bootstrap, 'agents');
 }
@@ -64,6 +64,27 @@ export function hasAdminControlCapability(bootstrap: BootstrapResponse): boolean
 /** Planner REST routes (task create, credits, proposals, policy, node guidance/routing/release/counterexample). */
 export function hasPlannerCapability(bootstrap: BootstrapResponse): boolean {
   return hasCapability(bootstrap, 'planner');
+}
+
+/** The older planner capability only advertises task routes. Never probe the new routes blindly. */
+export function hasPlannerFlow(bootstrap: BootstrapResponse): boolean {
+  return bootstrap.planner_flow === true ||
+    (bootstrap.planner_flow === undefined && bootstrap.capabilities?.includes('planner_flow') === true);
+}
+
+export function hasPlannerFlowAdmin(bootstrap: BootstrapResponse): boolean {
+  return bootstrap.capabilities?.includes('planner_flow_admin') === true;
+}
+
+/** Detailed member points history (`/api/me/points`). Opt-in by Host capability. */
+export function hasMemberPointsCapability(bootstrap: BootstrapResponse): boolean {
+  return bootstrap.capabilities?.includes('member_points') === true;
+}
+
+/** Server-hosted contributor profile read/write routes (`/api/me/profile`, `/api/profiles/{id}`).
+ *  Strictly opt-in so older Hosts never receive speculative 404 probes. */
+export function hasProfilesCapability(bootstrap: BootstrapResponse): boolean {
+  return bootstrap.capabilities?.includes('profiles') === true;
 }
 
 /** MCP HTTP JSON-RPC channel (POST /mcp and verification jobs). */

@@ -1,11 +1,12 @@
 /* Section 1 — First-time onboarding quick-start wizard (v3+ installer). */
 
-import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { SITE } from '@/config/site';
+import { hasPlannerFlow } from '@/api/config';
 import { InstallCommand } from '@/components/InstallCommand';
 import { CopyButton } from '@/components/ui';
-import { useSession } from '@/core/session';
+import { useSessionAccess } from '@/core/session';
 import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 import { MemberRoles } from './MemberRoles';
 import {
@@ -15,7 +16,7 @@ import {
   type installerChannel,
   type InstallRole,
   type Platform,
-} from './install';
+} from '@/core/install';
 
 const ONBOARDING_DOC_URL = 'https://github.com/ProofMesh-org/ProofMesh/blob/main/docs/MEMBER_ONBOARDING.md';
 const CLIENT_DOC_URL = 'https://github.com/ProofMesh-org/proofmesh-client#独立验证节点verifier';
@@ -26,8 +27,8 @@ interface QuickStartProps {
   canInstallVerifier: boolean;
 }
 
-export function QuickStartSection({ channel, v3, canInstallVerifier }: QuickStartProps) {
-  const { bootstrap, bootstrapReady } = useSession();
+export const QuickStartSection = memo(function QuickStartSection({ channel, v3, canInstallVerifier }: QuickStartProps) {
+  const { bootstrap, bootstrapReady } = useSessionAccess();
   const [platform, setPlatform] = useState<Platform>(detectPlatform);
   const tabsRef = useSlidingIndicator<HTMLDivElement>(platform);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -40,36 +41,44 @@ export function QuickStartSection({ channel, v3, canInstallVerifier }: QuickStar
   const canAutoUpgrade = canInstallVerifier && !dev;
   const autoUpgradeEnabled = canAutoUpgrade && autoUpgrade;
   const verifierSelected = selected.includes('verifier');
-  const verifierCommandOpts =
-    canAutoUpgrade && verifierSelected
-      ? ({ autoUpgrade: autoUpgradeEnabled ? 'enable' : 'disable' } as const)
-      : undefined;
-  const command = bootstrapReady && origin
-    ? installCommand(platform, origin, { roles: selected, ...verifierCommandOpts })
-    : null;
+  const command = useMemo(() => {
+    if (!bootstrapReady || !origin) return null;
+    const verifierOpts =
+      canAutoUpgrade && verifierSelected
+        ? ({ autoUpgrade: autoUpgradeEnabled ? 'enable' : 'disable' } as const)
+        : undefined;
+    return installCommand(platform, origin, { roles: selected, ...verifierOpts });
+  }, [bootstrapReady, origin, canAutoUpgrade, verifierSelected, autoUpgradeEnabled, platform, selected]);
   const promptAutoUpgrade = autoUpgradeEnabled && verifierSelected;
   const current = PLATFORMS.find((item) => item.id === platform) ?? PLATFORMS[0];
   const authorization = bootstrap.github_enabled
     ? '完成 GitHub 设备授权（在浏览器输入终端显示的一次性设备码）'
     : '按安装器提示完成凭据配置';
 
-  const prompt = [
-    `请帮我接入 ProofMesh，参与身份为 ${selected.join('+')}，使用 Host 返回的成员 ID。`,
-    `使用安装命令 ${command}。`,
-    `授权步骤由我本人${authorization}（Planner 角色需管理员授权）。`,
-    verifierSelected
-      ? `请先检查 Docker 与 Compose v2（2.17+），安装后核对 Lean 内存预算至少为 ${SITE.verifierRequirements.minMemoryGiB} GiB，并确认草稿自检通过。`
-      : '',
-    promptAutoUpgrade
-      ? '我已确认开启 Verifier 自动更新（默认开启）。'
-      : verifierSelected && canAutoUpgrade
-        ? '我已选择关闭 Verifier 自动更新，使用固定镜像版本。'
-        : '',
-    selected.some((role) => role !== 'verifier')
-      ? '按安装器输出为当前 AI 客户端配置 MCP，保留现有服务。'
-      : '仅选 Verifier 无需配置 MCP。',
-    '请勿读取或打印任何令牌。连接验证通过后向我汇报结果，暂不领取任务。',
-  ].join('');
+  const prompt = useMemo(
+    () =>
+      [
+        `请帮我接入 ProofMesh，参与身份为 ${selected.join('+')}，使用 Host 返回的成员 ID。`,
+        `使用安装命令 ${command}。`,
+        `授权步骤由我本人${authorization}。`,
+        selected.includes('planner')
+          ? (hasPlannerFlow(bootstrap) ? '未开通 Planner 时，请提醒我前往个人中心申请。' : 'Planner 角色需管理员授权。')
+          : '',
+        verifierSelected
+          ? `请先检查 Docker 与 Compose v2（2.17+），安装后核对 Lean 内存预算至少为 ${SITE.verifierRequirements.minMemoryGiB} GiB，并确认草稿自检通过。`
+          : '',
+        promptAutoUpgrade
+          ? '我已确认开启 Verifier 自动更新（默认开启）。'
+          : verifierSelected && canAutoUpgrade
+            ? '我已选择关闭 Verifier 自动更新，使用固定镜像版本。'
+            : '',
+        selected.some((role) => role !== 'verifier')
+          ? '按安装器输出为当前 AI 客户端配置 MCP，保留现有服务。'
+          : '仅选 Verifier 无需配置 MCP。',
+        '请勿读取或打印任何令牌。连接验证通过后向我汇报结果，暂不领取任务。',
+      ].join(''),
+    [selected, command, authorization, bootstrap, verifierSelected, promptAutoUpgrade, canAutoUpgrade],
+  );
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = PLATFORMS.findIndex((item) => item.id === platform);
@@ -114,7 +123,7 @@ export function QuickStartSection({ channel, v3, canInstallVerifier }: QuickStar
 
       {bootstrapReady && dev && <p className="hint">DEV 测试版 · 仅连接预发站，使用独立的安装目录和身份授权。</p>}
       {v3 && origin && (
-        <MemberRoles selected={selected} onChange={setSelected} remoteVerifier={canInstallVerifier} />
+        <MemberRoles selected={selected} onChange={setSelected} remoteVerifier={canInstallVerifier} platform={platform} />
       )}
       {canAutoUpgrade && verifierSelected && (
         <div className="auto-upgrade-box">
@@ -250,4 +259,4 @@ export function QuickStartSection({ channel, v3, canInstallVerifier }: QuickStar
       </p>
     </section>
   );
-}
+});

@@ -1,17 +1,18 @@
 /* Create a v4 research project with an explicit visibility choice. */
 
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { memo, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { ProjectVisibility } from '@/api/types';
 import { Modal } from '@/components/ui';
-import { useSession } from '@/core/session';
+import { useSessionAccess } from '@/core/session';
 import type { ProjectSummary } from './memberReads';
 
 const PROJECT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const MAX_TITLE_BYTES = 256;
+const UTF8_ENCODER = new TextEncoder();
 
-export function CreateProjectModal({
+export const CreateProjectModal = memo(function CreateProjectModal({
   open,
   onClose,
   onCreated,
@@ -20,7 +21,7 @@ export function CreateProjectModal({
   onClose: () => void;
   onCreated: (project: ProjectSummary) => void;
 }) {
-  const session = useSession();
+  const session = useSessionAccess();
   const [projectId, setProjectId] = useState('');
   const [title, setTitle] = useState('');
   const [visibility, setVisibility] = useState<ProjectVisibility>('private');
@@ -52,7 +53,7 @@ export function CreateProjectModal({
       setError('请填写项目名称。');
       return;
     }
-    if (new TextEncoder().encode(name).length > MAX_TITLE_BYTES) {
+    if (UTF8_ENCODER.encode(name).length > MAX_TITLE_BYTES) {
       setError('项目名称不能超过 256 字节。');
       return;
     }
@@ -157,4 +158,4 @@ export function CreateProjectModal({
       </form>
     </Modal>
   );
-}
+});

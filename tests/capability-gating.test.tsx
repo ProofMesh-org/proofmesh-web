@@ -154,7 +154,7 @@ describe('PROOFMESH_CAPABILITIES=core (no agents, admin-control, projects)', () 
     renderPage('/account', '/account', <AccountPage />);
 
     expect(
-      await screen.findByText(/当前 Host 未启用在线 Prover 实例管理能力组（agents）/),
+      await screen.findByText(/当前 Host 未启用租约与 Agent 活动查询（agents）/),
     ).toBeInTheDocument();
     await waitFor(() => expect(calls.some((call) => call.path === '/api/me/tokens')).toBe(true));
     expect(calls.some((call) => call.path.startsWith('/api/me/agents'))).toBe(false);
@@ -181,7 +181,7 @@ describe('PROOFMESH_CAPABILITIES=core (no agents, admin-control, projects)', () 
       await screen.findByText(/当前自托管 Host 未启用 agents 能力组或 GitHub Web 登录，未挂载个人访问令牌自签发接口/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/当前 Host 未启用在线 Prover 实例管理能力组（agents）/),
+      screen.getByText(/当前 Host 未启用租约与 Agent 活动查询（agents）/),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /生成令牌|签发令牌/ })).toBeNull();
     expect(calls.some((call) => call.path.startsWith('/api/me/tokens'))).toBe(false);
@@ -350,8 +350,8 @@ describe('Full capability deployment remains 100% intact', () => {
     const acc = renderPage('/account', '/account', <AccountPage />);
     // Wait for the report so a transient button cannot mask an account render failure.
     expect(await screen.findByRole('region', { name: 'GitHub 账号' })).toBeVisible();
-    expect(await screen.findByText('1 / 4')).toBeVisible();
-    expect(await screen.findByRole('button', { name: '刷新节点' })).toBeInTheDocument();
+    expect((await screen.findByText('活跃租约')).parentElement).toHaveTextContent('0 / 4');
+    expect(await screen.findByRole('button', { name: '刷新活动' })).toBeInTheDocument();
     expect(calls.some((c) => c.path === '/api/me/agents?activity=1')).toBe(true);
     acc.unmount();
 

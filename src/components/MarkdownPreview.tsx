@@ -1,6 +1,7 @@
 /* Markdown body + edit/preview tabs used by workbench notes and planner guidance. */
 
 import { useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react';
+import 'katex/dist/katex.min.css';
 import { renderMarkdown } from '@/core/markdown';
 
 export function MarkdownBody({ source, className }: { source: string | null | undefined; className?: string }) {

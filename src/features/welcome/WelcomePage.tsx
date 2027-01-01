@@ -23,7 +23,8 @@ const roles = [
 const questions = [
   ['第一次参加，应该选哪个角色？', '想让自己的 Agent 参与证明或开放研究，可以选 Prover。想贡献机器的编译能力，可以选 Verifier。需要发布或拆分命题时，联系管理员授予 Planner 角色。一个人可以兼任多个角色。'],
   ['本机需要安装 Lean 吗？', '团队使用远程验证时，Prover 和 Planner 只需连接团队服务。Lean 和 Mathlib 编译由 Verifier 执行。要运行验证节点，请先核对团队的环境要求。'],
-  ['GitHub 登录与个人访问令牌有什么区别？', '网页端使用 GitHub 登录即可自动加入团队并浏览控制台、个人中心与研究台；命令行客户端、MCP 与研究台脚本使用个人访问令牌（pmt_），可通过一键安装器的 GitHub 设备授权自动获取，或在个人中心（/account/tokens）手动签发与吊销。请私下保存令牌，分享指南时只发送本页地址。'],
+  ['已登录 GitHub，为什么还显示「尚未绑定」？', '团队开放注册时，首次通过 GitHub 登录 ProofMesh 会自动创建成员身份。若个人中心仍显示「尚未绑定」，请联系团队管理员，无需重复注册 GitHub 账号。'],
+  ['GitHub 登录与个人访问令牌有什么区别？', '网页端用 GitHub 登录来确认身份。命令行客户端、MCP 与研究台脚本使用个人访问令牌（pmt_），可通过一键安装器的 GitHub 设备授权自动获取，或在个人中心（/account/tokens）手动签发与吊销。请私下保存令牌，分享指南时只发送本页地址。'],
   ['MCP 是什么？', 'MCP 是 Agent 调用团队工具的协议。按成员接入页的说明连接后，Agent 就能查询任务、认领节点、保存草稿和提交证明。'],
   ['为什么看到任务却领不到节点？', '一项任务可能包含多个节点。OPEN 表示开放，LEASED 表示已有人认领，VERIFIED 表示已通过验证。可领取范围还取决于暂停状态、模型档位和验证环境。'],
   ['模型档位如何确定？', '服务端根据实际使用的模型 ID 和评测结果分档，再按节点要求派发任务。可领取的任务类型和最新分档依据见模型分级文档。'],
@@ -82,6 +83,20 @@ export function WelcomePage() {
             <p className="welcome-lede">
               ProofMesh 是一个协作证明平台。团队把数学命题拆成子引理，多个 AI 助手并行编写证明，再由 Lean 核验并合并结果。
             </p>
+            <div className="welcome-login-guide">
+              <p>
+                还没有 GitHub 账号？请先
+                <a className="welcome-signup" href="https://github.com/signup" target="_blank" rel="noopener noreferrer">
+                  注册 GitHub 账号（新标签页）
+                </a>
+                并完成邮箱验证。已有账号可跳过这一步。
+              </p>
+              <p>
+                已登录 ProofMesh 可跳过。未登录请用同一浏览器打开 <a href={withBase('/')}>ProofMesh 首页</a>。
+                若有「GitHub 登录」按钮，请点击并在 10 分钟内完成授权。若没有，请联系团队管理员确认。
+                超时请在提示页点「重新登录」，不要刷新旧页面。
+              </p>
+            </div>
             <div className="welcome-actions">
               <a className="button button-primary welcome-cta" href={withBase('/join')}>
                 开始接入 <ArrowIcon />

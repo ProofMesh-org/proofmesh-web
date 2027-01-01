@@ -83,6 +83,20 @@
   font-size: var(--fs-sm);
 }
 
+.welcome-banner-text:has(.welcome-signup) {
+  font-size: var(--fs-sm);
+  line-height: 1.75;
+  text-align: start;
+}
+
+.welcome-signup,
+.welcome-login-guide a {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
 .welcome-banner-link {
   display: inline-flex;
   align-items: center;
@@ -230,6 +244,17 @@
   color: var(--muted);
   font-size: clamp(16px, 1.5vw, 19px);
   line-height: 1.8;
+}
+
+.welcome-login-guide {
+  max-width: 36rem;
+  margin-top: 16px;
+  padding-left: 14px;
+  border-left: 3px solid var(--accent);
+}
+
+.welcome-login-guide p + p {
+  margin-top: 8px;
 }
 
 .welcome-actions {
@@ -899,9 +924,11 @@
     padding: 0 18px 24px;
   }
 
+  /* Keep both controls below the copy when the sign-up link wraps. */
   .welcome-banner {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: flex-start;
-    flex-wrap: wrap;
     gap: 9px 11px;
     width: calc(100% - 28px);
     margin-top: 4px;
@@ -921,8 +948,7 @@
   }
 
   .welcome-banner-copy {
-    flex-basis: 200px;
-    padding-right: 22px;
+    grid-column: 2 / -1;
   }
 
   .welcome-banner-title {
@@ -934,15 +960,10 @@
   }
 
   .welcome-banner-link {
-    margin-left: 49px;
+    grid-column: 2;
+    justify-self: start;
     padding: 7px 12px;
     font-size: var(--fs-xs);
-  }
-
-  .welcome-banner-close {
-    position: absolute;
-    top: 8px;
-    right: 7px;
   }
 }
 
@@ -1016,18 +1037,5 @@
     gap: 8px 10px;
     width: 100%;
     margin-top: 18px;
-  }
-
-  .hero > .welcome-banner .welcome-banner-copy {
-    flex-basis: 180px;
-    padding-right: 0;
-  }
-
-  .hero > .welcome-banner .welcome-banner-link {
-    margin-left: 0;
-  }
-
-  .hero > .welcome-banner .welcome-banner-close {
-    position: static;
   }
 }

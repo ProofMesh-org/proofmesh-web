@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
+import { reads } from '../src/api/endpoints';
 import { writeStoredToken } from '../src/core/session';
 import { verificationLabel } from '../src/features/research/verification';
 import { mockHost, type Route } from './helpers';
@@ -86,5 +87,54 @@ describe('ProjectsPage v4 entry', () => {
     expect(verificationLabel('verified')).toBe('可信验证通过');
     expect(verificationLabel('')).toBe('验证状态未知');
     expect(verificationLabel('custom_status')).toBe('custom_status');
+  });
+
+  it('starts work detail and project summary fetches in parallel without waiting on project metadata', async () => {
+    let releaseProject!: (value: unknown) => void;
+    const projectGate = new Promise<unknown>((resolve) => {
+      releaseProject = resolve;
+    });
+    const spy = vi.spyOn(reads, 'memberProject').mockImplementation(() => projectGate);
+    const { calls } = mockHost({
+      'GET /api/web/bootstrap': {
+        body: { github_enabled: false, project_api: 'v4', capabilities: ['projects'] },
+      },
+      'GET /api/site-notices': { body: { notices: [] } },
+      'GET /api/v4/projects/sample/work/w1': {
+        body: {
+          project_id: 'sample',
+          work_id: 'w1',
+          bench_id: 'b1',
+          manifest_version: 'v1',
+          kind: 'analysis',
+          title: 'Parallel Work Item',
+          status: 'OPEN',
+          enabled: true,
+          work_version: 1,
+          lease_epoch: 0,
+          verification_status: 'verified',
+          holder_id: null,
+          expires_at: null,
+          delivery_id: null,
+          spec: {},
+          sources: [],
+          events: [],
+        },
+      },
+    });
+    renderProjects('/projects/sample/work/w1');
+    expect(await screen.findByText('Parallel Work Item')).toBeVisible();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(calls.some((c) => c.path === '/api/v4/projects/sample/work/w1')).toBe(true);
+    await act(async () => {
+      releaseProject({
+        project_id: 'sample',
+        title: 'Synthetic Project',
+        owner_id: 'ada',
+        visibility: 'public',
+        benches: [],
+      });
+    });
+    expect(await screen.findByText('Synthetic Project')).toBeVisible();
   });
 });

@@ -1,25 +1,27 @@
 /* Tab 5: GitHub 团队 (github)
  *
  * Reads the GitHub report from `GET /api/admin/overview` (`.github`) and mutates
- * exclusively via `POST /api/admin/github` (`roles` / `remove`, with server-side
- * `expected_roles` optimistic concurrency & last-admin 409 protection).
+ * roles via `POST /api/admin/github` (with server-side `expected_roles` optimistic
+ * concurrency & last-admin 409 protection). Quota writes are separate from roles.
  * - Searchable bound team members list (by member_id / login) with role adjustment Modal & disable/restore.
  * - Legacy credential status (token_hint only; never exposes token secrets) & audit log.
  */
 
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useDeferredValue, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
+import { hasPlannerFlowAdmin } from '@/api/config';
 import { commands, reads } from '@/api/endpoints';
 import type { AdminOverview, GithubBinding, GithubReport } from '@/api/types';
 import { Badge, DataTable, Modal, Pager, useConfirm, useToast, type DataColumn } from '@/components/ui';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
-import { formatTimestamp, parseRoles } from './utils';
+import { formatTimestamp, MAX_PLANNER_QUOTA, parseRoles, PLANNER_DEFAULT_KEY, validPlannerQuota } from './utils';
 
 type LegacyRow = GithubReport['legacy'][number];
 type AuditRow = GithubReport['audit'][number];
 
-const PRIMARY_ROLES = ['prover', 'planner', 'admin'];
+// A Planner also has Prover rights. Never infer the lower role from array order.
+const PRIMARY_ROLES = ['admin', 'planner', 'prover'];
 const VERIFIER_ROLES = ['verifier', 'draft_verifier', 'trusted_verifier'];
 const LAST_ADMIN_MESSAGE = '这是最后一位管理员，停用后管理台将无人可用';
 /** Rust Host `POST /api/admin/github` (`action="search"`) currently fixes `LIMIT 20` on the server. */
@@ -56,13 +58,16 @@ export interface GithubTabProps {
 }
 
 export function GithubTab({ overview, overviewError, onRefreshOverview }: GithubTabProps) {
-  const { client, bootstrap } = useSession();
+  const { client, bootstrap, authEpoch } = useSession();
   const confirm = useConfirm();
   const toast = useToast();
 
   const [search, setSearch] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [quotaTarget, setQuotaTarget] = useState<{ member: GithubBinding; epoch: number } | null>(null);
+  const plannerFlow = hasPlannerFlowAdmin(bootstrap);
+  const editingQuota = plannerFlow && quotaTarget?.epoch === authEpoch ? quotaTarget.member : null;
 
   /* Role adjustment modal state */
   const [editingMember, setEditingMember] = useState<GithubBinding | null>(null);
@@ -78,35 +83,51 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
   const audit = report?.audit ?? [];
 
   const needle = search.trim().toLowerCase();
+  const deferredSearch = useDeferredValue(search);
 
   // Smaller teams already fit in the overview. Only query the server at its cap.
   const remote = members.length >= 1000 && report?.member_search === true;
+  const localNeedle = (!remote && members.length >= 250 ? deferredSearch : search)
+    .trim()
+    .toLowerCase();
   const [page, setPage] = useState(1);
   const results = useQuery({
     key: remote ? JSON.stringify([needle, page]) : null,
     fetcher: (signal) =>
       reads.githubMembers(client, needle, (page - 1) * REMOTE_GITHUB_PAGE_SIZE, undefined, signal),
   });
-  const adminCount = results.data?.admin_count ?? countActiveAdmins(members);
+  const localAdminCount = useMemo(() => countActiveAdmins(members), [members]);
+  const adminCount = results.data?.admin_count ?? localAdminCount;
+  const searchableMembers = useMemo(
+    () =>
+      members.map((m) => ({
+        member: m,
+        searchText: `${m.member_id.toLowerCase()}\n@${m.login.toLowerCase()}\n#${m.github_id}`,
+      })),
+    [members],
+  );
   const filteredMembers = useMemo(() => {
     if (remote) return results.data?.members ?? [];
-    if (!needle) return members;
-    return members.filter(
-      (m) =>
-        m.member_id.toLowerCase().includes(needle) ||
-        ('@' + m.login.toLowerCase()).includes(needle) ||
-        ('#' + m.github_id).includes(needle),
-    );
-  }, [members, needle, remote, results.data]);
+    if (!localNeedle) return members;
+    return searchableMembers
+      .filter((item) => item.searchText.includes(localNeedle))
+      .map((item) => item.member);
+  }, [members, searchableMembers, localNeedle, remote, results.data]);
 
+  const searchableLegacy = useMemo(
+    () =>
+      legacy.map((row) => ({
+        row,
+        searchText: `${(row.member_id ?? '').toLowerCase()}\n${row.source.toLowerCase()}`,
+      })),
+    [legacy],
+  );
   const filteredLegacy = useMemo(() => {
-    if (!needle) return legacy;
-    return legacy.filter(
-      (row) =>
-        (row.member_id ?? '').toLowerCase().includes(needle) ||
-        row.source.toLowerCase().includes(needle),
-    );
-  }, [legacy, needle]);
+    if (!localNeedle) return legacy;
+    return searchableLegacy
+      .filter((item) => item.searchText.includes(localNeedle))
+      .map((item) => item.row);
+  }, [legacy, searchableLegacy, localNeedle]);
 
   const bindingsByMember = useMemo(
     () => new Map(members.map((member) => [member.member_id, member])),
@@ -119,7 +140,7 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
   };
 
   const originalRoles = parseRoles(editingMember?.roles);
-  const originalPrimary = originalRoles.find((role) => PRIMARY_ROLES.includes(role)) ?? '';
+  const originalPrimary = PRIMARY_ROLES.find((role) => originalRoles.includes(role)) ?? '';
   const originalVerifier = originalRoles.find((role) => VERIFIER_ROLES.includes(role)) ?? '';
   const unchanged = primaryRole === originalPrimary && verifierRole === originalVerifier;
   const nextSelectedRoles = [primaryRole, verifierRole].filter(Boolean);
@@ -127,7 +148,7 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
   const openRoleModal = (member: GithubBinding) => {
     const roles = parseRoles(member.roles);
     setEditingMember(member);
-    setPrimaryRole(roles.find((r) => PRIMARY_ROLES.includes(r)) ?? '');
+    setPrimaryRole(PRIMARY_ROLES.find((role) => roles.includes(role)) ?? '');
     setVerifierRole(roles.find((r) => VERIFIER_ROLES.includes(r)) ?? '');
     setRoleError('');
   };
@@ -427,6 +448,17 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
             >
               {deactivated ? '恢复成员' : '调整角色'}
             </button>
+            {plannerFlow && !deactivated && row.hourly_task_limit !== undefined ? (
+              <button
+                type="button"
+                className="button button-small button-quiet"
+                disabled={busyKey !== null}
+                aria-label={`调整 ${row.member_id} 的建题配额`}
+                onClick={() => setQuotaTarget({ member: row, epoch: authEpoch })}
+              >
+                建题配额 · {row.hourly_task_limit === null ? '全局默认' : `${row.hourly_task_limit}/小时`}
+              </button>
+            ) : null}
             <button
               type="button"
               className="button button-small button-danger"
@@ -647,6 +679,19 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
         )}
       </details>
 
+      {editingQuota ? (
+        <MemberQuotaDialog
+          member={editingQuota}
+          globalLimit={overview.config?.controls?.find((setting) => setting.key === PLANNER_DEFAULT_KEY)?.value}
+          changed={!filteredMembers.some((member) =>
+            member.github_id === editingQuota.github_id && member.member_id === editingQuota.member_id &&
+            member.profile_version === editingQuota.profile_version &&
+            member.hourly_task_limit === editingQuota.hourly_task_limit)}
+          onClose={() => setQuotaTarget(null)}
+          onSaved={refreshAll}
+        />
+      ) : null}
+
       {/* Role adjustment Modal */}
       <Modal
         open={Boolean(editingMember)}
@@ -723,5 +768,75 @@ export function GithubTab({ overview, overviewError, onRefreshOverview }: Github
         ) : null}
       </Modal>
     </div>
+  );
+}
+
+function MemberQuotaDialog({ member, globalLimit, changed, onClose, onSaved }: {
+  member: GithubBinding;
+  globalLimit: unknown;
+  changed: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { client } = useSession();
+  const toast = useToast();
+  const [conflict, setConflict] = useState(false);
+  const [draft, setDraft] = useState(String(member.hourly_task_limit ?? ''));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const save = async (limit: number | null) => {
+    if (busy || changed || conflict || limit === member.hourly_task_limit) return;
+    setBusy(true);
+    setError('');
+    try {
+      await commands.setPlannerQuota(client, member.member_id, limit, member.profile_version);
+      client.clearReadCache();
+      toast.show(`已更新 ${member.member_id} 的建题配额`, { tone: 'success' });
+      onSaved();
+      onClose();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setConflict(true);
+        client.clearReadCache();
+        onSaved();
+      }
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open title={`建题配额 · ${member.member_id}`} size="sm" onClose={() => { if (!busy) onClose(); }}>
+      <form className="stack" onSubmit={(event) => {
+        event.preventDefault();
+        if (validPlannerQuota(draft)) void save(Number(draft));
+      }}>
+        <p className="hint">
+          全局默认{typeof globalLimit === 'number' ? `每小时 ${globalLimit} 题` : '请查看公告与设置'}。
+          0 表示禁止建题。修改配额不会授予 Planner 角色，管理员不受配额限制。
+        </p>
+        <label className="field">
+          <span className="field-label">每小时建题上限</span>
+          <input className="input" type="number" min={0} max={MAX_PLANNER_QUOTA} step={1} required
+            placeholder="跟随全局默认" disabled={busy || changed || conflict} value={draft}
+            onChange={(event) => setDraft(event.target.value)} />
+        </label>
+        {changed || conflict ? (
+          <p className="field-error" role="alert">成员或配额已更新，请关闭后重新打开。{error}</p>
+        ) : error ? <p className="field-error" role="alert">{error}</p> : null}
+        <div className="cluster">
+          <button className="button button-small button-primary" type="submit"
+            disabled={busy || changed || conflict || !validPlannerQuota(draft) || Number(draft) === member.hourly_task_limit}>
+            保存配额
+          </button>
+          <button className="button button-small button-quiet" type="button"
+            disabled={busy || changed || conflict || member.hourly_task_limit === null} onClick={() => void save(null)}>
+            恢复全局默认
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }

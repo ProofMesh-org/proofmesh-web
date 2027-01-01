@@ -4,10 +4,10 @@
  * v2 avocado minimalist aesthetic with shared UI primitives.
  */
 
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { hasMcpCapability, hasVerifierPool } from '@/api/config';
+import { hasMcpCapability, hasPlannerFlow, hasVerifierPool } from '@/api/config';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, mcpToolResult, NOTE_PAGE_SIZE, reads } from '@/api/endpoints';
 import type { ProposalRow, TaskDetail, TaskListItem, TaskNote } from '@/api/types';
@@ -26,11 +26,13 @@ import { TaskDirectory } from '@/features/workbench/TaskDirectory';
 import { useWorkbenchReads } from '@/features/workbench/useWorkbenchReads';
 import {
   canManageTask,
+  capSelectOptions,
   taskNodeCounts,
   taskProgress,
   taskStatusMeta,
   stripUntrustedDelimiter,
   unwrapNotesEnvelope,
+  useCappedSelectFilter,
 } from '@/features/workbench/utils';
 import '@/styles/workbench.css';
 
@@ -105,7 +107,15 @@ export function WorkbenchPage() {
     session.bootstrapReady && session.canOpenWorkbench && session.rolesReady && !verifierOnly;
   const canVerifyDraft = showDraft && hasMcp && session.connected && session.rolesReady && !verifierOnly;
 
-  const [createOpen, setCreateOpen] = useState(false);
+  // A health poll may suspend creation for the same member. Keep their
+  // unsent draft mounted, but never transfer it to a different session.
+  const createIdentity = JSON.stringify([session.authEpoch, session.memberId]);
+  const [createOwner, setCreateOwner] = useState<string | null>(null);
+  const [catalogRevision, bumpCatalogRevision] = useReducer((revision: number) => revision + 1, 0);
+  useEffect(() => {
+    setCreateOwner(owner => owner === createIdentity ? owner : null);
+  }, [createIdentity]);
+  const [guideKey, setGuideKey] = useState<string | null>(null);
   const editorKey = JSON.stringify([taskId, session.memberId, session.authEpoch]);
   const [visitedTabs, setVisitedTabs] = useState<Set<WorkbenchTabId>>(() => new Set());
   const selectTab = useCallback((tab: WorkbenchTabId, replace = false) => {
@@ -120,6 +130,7 @@ export function WorkbenchPage() {
   const activeTab = hiddenTab ? 'tree' : selectedTab;
   useEffect(() => {
     setVisitedTabs(new Set());
+    setGuideKey((key) => key === editorKey ? key : null);
   }, [editorKey]);
 
   useEffect(() => {
@@ -130,9 +141,26 @@ export function WorkbenchPage() {
 
   const needsNodes = activeTab === 'notes' || activeTab === 'proposals' || activeTab === 'draft';
   const {
-    tasksQuery, taskQuery, waitingForNodes, nodeListError, showDirectory, openSwitcher, treeRevision, refreshOverview, observeNodeDetail,
+    tasksQuery, switcherQuery, switcherChoices, taskQuery, waitingForNodes, nodeListError,
+    pagedCatalog, disablePagedCatalog, showDirectory, openSwitcher, treeRevision, refreshOverview, observeNodeDetail,
   } = useWorkbenchReads(taskId, canLoadWorkbench, needsNodes);
   const tasks: TaskListItem[] = tasksQuery.data ?? [];
+  const {
+    isLarge: isLargeSwitcher,
+    filter: switcherFilter,
+    setFilter: setSwitcherFilter,
+    effectiveQuery: effectiveSwitcherQuery,
+  } = useCappedSelectFilter(switcherChoices.length);
+  const cappedSwitcher = useMemo(
+    () =>
+      capSelectOptions(switcherChoices, {
+        query: effectiveSwitcherQuery,
+        selectedKey: taskId,
+        keyOf: (item) => item.task_id,
+        textOf: (item) => `${item.module_name} ${item.task_id}`,
+      }),
+    [switcherChoices, effectiveSwitcherQuery, taskId],
+  );
   const task = taskQuery.data?.task_id === taskId ? taskQuery.data : null;
   // Anchor the Host clock when the task arrives, even if the draft tab opens much later.
   const serverTime = task?.server_time;
@@ -266,7 +294,7 @@ export function WorkbenchPage() {
 
   const refreshAll = () => {
     taskQuery.refresh();
-    if (showDirectory) tasksQuery.refresh();
+    if (showDirectory) switcherQuery.refresh();
     if (activeTab === 'notes') notesQuery.refresh();
     if (activeTab === 'proposals') proposalsQuery.refresh();
   };
@@ -337,8 +365,11 @@ export function WorkbenchPage() {
           loading={tasksQuery.loading}
           error={tasksQuery.error}
           canCreate={canCreateTask}
+          pagedCatalog={pagedCatalog}
+          catalogRevision={catalogRevision}
+          onCatalogUnsupported={disablePagedCatalog}
           onRefresh={tasksQuery.refresh}
-          onOpenCreate={() => setCreateOpen(true)}
+          onOpenCreate={() => setCreateOwner(createIdentity)}
         />
       ) : (
         <div className="stack">
@@ -350,31 +381,44 @@ export function WorkbenchPage() {
               </button>
               {!showDirectory ? (
                 <button type="button" className="button button-small button-quiet" onClick={openSwitcher}>快速切换任务</button>
-              ) : tasksQuery.error && !tasks.length ? (
-                <button type="button" className="button button-small" onClick={tasksQuery.refresh}>重试读取目录</button>
-              ) : tasksQuery.loading && !tasks.length ? (
+              ) : switcherQuery.error && !switcherChoices.length ? (
+                <button type="button" className="button button-small" onClick={switcherQuery.refresh}>重试读取目录</button>
+              ) : switcherQuery.loading && !switcherChoices.length ? (
                 <span className="hint" role="status">正在读取目录…</span>
-              ) : tasks.length > 0 ? (
-                <label className="wb-switcher">
-                  <span className="sr-only">快速切换任务</span>
-                  <select
-                    className="select select-small"
-                    aria-label="快速切换任务"
-                    value={tasks.some((item) => item.task_id === taskId) ? taskId : ''}
-                    onChange={(event) => {
-                      if (event.target.value) openTask(event.target.value);
-                    }}
-                  >
-                    {!tasks.some((item) => item.task_id === taskId) ? (
-                      <option value="">{taskId}</option>
-                    ) : null}
-                    {tasks.map((item) => (
-                      <option key={item.task_id} value={item.task_id}>
-                        {item.module_name} · {item.task_id}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              ) : switcherChoices.length > 0 ? (
+                <div className="cluster" style={{ gap: 6 }}>
+                  {isLargeSwitcher ? (
+                    <input
+                      type="search"
+                      className="input select-small"
+                      aria-label="筛选切换任务"
+                      placeholder={`筛选任务（共 ${formatInteger(switcherChoices.length)} 个）…`}
+                      value={switcherFilter}
+                      onChange={(event) => setSwitcherFilter(event.target.value)}
+                      style={{ width: 200 }}
+                    />
+                  ) : null}
+                  <label className="wb-switcher">
+                    <span className="sr-only">快速切换任务</span>
+                    <select
+                      className="select select-small"
+                      aria-label="快速切换任务"
+                      value={cappedSwitcher.visible.some((item) => item.task_id === taskId) ? taskId : ''}
+                      onChange={(event) => {
+                        if (event.target.value) openTask(event.target.value);
+                      }}
+                    >
+                      {!cappedSwitcher.visible.some((item) => item.task_id === taskId) ? (
+                        <option value="">{taskId}</option>
+                      ) : null}
+                      {cappedSwitcher.visible.map((item) => (
+                        <option key={item.task_id} value={item.task_id}>
+                          {item.module_name} · {item.task_id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
               ) : null}
             </div>
 
@@ -391,7 +435,7 @@ export function WorkbenchPage() {
                 <button
                   type="button"
                   className="button button-small button-primary"
-                  onClick={() => setCreateOpen(true)}
+                  onClick={() => setCreateOwner(createIdentity)}
                 >
                   创建任务
                 </button>
@@ -399,6 +443,9 @@ export function WorkbenchPage() {
             </div>
           </div>
 
+          {guideKey === editorKey && canCreateTask && hasPlannerFlow(session.bootstrap) && (
+            <FirstSplitGuide taskId={taskId} onDismiss={() => setGuideKey(null)} />
+          )}
           {taskQuery.error && task ? (
             <p className="notice" role="alert">
               任务刷新失败，仍显示最近成功的数据：{errorMessage(taskQuery.error)}
@@ -525,14 +572,31 @@ export function WorkbenchPage() {
       )}
 
       <CreateTaskModal
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        key={createIdentity}
+        open={createOwner === createIdentity}
+        onClose={() => setCreateOwner(null)}
         onCreated={(created) => {
+          setGuideKey(JSON.stringify([created.task_id, session.memberId, session.authEpoch]));
+          bumpCatalogRevision();
           tasksQuery.refresh();
           openTask(created.task_id);
         }}
       />
     </div>
+  );
+}
+
+function FirstSplitGuide({ taskId, onDismiss }: { taskId: string; onDismiss: () => void }) {
+  const prompt = `请通过 proofmesh-planner 调用 inspect_task 读取任务 ${JSON.stringify(taskId)} 的根命题和依赖。先判断能否直接证明。需要协作时，提出首轮拆题方案，说明各引理的用途和依赖，等我确认后再调用 decompose_node。`;
+  return (
+    <section className="card stack wb-first-split" aria-label="首轮拆题引导">
+      <div className="cluster">
+        <strong>让已连接 proofmesh-planner 的 AI 助手规划首轮拆题</strong>
+        <CopyButton text={prompt} label="首轮拆题提示词" />
+        <button type="button" className="button button-small button-quiet" onClick={onDismiss}>收起引导</button>
+      </div>
+      <p className="hint">{prompt}</p>
+    </section>
   );
 }
 
@@ -558,6 +622,9 @@ function WorkbenchPanel({ waiting, error, retry, children }: {
 }
 
 function TaskHeroCard({ task }: { task: TaskDetail & { tree?: TreeOverview } }) {
+  const staged = task.tree
+    ? task.tree.counts.STAGED
+    : task.nodes?.filter(node => node.status === 'STAGED').length;
   const verifying = task.tree
     ? task.tree.counts.VERIFYING
     : typeof task.verifying_nodes === 'number'
@@ -596,6 +663,8 @@ function TaskHeroCard({ task }: { task: TaskDetail & { tree?: TreeOverview } }) 
             <div className="wb-task-metrics">
               <span>待认领 {formatInteger(counts.open)}</span>
               <span>证明中 {formatInteger(counts.leased)}</span>
+              {staged !== undefined && Number.isSafeInteger(staged) && staged > 0 &&
+                <span>等待首证 {formatInteger(staged)}</span>}
               {verifying !== undefined && Number.isSafeInteger(verifying) && verifying >= 0 &&
                 <span>核验中 {formatInteger(verifying)}</span>}
               <span>待重规划 {formatInteger(counts.needsReplan)}</span>

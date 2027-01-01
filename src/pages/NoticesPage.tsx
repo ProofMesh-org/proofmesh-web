@@ -6,7 +6,7 @@
  * out of the feed.
  */
 
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
 import { formatDateTime } from '@/core/format';
@@ -24,8 +24,11 @@ import {
 export function NoticesPage() {
   const { notices, loading, error, refresh } = useSiteNoticesFeed();
   const noticeState = useNoticeState();
-  const ordered = sortNoticesByTime(notices);
-  const unreadCount = ordered.filter((notice) => !noticeIsRead(notice, noticeState)).length;
+  const ordered = useMemo(() => sortNoticesByTime(notices), [notices]);
+  const unreadCount = useMemo(
+    () => ordered.filter((notice) => !noticeIsRead(notice, noticeState)).length,
+    [ordered, noticeState],
+  );
 
   useEffect(() => {
     document.title = '站点公告 · ProofMesh';

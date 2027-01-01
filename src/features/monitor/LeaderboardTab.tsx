@@ -6,11 +6,11 @@
  *     raw `worker_id`, or unauthenticated `node_id` from verifications)
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { paths, reads } from '@/api/endpoints';
-import type { LiveEfficiencyRow, LiveProverState, LiveSnapshot } from '@/api/live';
+import type { LiveCompletion, LiveEfficiencyRow, LiveProverState, LiveSnapshot, LiveVerificationRun } from '@/api/live';
 import type { CreditMember, Leaderboard } from '@/api/types';
 import { Badge, DataTable, type DataColumn } from '@/components/ui';
 import { StatusId } from '@/components/StatusId';
@@ -27,13 +27,223 @@ interface RankedMember extends CreditMember {
   proverState?: LiveProverState;
 }
 
+const EMPTY_EFFICIENCY_ROWS: LiveEfficiencyRow[] = [];
+const EMPTY_COMPLETIONS: LiveCompletion[] = [];
+const EMPTY_VERIFICATIONS: LiveVerificationRun[] = [];
+
+const MODEL_EFFICIENCY_COLUMNS: Array<DataColumn<LiveEfficiencyRow>> = [
+  {
+    key: 'model',
+    header: '模型',
+    mono: true,
+    sortValue: (row) => row.model_id ?? '',
+    render: (row) => row.model_id || '—',
+  },
+  {
+    key: 'tier',
+    header: '档位',
+    sortValue: (row) => row.model_tier ?? '',
+    render: (row) => (row.model_tier ? <Badge tone={tierTone(row.model_tier)}>{row.model_tier}</Badge> : '—'),
+  },
+  {
+    key: 'leaves',
+    header: '已验证叶子',
+    align: 'right',
+    mono: true,
+    sortValue: (row) => row.verified_leaves ?? -1,
+    render: (row) => formatInteger(row.verified_leaves),
+  },
+  {
+    key: 'decomps',
+    header: '采纳拆分',
+    align: 'right',
+    mono: true,
+    hideOnMobile: true,
+    sortValue: (row) => row.accepted_decompositions ?? -1,
+    render: (row) => formatInteger(row.accepted_decompositions),
+  },
+  {
+    key: 'research',
+    header: '探索记录',
+    align: 'right',
+    mono: true,
+    hideOnMobile: true,
+    sortValue: (row) => row.research_events ?? -1,
+    render: (row) => formatInteger(row.research_events),
+  },
+  {
+    key: 'tokens',
+    header: '自报 Token',
+    align: 'right',
+    mono: true,
+    sortValue: (row) => row.self_reported_tokens ?? -1,
+    render: (row) => formatCompact(row.self_reported_tokens),
+  },
+];
+
+const HARNESS_EFFICIENCY_COLUMNS: Array<DataColumn<LiveEfficiencyRow>> = [
+  {
+    key: 'harness',
+    header: '客户端 / Harness',
+    mono: true,
+    sortValue: (row) => row.harness ?? '',
+    render: (row) => row.harness || '—',
+  },
+  {
+    key: 'leaves',
+    header: '已验证叶子',
+    align: 'right',
+    mono: true,
+    sortValue: (row) => row.verified_leaves ?? -1,
+    render: (row) => formatInteger(row.verified_leaves),
+  },
+  {
+    key: 'decomps',
+    header: '采纳拆分',
+    align: 'right',
+    mono: true,
+    hideOnMobile: true,
+    sortValue: (row) => row.accepted_decompositions ?? -1,
+    render: (row) => formatInteger(row.accepted_decompositions),
+  },
+  {
+    key: 'minutes',
+    header: '活跃分钟',
+    align: 'right',
+    mono: true,
+    hideOnMobile: true,
+    sortValue: (row) => row.active_minutes ?? -1,
+    render: (row) => formatInteger(row.active_minutes),
+  },
+  {
+    key: 'tokens',
+    header: '自报 Token',
+    align: 'right',
+    mono: true,
+    sortValue: (row) => row.self_reported_tokens ?? -1,
+    render: (row) => formatCompact(row.self_reported_tokens),
+  },
+];
+
+const SnapshotEfficiencyAndActivity = memo(function SnapshotEfficiencyAndActivity({
+  modelRows,
+  harnessRows,
+  completions,
+  verifications,
+}: {
+  modelRows: LiveEfficiencyRow[];
+  harnessRows: LiveEfficiencyRow[];
+  completions: LiveCompletion[];
+  verifications: LiveVerificationRun[];
+}) {
+  return (
+    <>
+      {/* 3. Model & Harness efficiency */}
+      <section className="card" aria-labelledby="model-efficiency-heading">
+        <div className="section-head">
+          <h2 id="model-efficiency-heading">模型效率榜</h2>
+          <span className="card-meta">{formatInteger(modelRows.length)} 个模型</span>
+        </div>
+        <DataTable
+          rows={modelRows}
+          columns={MODEL_EFFICIENCY_COLUMNS}
+          rowKey={(row) => row.model_id ?? `model-${row.verified_leaves ?? 0}`}
+          label="模型效率榜"
+          pageSize={10}
+          empty="暂无模型效率统计"
+        />
+      </section>
+
+      <section className="card" aria-labelledby="harness-efficiency-heading">
+        <div className="section-head">
+          <h2 id="harness-efficiency-heading">客户端 / Harness 效率榜</h2>
+          <span className="card-meta">{formatInteger(harnessRows.length)} 种客户端</span>
+        </div>
+        <DataTable
+          rows={harnessRows}
+          columns={HARNESS_EFFICIENCY_COLUMNS}
+          rowKey={(row) => row.harness ?? `harness-${row.verified_leaves ?? 0}`}
+          label="客户端效率榜"
+          pageSize={10}
+          empty="暂无客户端效率统计"
+        />
+      </section>
+
+      {/* 4. Recent activity (strictly aggregate/non-identifying) */}
+      <div className="split">
+        <section className="card" aria-labelledby="recent-completions-heading">
+          <div className="section-head">
+            <h2 id="recent-completions-heading">近期成果动态</h2>
+            <span className="card-meta">{formatInteger(completions.length)} 条</span>
+          </div>
+          {completions.length ? (
+            <ul className="activity-list">
+              {completions.map((item, index) => (
+                <li key={`${item.task_id ?? 'c'}-${item.ended_at ?? index}-${index}`} className="activity-item">
+                  <div className="activity-main">
+                    <Badge tone={item.outcome === 'VERIFIED' ? 'flesh' : 'skin'}>
+                      {item.outcome === 'VERIFIED' ? '已验证' : item.outcome === 'DECOMPOSED' ? '已拆分' : item.outcome || '已完成'}
+                    </Badge>
+                    {item.task_id ? <span className="mono-text">{item.task_id}</span> : null}
+                    {item.model_id ? <span className="muted">{item.model_id}</span> : null}
+                  </div>
+                  <div className="activity-meta">
+                    {item.harness ? <span>{item.harness}</span> : null}
+                    {typeof item.reported_total_tokens === 'number' ? (
+                      <span>{formatCompact(item.reported_total_tokens)} tok</span>
+                    ) : null}
+                    {typeof item.ended_at === 'number' ? <span>{formatClock(item.ended_at)}</span> : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">暂无近期成果记录</p>
+          )}
+        </section>
+
+        <section className="card" aria-labelledby="recent-verifications-heading">
+          <div className="section-head">
+            <h2 id="recent-verifications-heading">近期验证记录</h2>
+            <span className="card-meta">{formatInteger(verifications.length)} 条</span>
+          </div>
+          {verifications.length ? (
+            <ul className="activity-list">
+              {verifications.map((run, index) => (
+                <li key={`${run.run_id ?? 'v'}-${index}`} className="activity-item">
+                  <div className="activity-main">
+                    <Badge tone={run.ok ? 'flesh' : 'pit'}>{run.ok ? '通过' : '失败'}</Badge>
+                    {run.tier ? <Badge tone="muted">{run.tier}</Badge> : null}
+                    {run.task_id ? <span className="mono-text">{run.task_id}</span> : null}
+                  </div>
+                  <div className="activity-meta">
+                    {run.backend ? <span>{run.backend}</span> : null}
+                    <span>{formatMillis(run.duration_ms)}</span>
+                    {typeof run.peak_rss_mb === 'number' && Number.isFinite(run.peak_rss_mb) && run.peak_rss_mb >= 0 ? (
+                      <span title="本次任务的峰值常驻内存（RSS），不代表机器总内存或可用内存">
+                        任务峰值内存 {run.peak_rss_mb.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} MiB
+                      </span>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">暂无近期验证记录</p>
+          )}
+        </section>
+      </div>
+    </>
+  );
+});
+
 export function LeaderboardTab({ snapshot, active, failed, retry }: {
   snapshot: LiveSnapshot | null;
   active: boolean;
   failed: boolean;
   retry: () => void;
 }) {
-  const { client, authEpoch, bootstrap, bootstrapReady, canOpenWorkbench } = useSession();
+  const { client, authEpoch, bootstrap, bootstrapReady, canOpenWorkbench, memberId } = useSession();
   const canReadBoard = bootstrapReady && canOpenWorkbench;
   const githubUnbound = githubBindingState(bootstrap) === 'unbound';
 
@@ -166,11 +376,24 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
             ) : (
               row.member
             );
-          if (!row.proverState) return handle;
+          const isSelf = Boolean(memberId && row.member.toLowerCase() === memberId.toLowerCase());
+          const entryNode =
+            row.profile_public === true || isSelf ? (
+              <Link
+                className="leaderboard-member-link"
+                to={`/contributors/${encodeURIComponent(row.member)}`}
+                title={isSelf ? '查看我的个人主页' : '查看贡献者主页'}
+              >
+                {handle}
+              </Link>
+            ) : (
+              handle
+            );
+          if (!row.proverState) return entryNode;
           const meta = PROVER_STATE_META[row.proverState];
           return (
             <span className="member-status-cell">
-              {handle}
+              {entryNode}
               <Badge tone={meta.tone} title={meta.hint}>
                 {meta.label}
               </Badge>
@@ -239,113 +462,13 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
         render: (row) => formatCompact(row.self_reported_tokens),
       },
     ],
-    [],
+    [memberId],
   );
 
-  const modelColumns = useMemo<Array<DataColumn<LiveEfficiencyRow>>>(
-    () => [
-      {
-        key: 'model',
-        header: '模型',
-        mono: true,
-        sortValue: (row) => row.model_id ?? '',
-        render: (row) => row.model_id || '—',
-      },
-      {
-        key: 'tier',
-        header: '档位',
-        sortValue: (row) => row.model_tier ?? '',
-        render: (row) => (row.model_tier ? <Badge tone={tierTone(row.model_tier)}>{row.model_tier}</Badge> : '—'),
-      },
-      {
-        key: 'leaves',
-        header: '已验证叶子',
-        align: 'right',
-        mono: true,
-        sortValue: (row) => row.verified_leaves ?? -1,
-        render: (row) => formatInteger(row.verified_leaves),
-      },
-      {
-        key: 'decomps',
-        header: '采纳拆分',
-        align: 'right',
-        mono: true,
-        hideOnMobile: true,
-        sortValue: (row) => row.accepted_decompositions ?? -1,
-        render: (row) => formatInteger(row.accepted_decompositions),
-      },
-      {
-        key: 'research',
-        header: '探索记录',
-        align: 'right',
-        mono: true,
-        hideOnMobile: true,
-        sortValue: (row) => row.research_events ?? -1,
-        render: (row) => formatInteger(row.research_events),
-      },
-      {
-        key: 'tokens',
-        header: '自报 Token',
-        align: 'right',
-        mono: true,
-        sortValue: (row) => row.self_reported_tokens ?? -1,
-        render: (row) => formatCompact(row.self_reported_tokens),
-      },
-    ],
-    [],
-  );
-
-  const harnessColumns = useMemo<Array<DataColumn<LiveEfficiencyRow>>>(
-    () => [
-      {
-        key: 'harness',
-        header: '客户端 / Harness',
-        mono: true,
-        sortValue: (row) => row.harness ?? '',
-        render: (row) => row.harness || '—',
-      },
-      {
-        key: 'leaves',
-        header: '已验证叶子',
-        align: 'right',
-        mono: true,
-        sortValue: (row) => row.verified_leaves ?? -1,
-        render: (row) => formatInteger(row.verified_leaves),
-      },
-      {
-        key: 'decomps',
-        header: '采纳拆分',
-        align: 'right',
-        mono: true,
-        hideOnMobile: true,
-        sortValue: (row) => row.accepted_decompositions ?? -1,
-        render: (row) => formatInteger(row.accepted_decompositions),
-      },
-      {
-        key: 'minutes',
-        header: '活跃分钟',
-        align: 'right',
-        mono: true,
-        hideOnMobile: true,
-        sortValue: (row) => row.active_minutes ?? -1,
-        render: (row) => formatInteger(row.active_minutes),
-      },
-      {
-        key: 'tokens',
-        header: '自报 Token',
-        align: 'right',
-        mono: true,
-        sortValue: (row) => row.self_reported_tokens ?? -1,
-        render: (row) => formatCompact(row.self_reported_tokens),
-      },
-    ],
-    [],
-  );
-
-  const modelRows = snapshot?.leaderboards?.models ?? [];
-  const harnessRows = snapshot?.leaderboards?.harnesses ?? [];
-  const completions = snapshot?.recent_activity?.recent_completions ?? [];
-  const verifications = snapshot?.recent_activity?.recent_verifications ?? [];
+  const modelRows = snapshot?.leaderboards?.models ?? EMPTY_EFFICIENCY_ROWS;
+  const harnessRows = snapshot?.leaderboards?.harnesses ?? EMPTY_EFFICIENCY_ROWS;
+  const completions = snapshot?.recent_activity?.recent_completions ?? EMPTY_COMPLETIONS;
+  const verifications = snapshot?.recent_activity?.recent_verifications ?? EMPTY_VERIFICATIONS;
 
   const tokenParts = [
     { key: 'input', label: '会话输入', value: tokens.input ?? 0, tone: 'flesh' },
@@ -550,103 +673,12 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
           </div>
         ) : <p role="status">正在读取模型和客户端效率、近期活动…</p>
       ) : (
-        <>
-          {/* 3. Model & Harness efficiency */}
-          <section className="card" aria-labelledby="model-efficiency-heading">
-            <div className="section-head">
-              <h2 id="model-efficiency-heading">模型效率榜</h2>
-              <span className="card-meta">{formatInteger(modelRows.length)} 个模型</span>
-            </div>
-            <DataTable
-              rows={modelRows}
-              columns={modelColumns}
-              rowKey={(row) => row.model_id ?? `model-${row.verified_leaves ?? 0}`}
-              label="模型效率榜"
-              pageSize={10}
-              empty="暂无模型效率统计"
-            />
-          </section>
-
-          <section className="card" aria-labelledby="harness-efficiency-heading">
-            <div className="section-head">
-              <h2 id="harness-efficiency-heading">客户端 / Harness 效率榜</h2>
-              <span className="card-meta">{formatInteger(harnessRows.length)} 种客户端</span>
-            </div>
-            <DataTable
-              rows={harnessRows}
-              columns={harnessColumns}
-              rowKey={(row) => row.harness ?? `harness-${row.verified_leaves ?? 0}`}
-              label="客户端效率榜"
-              pageSize={10}
-              empty="暂无客户端效率统计"
-            />
-          </section>
-
-          {/* 4. Recent activity (strictly aggregate/non-identifying) */}
-          <div className="split">
-            <section className="card" aria-labelledby="recent-completions-heading">
-              <div className="section-head">
-                <h2 id="recent-completions-heading">近期成果动态</h2>
-                <span className="card-meta">{formatInteger(completions.length)} 条</span>
-              </div>
-              {completions.length ? (
-                <ul className="activity-list">
-                  {completions.map((item, index) => (
-                    <li key={`${item.task_id ?? 'c'}-${item.ended_at ?? index}-${index}`} className="activity-item">
-                      <div className="activity-main">
-                        <Badge tone={item.outcome === 'VERIFIED' ? 'flesh' : 'skin'}>
-                          {item.outcome === 'VERIFIED' ? '已验证' : item.outcome === 'DECOMPOSED' ? '已拆分' : item.outcome || '已完成'}
-                        </Badge>
-                        {item.task_id ? <span className="mono-text">{item.task_id}</span> : null}
-                        {item.model_id ? <span className="muted">{item.model_id}</span> : null}
-                      </div>
-                      <div className="activity-meta">
-                        {item.harness ? <span>{item.harness}</span> : null}
-                        {typeof item.reported_total_tokens === 'number' ? (
-                          <span>{formatCompact(item.reported_total_tokens)} tok</span>
-                        ) : null}
-                        {typeof item.ended_at === 'number' ? <span>{formatClock(item.ended_at)}</span> : null}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="muted">暂无近期成果记录</p>
-              )}
-            </section>
-
-            <section className="card" aria-labelledby="recent-verifications-heading">
-              <div className="section-head">
-                <h2 id="recent-verifications-heading">近期验证记录</h2>
-                <span className="card-meta">{formatInteger(verifications.length)} 条</span>
-              </div>
-              {verifications.length ? (
-                <ul className="activity-list">
-                  {verifications.map((run, index) => (
-                    <li key={`${run.run_id ?? 'v'}-${index}`} className="activity-item">
-                      <div className="activity-main">
-                        <Badge tone={run.ok ? 'flesh' : 'pit'}>{run.ok ? '通过' : '失败'}</Badge>
-                        {run.tier ? <Badge tone="muted">{run.tier}</Badge> : null}
-                        {run.task_id ? <span className="mono-text">{run.task_id}</span> : null}
-                      </div>
-                      <div className="activity-meta">
-                        {run.backend ? <span>{run.backend}</span> : null}
-                        <span>{formatMillis(run.duration_ms)}</span>
-                        {typeof run.peak_rss_mb === 'number' && Number.isFinite(run.peak_rss_mb) && run.peak_rss_mb >= 0 ? (
-                          <span title="本次任务的峰值常驻内存（RSS），不代表机器总内存或可用内存">
-                            任务峰值内存 {run.peak_rss_mb.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} MiB
-                          </span>
-                        ) : null}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="muted">暂无近期验证记录</p>
-              )}
-            </section>
-          </div>
-        </>
+        <SnapshotEfficiencyAndActivity
+          modelRows={modelRows}
+          harnessRows={harnessRows}
+          completions={completions}
+          verifications={verifications}
+        />
       )}
     </div>
   );

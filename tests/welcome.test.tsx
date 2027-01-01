@@ -2,11 +2,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { mockHost } from './helpers';
 import App from '../src/App';
+import { writeStoredToken } from '../src/core/session';
 
 function visit(path: string) {
   cleanup();
   history.replaceState(null, '', path);
   render(<App />);
+}
+
+function expectSignupLink(container: HTMLElement) {
+  const link = within(container).getByRole('link', { name: /注册 GitHub 账号.*新标签页/ });
+  expect(link).toHaveAttribute('href', 'https://github.com/signup');
+  expect(link).toHaveAttribute('target', '_blank');
+  expect(link.getAttribute('rel')?.split(/\s+/)).toEqual(expect.arrayContaining(['noopener', 'noreferrer']));
 }
 
 function stubScrollIntoView() {
@@ -28,6 +36,7 @@ afterEach(() => {
   cleanup();
   history.replaceState(null, '', '/');
   localStorage.clear();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -37,6 +46,7 @@ describe('新手指南', () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
     visit('/');
     const banner = screen.getByRole('note', { name: '首次使用提示' });
+    expect(within(banner).queryByRole('link', { name: /注册 GitHub/ })).not.toBeInTheDocument();
     expect(within(banner).getByRole('link', { name: '查看新手指南' })).toHaveAttribute('href', '/welcome');
     fireEvent.click(within(banner).getByRole('button', { name: '关闭新手指南提示' }));
     expect(banner).not.toBeInTheDocument();
@@ -46,6 +56,56 @@ describe('新手指南', () => {
     const help = screen.getByRole('link', { name: '帮助：新手指南' });
     visit(help.getAttribute('href')!);
     expect(await screen.findByRole('heading', { level: 1, name: '新手指南' })).toBeVisible();
+  });
+
+  it('启用 GitHub 时引导访客先注册验证，关闭提示后仍可从原入口登录', async () => {
+    const { calls } = mockHost({ '/api/web/bootstrap': { body: { github_enabled: true } } });
+    visit('/');
+    const login = await screen.findByRole('link', { name: 'GitHub 登录' });
+    const banner = screen.getByRole('note', { name: '首次使用提示' });
+    expectSignupLink(banner);
+    expect(banner).toHaveTextContent(/注册 GitHub 账号.*验证.*GitHub 登录/);
+    fireEvent.click(within(banner).getByRole('button', { name: '关闭新手指南提示' }));
+    expect(banner).not.toBeInTheDocument();
+    expect(login).toBeVisible();
+    expect(login).toHaveAttribute('href', '/auth/github/start?next=%2Fauth%2Fgithub%2Faccount%23welcome');
+    visit('/');
+    await screen.findByRole('link', { name: 'GitHub 登录' });
+    expect(screen.queryByRole('note', { name: '首次使用提示' })).not.toBeInTheDocument();
+    expect(calls.some(({ path }) => path.startsWith('/auth/github/start'))).toBe(false);
+  });
+
+  it.each([
+    { state: '已绑定', identity: { github_username: 'octo', github_bound: true }, name: /^octo$/ },
+    { state: '待绑定', identity: { github_username: 'octo', github_bound: false }, name: /octo.*待绑定/ },
+    { state: '令牌登录', identity: {}, name: /^ada$/, token: true },
+  ])('$state 的用户不显示注册引导', async ({ identity, name, token }) => {
+    if (token) writeStoredToken('pm-mock-user');
+    mockHost({
+      '/api/web/bootstrap': { body: { github_enabled: true, ...identity } },
+      '/api/health': { body: { ok: true, member_id: 'ada', roles: ['prover'] } },
+    });
+    visit('/');
+    await screen.findByRole('link', { name });
+    const banner = screen.getByRole('note', { name: '首次使用提示' });
+    expect(banner).not.toHaveTextContent(/注册 GitHub/);
+    expect(within(banner).getByRole('link', { name: '查看新手指南' })).toBeVisible();
+  });
+
+  it('公开指南解释注册、授权超时和未绑定，返回当前站点首页再登录', async () => {
+    vi.stubEnv('BASE_URL', '/team/');
+    const { fetchMock } = mockHost({});
+    visit('/team/welcome');
+    const intro = await screen.findByRole('region', { name: '新手指南' });
+    expectSignupLink(intro);
+    expect(intro).toHaveTextContent(/邮箱验证.*已有账号/);
+    expect(intro).toHaveTextContent(/同一浏览器.*GitHub 登录.*10 分钟.*重新登录/);
+    expect(within(intro).getByRole('link', { name: 'ProofMesh 首页' })).toHaveAttribute('href', '/team/');
+    expect(document.querySelector('a[href*="/auth/github/start"]')).toBeNull();
+    const faq = within(screen.getByRole('region', { name: '常见问题' }));
+    fireEvent.click(faq.getByText(/尚未绑定.*？$/));
+    expect(faq.getByText(/开放注册.*管理员.*无需重复注册/)).toBeVisible();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('公开页面不探测会话或请求 Host，提供所有角色、接入步骤和常见问题', async () => {
@@ -156,6 +216,8 @@ describe('新手指南', () => {
     expect(help).toHaveAttribute('rel', 'noreferrer');
 
     visit('/');
+    await screen.findByRole('button', { name: '令牌登录' });
+    expect(screen.queryByRole('link', { name: /注册 GitHub/ })).not.toBeInTheDocument();
     const bannerLink = await screen.findByRole('link', { name: '查看新手指南' });
     expect(bannerLink).toHaveAttribute('href', '/welcome');
     expect(bannerLink).toHaveAttribute('target', '_blank');

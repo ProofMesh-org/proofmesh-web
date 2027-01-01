@@ -7,11 +7,74 @@ import {
   resolveWorkerHealthBadge,
 } from '../src/core/verifierStatus';
 import { mergeWorkers } from '../src/features/admin/VerifiersTab';
+import host from './fixtures/verifier-host-4.7.json';
 
 const NOW_SEC = 1_750_000_000;
 const NOW_MS = NOW_SEC * 1000;
 
 describe('verifierStatus pure helpers', () => {
+  it('shows the healthy PMEV Host sample as online without inferring formal dispatch', () => {
+    const [pool] = host.verifiers.workers;
+    const [worker] = mergeWorkers(host.verifiers.workers, host.overview.live.workers);
+    expect(pool).toMatchObject({ status: 'ONLINE', capacity_reason: 'ok', available_slots: 3 });
+    expect(resolveMonitorWorkerStatusBadges(pool, NOW_MS)).toEqual([{ label: '在线', tone: 'flesh' }]);
+    expect(formatCapacityReason(worker.capacity_reason, worker.active_jobs)).toBeNull();
+    expect(resolveTrustedDispatchBadge(worker, NOW_MS)).toBeNull();
+  });
+
+  it.each([
+    ['paused', '暂停接单', 'muted'],
+    ['trust_root', '信任文件待更新', 'pit'],
+    ['heartbeat_failed', '此前心跳上报失败', 'pit'],
+    ['no_capability', '验证能力未就绪', 'pit'],
+    ['host_busy', '主机忙碌', 'muted'],
+    ['slots_busy', '槽位已满或任务独占', 'muted'],
+    ['insufficient_memory', '可用内存不足或未知', 'pit'],
+    ['heartbeat_expired', '容量心跳已过期', 'muted'],
+    ['formal_limited', '正式接单受限', 'muted'],
+    ['no_effective_kind', '无匹配的任务类型', 'muted'],
+  ])('explains PMEV %s in both admin and monitor without assuming a resource fault', (reason, label, tone) => {
+    // PMEV omits trusted_dispatch. Only the full pool response includes capacity_reason.
+    const draft = reason === 'formal_limited' ? 3 : 0;
+    const pool = {
+      ...host.verifiers.workers[0],
+      capacity_reason: reason,
+      available_trusted_slots: 0,
+      available_draft_slots: draft,
+      available_slots: draft,
+    };
+    const [worker] = mergeWorkers([pool], host.overview.live.workers);
+    expect(worker).toMatchObject({ status: 'ONLINE', available_trusted_slots: 0, available_draft_slots: draft });
+    expect(formatCapacityReason(worker.capacity_reason, worker.active_jobs)).toBe(label);
+    expect(resolveTrustedDispatchBadge(worker, NOW_MS)).toBeNull();
+    expect(resolveTrustedDispatchBadge({ ...worker, trusted_dispatch: false }, NOW_MS)).toMatchObject({ label, tone });
+    expect(resolveMonitorWorkerStatusBadges(pool, NOW_MS)).toEqual([
+      { label: '在线', tone: 'muted' },
+      { label, tone },
+    ]);
+  });
+
+  it('does not let a stale overview dispatch flag override an explicit formal limit', () => {
+    const [worker] = mergeWorkers(
+      [{ ...host.verifiers.workers[0], capacity_reason: 'formal_limited', available_trusted_slots: 0 }],
+      [{ ...host.overview.live.workers[0], trusted_dispatch: true }],
+    );
+    expect(resolveTrustedDispatchBadge(worker, NOW_MS)).toMatchObject({ label: '正式接单受限', tone: 'muted' });
+    expect(worker.available_draft_slots).toBe(3);
+  });
+
+  it('keeps worker health and dispatch eligibility separate from PMEV capacity notes', () => {
+    const worker = { status: 'ONLINE', trusted: true, capacity_reason: '  HEARTBEAT_EXPIRED  ' };
+    expect(formatCapacityReason(worker.capacity_reason, 0)).toBe('容量心跳已过期');
+    expect(resolveTrustedDispatchBadge(worker, NOW_MS)).toBeNull();
+    expect(resolveMonitorWorkerStatusBadges({ ...worker, status: 'OFFLINE' }, NOW_MS)).toEqual([
+      { label: '离线', tone: 'muted' },
+    ]);
+    expect(resolveMonitorWorkerStatusBadges({ ...worker, quarantined: true }, NOW_MS)).toEqual([
+      { label: '已熔断隔离', tone: 'pit' },
+    ]);
+  });
+
   it('resolves all trusted L1 dispatch badge branches accurately', () => {
     // Not shown for quarantined, untrusted, or unspecified trusted_dispatch
     expect(resolveTrustedDispatchBadge({ status: 'ONLINE', trusted: true, trusted_dispatch: false, quarantined: true }, NOW_MS)).toBeNull();

@@ -1,6 +1,6 @@
 /* Sub-tab 1: Proof Tree with depth <= 4 visual indentation cap (#69) + side NodeInspector. */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NodeDetail, TaskDetail } from '@/api/types';
 import type { TreeFilter, TreeOverview } from '@/api/taskTree';
 import { formatInteger } from '@/core/format';
@@ -13,6 +13,7 @@ const NODE_FILTERS: Array<{ id: TreeFilter; label: string }> = [
   { id: 'ALL', label: '全部' },
   { id: 'OPEN', label: '待认领' },
   { id: 'LEASED', label: '证明中' },
+  { id: 'STAGED', label: '等待首证' },
   { id: 'VERIFYING', label: '核验中' },
   { id: 'VERIFIED', label: '已验证' },
   { id: 'DECOMPOSED', label: '已拆解' },
@@ -50,11 +51,16 @@ export function ProofTreeTab({
 }: ProofTreeTabProps) {
   const [requestedFilter, setFilter] = useState<TreeFilter>('ALL');
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
 
   const tree = 'nodes' in task ? null : task;
   const nodes = 'nodes' in task ? task.nodes : null;
   const flatNodes = useMemo(() => nodes ? buildFlatTree(nodes) : [], [nodes]);
+  const flatNodeById = useMemo(
+    () => new Map(flatNodes.map((item) => [item.node.node_id, item])),
+    [flatNodes],
+  );
 
   const { counts, missingHistory } = useMemo(() => {
     if (tree) return { counts: tree.counts, missingHistory: tree.counts.FAILED_HISTORY == null ? 1 : 0 };
@@ -63,6 +69,7 @@ export function ProofTreeTab({
       ALL: flatNodes.length,
       OPEN: 0,
       LEASED: 0,
+      STAGED: 0,
       VERIFYING: 0,
       VERIFIED: 0,
       DECOMPOSED: 0,
@@ -73,6 +80,7 @@ export function ProofTreeTab({
     for (const { node, hasFailures } of flatNodes) {
       if (node.status === 'OPEN') counts.OPEN += 1;
       else if (node.status === 'LEASED') counts.LEASED += 1;
+      else if (node.status === 'STAGED') counts.STAGED += 1;
       else if (node.status === 'VERIFYING') counts.VERIFYING += 1;
       else if (node.status === 'VERIFIED') counts.VERIFIED += 1;
       else if (node.status === 'DECOMPOSED') counts.DECOMPOSED += 1;
@@ -88,16 +96,41 @@ export function ProofTreeTab({
   // New servers expose an explicit count even when it is zero. Full lists
   // filter locally, so a positive observation there is sufficient.
   const hasVerifying = Number.isSafeInteger(counts.VERIFYING) && (counts.VERIFYING ?? -1) >= (tree ? 0 : 1);
-  const unsupported = (requestedFilter === 'FAILED_HISTORY' && missingHistory > 0) ||
+  const hasStaged = Number.isSafeInteger(counts.STAGED) && (counts.STAGED ?? -1) >= (tree ? 0 : 1);
+  const unsupported = (requestedFilter === 'STAGED' && !hasStaged) ||
+    (requestedFilter === 'FAILED_HISTORY' && missingHistory > 0) ||
     (requestedFilter === 'VERIFYING' && !hasVerifying);
   const filter = unsupported ? 'ALL' : requestedFilter;
   useEffect(() => {
     if (filter !== requestedFilter) setFilter(filter);
   }, [filter, requestedFilter]);
 
-  const filteringActive = filter !== 'ALL' || query.trim().length > 0;
+  const effectiveLocalQuery =
+    !tree && flatNodes.length > 300 ? (query === '' ? '' : deferredQuery) : query;
+  const localNeedle = !tree ? effectiveLocalQuery.trim().toLowerCase() : '';
+  const hasLocalQuery = !tree && localNeedle.length > 0;
+  const searchHaystacks = useMemo(() => {
+    if (!hasLocalQuery) return null;
+    return flatNodes.map(({ node }) =>
+      [
+        node.node_id,
+        node.status,
+        node.statement,
+        node.claimed_by ?? '',
+        node.contributor ?? '',
+        node.planner_guidance ?? '',
+        node.pause_reason ?? '',
+        node.pause_category ?? '',
+      ]
+        .join(' ')
+        .toLowerCase(),
+    );
+  }, [flatNodes, hasLocalQuery]);
+
+  const filteringActive = filter !== 'ALL' || (tree ? query.trim().length > 0 : hasLocalQuery);
 
   const visibleNodes = useMemo(() => {
+    if (tree) return [];
     if (!filteringActive) {
       if (!collapsed.size) return flatNodes;
       // DFS puts every descendant between its parent and the next row at
@@ -109,8 +142,7 @@ export function ProofTreeTab({
         return true;
       });
     }
-    const needle = query.trim().toLowerCase();
-    return flatNodes.filter((item) => {
+    return flatNodes.filter((item, index) => {
       const { node } = item;
 
       if (filter === 'PAUSED' && !node.dispatch_paused) return false;
@@ -119,28 +151,14 @@ export function ProofTreeTab({
         return false;
       }
 
-      if (!needle) return true;
-      const hay = [
-        node.node_id,
-        node.status,
-        node.statement,
-        node.claimed_by ?? '',
-        node.contributor ?? '',
-        node.planner_guidance ?? '',
-        node.pause_reason ?? '',
-        node.pause_category ?? '',
-      ]
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(needle);
+      if (!localNeedle) return true;
+      return (searchHaystacks?.[index] ?? '').includes(localNeedle);
     });
-  }, [flatNodes, filter, query, collapsed, filteringActive]);
+  }, [tree, flatNodes, filter, localNeedle, searchHaystacks, collapsed, filteringActive]);
 
   const selectedItem: FlatTreeNode | null = useMemo(
-    () => selectedNodeId
-      ? flatNodes.find((item) => item.node.node_id === selectedNodeId) ?? null
-      : flatNodes[0] ?? null,
-    [flatNodes, selectedNodeId],
+    () => (selectedNodeId ? flatNodeById.get(selectedNodeId) ?? null : flatNodes[0] ?? null),
+    [flatNodeById, flatNodes, selectedNodeId],
   );
 
   const toggleCollapse = useCallback((nodeId: string) => {
@@ -156,7 +174,10 @@ export function ProofTreeTab({
     () => flatNodes.filter((item) => item.hasChildren).map((item) => item.node.node_id),
     [flatNodes],
   );
-  const allCollapsed = parentIds.length > 0 && parentIds.every((id) => collapsed.has(id));
+  const allCollapsed = useMemo(
+    () => parentIds.length > 0 && parentIds.every((id) => collapsed.has(id)),
+    [parentIds, collapsed],
+  );
 
   const maxDepth = useMemo(() => flatNodes.reduce((max, item) => Math.max(max, item.depth), 0), [flatNodes]);
 
@@ -216,7 +237,9 @@ export function ProofTreeTab({
           </div>
 
           <div className="wb-pills" role="group" aria-label="按节点状态筛选">
-            {NODE_FILTERS.filter(item => item.id !== 'VERIFYING' || hasVerifying).map((item) => {
+            {NODE_FILTERS.filter(item =>
+              (item.id !== 'VERIFYING' || hasVerifying) && (item.id !== 'STAGED' || hasStaged),
+            ).map((item) => {
               const count = counts[item.id];
               const unavailableHistory = item.id === 'FAILED_HISTORY' && missingHistory > 0;
               const isEmpty = !unavailableHistory && item.id !== 'ALL' && count === 0 && filter !== item.id;

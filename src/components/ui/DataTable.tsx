@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useDeferredValue, useEffect, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 export interface DataColumn<Row> {
   key: string;
@@ -47,6 +47,8 @@ const DEFAULT_PAGE_SIZES = [10, 20, 50, 100];
 const DEFAULT_MIN_PAGE_SIZE = 1;
 const DEFAULT_MAX_PAGE_SIZE = 200;
 const SKELETON_ROWS = 4;
+/** Defer large-table filtering so typing stays responsive on 10k+ task rows. */
+const DEFERRED_SEARCH_THRESHOLD = 250;
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 
 export interface Pagination {
@@ -225,6 +227,7 @@ function defaultSearchText<Row>(row: Row, columns: Array<DataColumn<Row>>): stri
 }
 
 function compareValues(a: string | number, b: string | number): number {
+  if (a === b) return 0;
   if (typeof a === 'number' && typeof b === 'number') return a - b;
   return collator.compare(String(a), String(b));
 }
@@ -266,13 +269,27 @@ export function DataTable<Row>({
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortState>(null);
 
-  const needle = searchable ? query.trim().toLowerCase() : '';
-  const filtered = useMemo(() => {
-    if (!needle) return rows;
-    return rows.filter((row) =>
-      (searchText ? searchText(row) : defaultSearchText(row, columns)).toLowerCase().includes(needle),
+  const rawNeedle = searchable ? query.trim().toLowerCase() : '';
+  const deferredNeedle = useDeferredValue(rawNeedle);
+  const needle = rows.length >= DEFERRED_SEARCH_THRESHOLD ? deferredNeedle : rawNeedle;
+  const hasActiveSearch = searchable && needle.length > 0;
+  // Build the normalized lowercase corpus lazily on first non-empty search and
+  // reuse it across subsequent keystrokes without re-formatting 10k+ rows.
+  const searchCorpus = useMemo(() => {
+    if (!hasActiveSearch) return null;
+    return rows.map((row) =>
+      (searchText ? searchText(row) : defaultSearchText(row, columns)).toLowerCase(),
     );
-  }, [rows, needle, searchText, columns]);
+  }, [hasActiveSearch, rows, searchText, columns]);
+
+  const filtered = useMemo(() => {
+    if (!needle || !searchCorpus) return rows;
+    const matched: Row[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      if (searchCorpus[i].includes(needle)) matched.push(rows[i]);
+    }
+    return matched;
+  }, [rows, needle, searchCorpus]);
 
   const sorted = useMemo(() => {
     const column = sort ? columns.find((candidate) => candidate.key === sort.key) : undefined;

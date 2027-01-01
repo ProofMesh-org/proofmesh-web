@@ -9,6 +9,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   hasAdminControlCapability,
   hasGoldbachAdmin,
+  hasPlannerFlowAdmin,
   hasVerifierPool,
   POLL_INTERVAL_MS,
 } from '@/api/config';
@@ -26,7 +27,7 @@ import { DraftCounter } from '@/features/admin/configDrafts';
 import type { ConfigTabProps } from '@/features/admin/ConfigTab';
 import '@/styles/admin.css';
 
-export type AdminTabId = 'overview' | 'access' | 'config' | 'verifiers' | 'github' | 'goldbach' | 'attribution' | 'models';
+export type AdminTabId = 'overview' | 'access' | 'config' | 'verifiers' | 'github' | 'goldbach' | 'attribution' | 'models' | 'feedback';
 
 /* Administrative panels are intentionally split by tab: opening the console
  * should not download/parse every operator surface up front. */
@@ -38,6 +39,7 @@ const loadGithubTab = () => import('@/features/admin/GithubTab');
 const loadGoldbachTab = () => import('@/features/admin/GoldbachTab');
 const loadModelTiersTab = () => import('@/features/admin/ModelTiersTab');
 const loadAttributionTab = () => import('@/features/admin/AttributionTab');
+const loadFeedbackTab = () => import('@/features/admin/FeedbackTab');
 
 const OverviewTab = lazy(() => loadOverviewTab().then((module) => ({ default: module.OverviewTab })));
 const AccessTab = lazy(() => loadAccessTab().then((module) => ({ default: module.AccessTab })));
@@ -47,6 +49,7 @@ const GithubTab = lazy(() => loadGithubTab().then((module) => ({ default: module
 const GoldbachTab = lazy(() => loadGoldbachTab().then((module) => ({ default: module.GoldbachTab })));
 const ModelTiersTab = lazy(() => loadModelTiersTab().then((module) => ({ default: module.ModelTiersTab })));
 const AttributionTab = lazy(() => loadAttributionTab().then((module) => ({ default: module.AttributionTab })));
+const FeedbackTab = lazy(() => loadFeedbackTab().then((module) => ({ default: module.FeedbackTab })));
 
 const ADMIN_TAB_PREFETCH: Record<AdminTabId, () => Promise<unknown>> = {
   overview: loadOverviewTab,
@@ -57,16 +60,15 @@ const ADMIN_TAB_PREFETCH: Record<AdminTabId, () => Promise<unknown>> = {
   goldbach: loadGoldbachTab,
   models: loadModelTiersTab,
   attribution: loadAttributionTab,
+  feedback: loadFeedbackTab,
 };
 
 function prefetchAdminTab(tab: AdminTabId): void {
   void ADMIN_TAB_PREFETCH[tab]().catch(() => undefined);
 }
 
-const VALID_TABS: readonly AdminTabId[] = ['overview', 'access', 'config', 'verifiers', 'github', 'goldbach', 'attribution', 'models'];
-
 function parseTab(raw: string | null): AdminTabId {
-  return VALID_TABS.includes(raw as AdminTabId) ? (raw as AdminTabId) : 'overview';
+  return raw && Object.hasOwn(ADMIN_TAB_PREFETCH, raw) ? (raw as AdminTabId) : 'overview';
 }
 
 export function AdminPage() {
@@ -93,7 +95,9 @@ export function AdminPage() {
   const hasAdminControl = hasAdminControlCapability(bootstrap);
   const showGoldbach = hasGoldbachAdmin(bootstrap);
   const goldbachBlocked = requestedTab === 'goldbach' && !showGoldbach;
-  const activeTab: AdminTabId = goldbachBlocked ? 'overview' : requestedTab;
+  const showFeedback = hasAdminControl && hasPlannerFlowAdmin(bootstrap);
+  const feedbackBlocked = requestedTab === 'feedback' && !showFeedback;
+  const activeTab: AdminTabId = goldbachBlocked || feedbackBlocked ? 'overview' : requestedTab;
   const [exitingMaintenance, setExitingMaintenance] = useState(false);
 
   /* Brief grace window while /api/health resolves for a connected session, so
@@ -207,6 +211,7 @@ export function AdminPage() {
     { id: 'config', label: '公告与设置' },
     { id: 'verifiers', label: '验证节点' },
     { id: 'github', label: 'GitHub 团队' },
+    ...(showFeedback ? [{ id: 'feedback' as const, label: '反馈与审核' }] : []),
     ...(showGoldbach ? [{ id: 'goldbach' as const, label: 'Goldbach 同步' }] : []),
     { id: 'attribution', label: '归属更正' },
     { id: 'models', label: '模型目录' },
@@ -257,6 +262,9 @@ export function AdminPage() {
         <p className="field-hint" role="status">
           当前站点未启用 Goldbach 同步能力组，已返回总览页。
         </p>
+      ) : null}
+      {feedbackBlocked ? (
+        <p className="field-hint" role="status">当前站点未启用反馈与审核，已返回总览页。</p>
       ) : null}
 
       {maintenanceGated ? (
@@ -321,12 +329,19 @@ export function AdminPage() {
                 <AccessTab />
               ) : activeTab === 'github' ? (
                 <GithubTab
+                  key={`${authEpoch}:${memberId}`}
                   overview={overview}
                   overviewError={overviewQuery.error}
                   onRefreshOverview={overviewQuery.refresh}
                 />
               ) : activeTab === 'models' ? (
-                <ModelTiersTab key={authEpoch} />
+                <ModelTiersTab
+                  key={authEpoch}
+                  overview={overview}
+                  onRefreshOverview={overviewQuery.refresh}
+                />
+              ) : activeTab === 'feedback' && showFeedback ? (
+                <FeedbackTab key={`${authEpoch}:${memberId}`} onRefreshOverview={overviewQuery.refresh} />
               ) : activeTab === 'goldbach' && showGoldbach ? (
                 <GoldbachTab overview={overview} onRefreshOverview={overviewQuery.refresh} />
               ) : activeTab === 'attribution' ? (

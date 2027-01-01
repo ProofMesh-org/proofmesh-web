@@ -5,7 +5,7 @@
  * (POST /api/admin/maintenance { enabled }), and read-only deployment config status.
  */
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { hasVerifierPool } from '@/api/config';
 import { errorMessage } from '@/api/client';
@@ -73,6 +73,30 @@ function buildStatusLabel(status: string): string {
   return BUILD_STATUS_LABEL[status.toUpperCase()] ?? '未知状态';
 }
 
+const BUILD_COLUMNS: Array<DataColumn<BuildDetailRow>> = [
+  { key: 'module', header: '模块', render: (row) => row.module, mono: true, sortValue: (row) => row.module },
+  {
+    key: 'status',
+    header: '构建状态',
+    render: (row) => <Badge tone={buildTone(row.status)} title={row.status}>{buildStatusLabel(row.status)}</Badge>,
+    sortValue: (row) => row.status,
+  },
+  { key: 'worker', header: '构建节点', render: (row) => row.assigned_worker, mono: true, hideOnMobile: true },
+  { key: 'attempts', header: '尝试次数', render: (row) => formatInteger(row.attempts), align: 'right', mono: true },
+  { key: 'waiting', header: '等待作业', render: (row) => formatInteger(row.waiting_jobs), align: 'right', mono: true },
+  {
+    key: 'diagnostic',
+    header: '诊断信息',
+    render: (row) => <div className="admin-cell-wrap">{row.diagnostic}</div>,
+  },
+];
+
+const DEPLOYMENT_COLUMNS: Array<DataColumn<DeploymentRow>> = [
+  { key: 'label', header: '配置项', render: (row) => row.label },
+  { key: 'value', header: '生效值', render: (row) => <div className="admin-cell-wrap">{row.value}</div> },
+  { key: 'source', header: '来源', render: (row) => row.source, mono: true, hideOnMobile: true },
+];
+
 export interface OverviewTabProps {
   overview: AdminOverview | null;
   loading: boolean;
@@ -88,6 +112,19 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
   const toast = useToast();
 
   const [maintBusy, setMaintBusy] = useState(false);
+
+  const verifiers = overview?.live?.online?.verifiers;
+  const alerts = useMemo(() => sortAlerts(overview?.live?.alerts ?? []), [overview?.live?.alerts]);
+  const builds = useMemo(() => readBuildDetails(verifiers), [verifiers]);
+  const deploymentRows = useMemo<DeploymentRow[]>(
+    () =>
+      (overview?.config?.deployment ?? []).map(([label, value, source]) => ({
+        label,
+        value: typeof value === 'boolean' ? (value ? '是' : '否') : String(value ?? '—'),
+        source,
+      })),
+    [overview?.config?.deployment],
+  );
 
   if (!overview && loading) {
     return (
@@ -119,10 +156,8 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
   const runtime = overview.live?.runtime;
   const online = overview.live?.online;
   const outcomes = overview.live?.outcomes;
-  const verifiers = online?.verifiers;
   const poolStats = verifierPoolStats(verifiers);
   const roles = online?.role_counts;
-  const alerts = sortAlerts(overview.live?.alerts ?? []);
   const verifiedLinesText = formatCompact(outcomes?.verified_lines);
   const maintenanceEnabled = Boolean(overview.maintenance?.enabled);
   const maintenanceUpdatedAt = overview.maintenance?.updated_at;
@@ -158,36 +193,6 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
       setMaintBusy(false);
     }
   };
-
-  const builds = readBuildDetails(verifiers);
-  const buildColumns: Array<DataColumn<BuildDetailRow>> = [
-    { key: 'module', header: '模块', render: (row) => row.module, mono: true, sortValue: (row) => row.module },
-    {
-      key: 'status',
-      header: '构建状态',
-      render: (row) => <Badge tone={buildTone(row.status)} title={row.status}>{buildStatusLabel(row.status)}</Badge>,
-      sortValue: (row) => row.status,
-    },
-    { key: 'worker', header: '构建节点', render: (row) => row.assigned_worker, mono: true, hideOnMobile: true },
-    { key: 'attempts', header: '尝试次数', render: (row) => formatInteger(row.attempts), align: 'right', mono: true },
-    { key: 'waiting', header: '等待作业', render: (row) => formatInteger(row.waiting_jobs), align: 'right', mono: true },
-    {
-      key: 'diagnostic',
-      header: '诊断信息',
-      render: (row) => <div className="admin-cell-wrap">{row.diagnostic}</div>,
-    },
-  ];
-
-  const deploymentRows: DeploymentRow[] = (overview.config?.deployment ?? []).map(([label, value, source]) => ({
-    label,
-    value: typeof value === 'boolean' ? (value ? '是' : '否') : String(value ?? '—'),
-    source,
-  }));
-  const deploymentColumns: Array<DataColumn<DeploymentRow>> = [
-    { key: 'label', header: '配置项', render: (row) => row.label },
-    { key: 'value', header: '生效值', render: (row) => <div className="admin-cell-wrap">{row.value}</div> },
-    { key: 'source', header: '来源', render: (row) => row.source, mono: true, hideOnMobile: true },
-  ];
 
   return (
     <div className="admin-panel">
@@ -374,7 +379,7 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
               {builds.length > 0 ? (
                 <DataTable
                   rows={builds}
-                  columns={buildColumns}
+                  columns={BUILD_COLUMNS}
                   rowKey={(row) => `${row.module}:${row.assigned_worker}`}
                   caption="依赖模块构建状态"
                   pageSize={0}
@@ -433,7 +438,7 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
         ) : (
           <DataTable
             rows={deploymentRows}
-            columns={deploymentColumns}
+            columns={DEPLOYMENT_COLUMNS}
             rowKey={(row) => row.label}
             label="部署配置"
             pageSize={0}

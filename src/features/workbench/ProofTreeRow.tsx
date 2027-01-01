@@ -77,7 +77,7 @@ export const ProofTreeRow = memo(function ProofTreeRow({
           </div>
           {preview ? <p className="wb-tree-preview wb-mono">{preview}</p> : null}
           {path ? <span className="wb-tree-meta wb-node-path">{path}</span> : null}
-          {node.status !== 'VERIFYING' && (node.claimed_by || node.planner_guidance) ? (
+          {node.status !== 'VERIFYING' && node.status !== 'STAGED' && (node.claimed_by || node.planner_guidance) ? (
             <div className="wb-tree-foot">
               {node.claimed_by ? (
                 <span className="wb-tree-meta">认领：{node.claimed_by}</span>

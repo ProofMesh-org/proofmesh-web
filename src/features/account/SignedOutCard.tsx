@@ -8,7 +8,7 @@ export function GithubSignInCard() {
   return (
     <section className="card account-signin-card" aria-label="GitHub 登录">
       <h2>登录个人中心</h2>
-      <p className="muted">尚未登录，或 GitHub 会话已过期。登录后可查看身份绑定、积分来源、在线节点与已授权设备。</p>
+      <p className="muted">尚未登录，或 GitHub 会话已过期。登录后可查看身份绑定、积分来源、租约与已授权设备。</p>
       <div className="actions">
         <a className="button button-primary button-small" href={paths.githubStart()}>
           <GithubMark />
@@ -42,7 +42,7 @@ export function TokenSignInCard({ onConnect }: { onConnect: (token: string) => v
   return (
     <section className="card account-signin-card" aria-label="成员令牌登录">
       <h2>成员令牌登录</h2>
-      <p className="muted">此 Host 未开启 GitHub 登录。请输入成员令牌以管理在线 Prover 节点，或在页头点击「令牌登录」。</p>
+      <p className="muted">此 Host 未开启 GitHub 登录。请输入成员令牌以查看租约与 Agent 活动，或在页头点击「令牌登录」。</p>
       <form className="account-inline-form" onSubmit={submit} autoComplete="off">
         <div className="field">
           <label className="field-label" htmlFor={inputId}>

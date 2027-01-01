@@ -5,6 +5,7 @@ export type ProofBadgeTone = 'flesh' | 'skin' | 'pit' | 'muted';
 const NODE_STATUS_META: Record<string, { label: string; tone: ProofBadgeTone }> = {
   OPEN: { label: '待认领', tone: 'flesh' },
   LEASED: { label: '证明中', tone: 'flesh' },
+  STAGED: { label: '等待首证', tone: 'muted' },
   VERIFYING: { label: '核验中', tone: 'muted' },
   VERIFIED: { label: '已验证', tone: 'skin' },
   DECOMPOSED: { label: '已拆解', tone: 'skin' },

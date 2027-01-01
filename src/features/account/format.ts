@@ -48,7 +48,7 @@ export function roleTone(role: string): BadgeTone {
   }
 }
 
-/** Status badge copy and tone for Prover agent slots (unknown statuses render neutrally). */
+/** Status badge copy and tone for Agent activity (unknown statuses render neutrally). */
 export function agentStatusMeta(status: string): { label: string; tone: BadgeTone } {
   switch (status) {
     case 'working':

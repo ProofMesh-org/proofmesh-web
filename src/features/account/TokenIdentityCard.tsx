@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { HostHealth } from '@/api/types';
 import { Badge } from '@/components/ui';
+import { PlannerAccess } from '@/components/PlannerAccess';
 import { roleTone } from './format';
 
 export interface TokenIdentityCardProps {
@@ -60,6 +61,7 @@ export function TokenIdentityCard({ health, roles, memberId, onSignOut }: TokenI
           </button>
         </div>
       </div>
+      <PlannerAccess />
     </section>
   );
 }

@@ -1,4 +1,4 @@
-/* Installer command builders for the Join page.
+/* Shared installer command builders for onboarding and account setup.
  *
  * Every Host path comes strictly from `@/api/endpoints` (`paths.*`), and every
  * origin embedded in a copyable shell command is validated by `safeInstallerOrigin`.

@@ -14,7 +14,7 @@ import { POLL_INTERVAL_MS } from '@/api/config';
 import { reads } from '@/api/endpoints';
 import type { SiteNotice, SiteNoticesResponse } from '@/api/types';
 import { useQuery } from './hooks';
-import { useSession } from './session';
+import { useSessionAccess } from './session';
 
 export type NoticeLevel = 'info' | 'warning' | 'critical';
 
@@ -151,15 +151,24 @@ export function useNoticeState(): NoticeReadState & {
     setState(readNoticeState());
   }, []);
 
-  return { ...state, markRead, dismiss };
+  return useMemo(() => ({ ...state, markRead, dismiss }), [state, markRead, dismiss]);
+}
+
+const seenNoticeKeysCache = new WeakMap<NoticeReadState, ReadonlySet<string>>();
+
+function seenNoticeKeys(state: NoticeReadState): ReadonlySet<string> {
+  const cached = seenNoticeKeysCache.get(state);
+  if (cached) return cached;
+  const built = new Set<string>([...state.read, ...state.dismissed]);
+  seenNoticeKeysCache.set(state, built);
+  return built;
 }
 
 export function noticeIsRead(
   notice: { id?: number | string; body: string },
   state: NoticeReadState,
 ): boolean {
-  const key = noticeKey(notice);
-  return state.read.includes(key) || state.dismissed.includes(key);
+  return seenNoticeKeys(state).has(noticeKey(notice));
 }
 
 /** Top-of-page queue: only unread notices that were not closed, highest
@@ -189,7 +198,7 @@ export function sortNoticesByTime<T extends { id?: number | string; created_at?:
 
 /** Feed state for the bar and the detail page (same query key → one request). */
 export function useSiteNoticesFeed() {
-  const { client, connected, authEpoch } = useSession();
+  const { client, connected, authEpoch } = useSessionAccess();
   const query = useQuery<SiteNoticesResponse>({
     key: `site-notices:${connected ? 'auth' : 'anon'}:${authEpoch}`,
     interval: POLL_INTERVAL_MS * 4,

@@ -133,4 +133,21 @@ describe('LeanCode', () => {
     expect(container.querySelector('.lean-comment')?.textContent).toBe('-- <img src=x onerror=alert(1)>');
     expect(container.querySelector('.lean-string')?.textContent).toBe('"<script>"');
   });
+
+  it('progressively renders large multi-thousand-line Lean files without mounting all lines up front', () => {
+    const largeCode = Array.from({ length: 1500 }, (_, index) => `lemma step_${index + 1} : True := trivial`).join(
+      '\r\n',
+    );
+    const { container } = render(<LeanCode code={largeCode} startLine={10} />);
+
+    expect(container.querySelectorAll('.lean-line')).toHaveLength(600);
+    expect(container.querySelector<HTMLElement>('.lean-code-body')?.style.getPropertyValue('--lean-gutter')).toBe(
+      '4ch',
+    );
+    expect(screen.getByText(/已渲染前 600 \/ 1,500 行/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /继续加载 900 行/ }));
+    expect(container.querySelectorAll('.lean-line')).toHaveLength(1500);
+    expect(screen.queryByText(/已渲染前/)).toBeNull();
+  });
 });

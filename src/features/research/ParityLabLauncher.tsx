@@ -6,14 +6,13 @@
  * guidance; authorized planners/admins can launch the formal project in one
  * click (POST /projects -> PUT /benches/parity-725 -> optional starter probe). */
 
-import { useState, type FormEvent } from 'react';
+import { memo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, paths } from '@/api/endpoints';
 import type { ProjectVisibility } from '@/api/types';
 import { Badge } from '@/components/ui';
-import { isVerifierOnlyRoles } from '@/core/roles';
-import { githubBindingState, useSession } from '@/core/session';
+import { githubBindingState, useSessionAccess } from '@/core/session';
 import {
   PARITY_LAB_BENCH_ID,
   PARITY_LAB_DEFAULT_WORK,
@@ -37,7 +36,7 @@ function parseMemberList(raw: string): string[] {
   return result;
 }
 
-export function ParityLabOverviewBanner() {
+export const ParityLabOverviewBanner = memo(function ParityLabOverviewBanner() {
   return (
     <section className="card parity-lab-hero" aria-label="Parity-Lab 1218 研究概览">
       <div className="cluster project-browser-row-head">
@@ -71,9 +70,9 @@ export function ParityLabOverviewBanner() {
       </div>
     </section>
   );
-}
+});
 
-export function ParityLabLauncher({
+export const ParityLabLauncher = memo(function ParityLabLauncher({
   mode,
   ownerId,
   onLaunched,
@@ -86,7 +85,7 @@ export function ParityLabLauncher({
   onRecheck?: () => void;
   rechecking?: boolean;
 }) {
-  const session = useSession();
+  const session = useSessionAccess();
   const [visibility, setVisibility] = useState<ProjectVisibility>('public');
   const [membersText, setMembersText] = useState('');
   const [seedWork, setSeedWork] = useState(true);
@@ -96,7 +95,7 @@ export function ParityLabLauncher({
   const [createdLocally, setCreatedLocally] = useState(false);
   const [boundLocally, setBoundLocally] = useState(false);
 
-  const boundMember = session.connected && session.memberId !== null && !isVerifierOnlyRoles(session.roles);
+  const boundMember = session.connected && session.memberId !== null && !session.verifierOnly;
   const canLaunch =
     mode === 'not-created'
       ? boundMember && session.isPlanner
@@ -295,4 +294,4 @@ export function ParityLabLauncher({
       </section>
     </div>
   );
-}
+});

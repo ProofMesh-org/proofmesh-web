@@ -45,10 +45,16 @@ server {
   location = / {
     rewrite ^ /index.html last;
   }
-  location ~ ^/(welcome|monitor|admin|live|status)/?$ {
+  location ~ ^/(welcome|monitor|leaderboard|admin|live|status)/?$ {
     rewrite ^ /index.html last;
   }
   location ~ ^/account(/tokens)?/?$ {
+    rewrite ^ /index.html last;
+  }
+  location ~ ^/profile/?$ {
+    rewrite ^ /index.html last;
+  }
+  location ~ ^/contributors/[^/]+/?$ {
     rewrite ^ /index.html last;
   }
   location ~ ^/notices(/[^/]+)?/?$ {

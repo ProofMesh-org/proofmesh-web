@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   NOTICE_LEVEL_LABEL,
@@ -18,12 +19,16 @@ export interface SiteNotice {
 /** Up to three unread notices as a compact layered stack. Only the front card
  *  is interactive; reading or closing it surfaces the next unread notice. The
  *  remaining queue is counted by the header bell instead of rendered inline. */
-export function SiteNoticeBar({ notices }: { notices: SiteNotice[] }) {
+export const SiteNoticeBar = memo(function SiteNoticeBar({ notices }: { notices: SiteNotice[] }) {
   const location = useLocation();
   const noticeState = useNoticeState();
-  const queue = activeNoticeQueue(notices, noticeState);
+  const hiddenRoute = location.pathname === '/notices' || location.pathname.startsWith('/notices/');
+  const queue = useMemo(
+    () => (hiddenRoute ? [] : activeNoticeQueue(notices, noticeState)),
+    [hiddenRoute, notices, noticeState],
+  );
 
-  if (location.pathname === '/notices' || location.pathname.startsWith('/notices/')) return null;
+  if (hiddenRoute) return null;
   if (queue.length === 0) return null;
 
   const layers = queue.slice(0, 3);
@@ -74,4 +79,4 @@ export function SiteNoticeBar({ notices }: { notices: SiteNotice[] }) {
       </div>
     </div>
   );
-}
+});

@@ -8,6 +8,7 @@ import type {
   TaskNote,
   TaskNotesResponse,
 } from '@/api/types';
+import { useDeferredValue, useEffect, useState } from 'react';
 import type { BadgeTone } from '@/components/ui';
 import { difficultyLabel, failureClassLabel, nodeStatusMeta } from '@/core/proofLabels';
 import type { SessionAccess } from '@/core/session';
@@ -137,10 +138,24 @@ export function isNodeClaimable(
 ): boolean {
   return Boolean(node && node.status === 'OPEN' && !node.dispatch_paused);
 }
+
+export const STAGED_HINT =
+  '正在等待首证核验或拆分回滚。本节点暂存，不可认领、验证草稿或重规划。若拆分回滚，请刷新任务并返回父节点。';
+
+export const FIRST_PROOF_RELEASE_WARNING =
+  '若这是拆题人自留的首证子题，强制释放会触发拆分回滚。请刷新任务，核对父节点状态。';
+
+export function nodeChangeError(message: string): string {
+  return /\bFIRST_PROOF_PENDING\b/.test(message)
+    ? '关联节点正在等待首证。请等自留子题通过正式核验或拆分回滚后，刷新任务并核对节点版本，再提交修改。'
+    : message;
+}
+
 const CHECK_LABELS: Record<string, string> = {
   LEAN_CHECKED: 'Lean 已核验',
   MOCK_CHECKED: 'Mock 已检查',
   UNVERIFIED: '待证明',
+  STAGED: '等待首证',
   COUNTEREXAMPLE_REPORTED: '反例待复核',
   COUNTEREXAMPLE_CONFIRMED: '反例已确认',
   PRUNED: '已撤下',
@@ -296,7 +311,7 @@ export function applyObservedNodeDetail(task: TaskDetail, detail: NodeDetail): T
   const statusChanged = existing.status !== nextStatus;
   const versionAdvanced = typeof existing.version === 'number' && detail.version > existing.version;
   const clearingLease =
-    (nextStatus === 'VERIFYING' || (existing.status === 'LEASED' && nextStatus !== 'LEASED')) &&
+    (nextStatus === 'VERIFYING' || nextStatus === 'STAGED' || (existing.status === 'LEASED' && nextStatus !== 'LEASED')) &&
     Boolean(
       existing.claimed_by != null ||
         existing.lease_epoch != null ||
@@ -317,12 +332,14 @@ export function applyObservedNodeDetail(task: TaskDetail, detail: NodeDetail): T
     ...existing,
     version: detail.version,
     status: nextStatus,
+    leaf_check: nextStatus === 'STAGED' ? 'STAGED' : existing.leaf_check === 'STAGED' ? null : existing.leaf_check,
     statement: nextStatement,
     depends_on: nextDependsOn,
     pause_reason: nextPauseReason,
     pause_category: nextPauseCategory,
     planner_guidance: nextGuidance,
-    ...(nextStatus === 'VERIFYING' || (existing.status === 'LEASED' && nextStatus !== 'LEASED')
+    ...(existing.status === 'STAGED' || nextStatus === 'VERIFYING' || nextStatus === 'STAGED' ||
+      (existing.status === 'LEASED' && nextStatus !== 'LEASED')
       ? {
           claimed_by: null,
           lease_epoch: null,
@@ -508,4 +525,71 @@ export function statementFirstLine(statement: string): string {
   const cleaned = rawLines.map(cleanPreviewLine).find(Boolean) ?? '';
   if (!cleaned) return '';
   return cleaned.length > 92 ? `${cleaned.slice(0, 91)}…` : cleaned;
+}
+
+/** Cap native `<select>` option counts on 10k+ node/task views so mounting never freezes the DOM. */
+export const LARGE_SELECT_THRESHOLD = 300;
+
+export function useCappedSelectFilter(itemCount: number, limit = LARGE_SELECT_THRESHOLD) {
+  const [filter, setFilter] = useState('');
+  const deferredFilter = useDeferredValue(filter);
+  const isLarge = itemCount > limit;
+
+  useEffect(() => {
+    if (!isLarge && filter !== '') {
+      setFilter('');
+    }
+  }, [isLarge, filter]);
+
+  const effectiveQuery = isLarge ? (filter === '' ? '' : deferredFilter) : '';
+  return { isLarge, filter, setFilter, effectiveQuery };
+}
+
+export function capSelectOptions<T>(
+  items: readonly T[],
+  options: {
+    query: string;
+    selectedKey?: string | null;
+    keyOf: (item: T) => string;
+    textOf: (item: T) => string;
+    isPriority?: (item: T) => boolean;
+    limit?: number;
+  },
+): { visible: T[]; totalMatched: number; truncated: boolean } {
+  const limit = options.limit ?? LARGE_SELECT_THRESHOLD;
+  // Small lists hide the filter box in the UI, so never trap them behind a leftover query.
+  if (items.length <= limit) {
+    return { visible: items as T[], totalMatched: items.length, truncated: false };
+  }
+  const needle = options.query.trim().toLowerCase();
+  const selectedKey = options.selectedKey ?? '';
+  let selectedItem: T | undefined;
+  const priorityMatches: T[] = [];
+  const normalMatches: T[] = [];
+  for (const item of items) {
+    const key = options.keyOf(item);
+    if (selectedKey && key === selectedKey) selectedItem = item;
+    if (needle && !options.textOf(item).toLowerCase().includes(needle)) continue;
+    if (options.isPriority?.(item)) priorityMatches.push(item);
+    else normalMatches.push(item);
+  }
+  const totalMatched = priorityMatches.length + normalMatches.length;
+  const visible: T[] = [];
+  const seen = new Set<string>();
+  if (selectedItem) {
+    seen.add(options.keyOf(selectedItem));
+    visible.push(selectedItem);
+  }
+  for (const list of [priorityMatches, normalMatches]) {
+    for (const item of list) {
+      if (visible.length >= limit) break;
+      const key = options.keyOf(item);
+      if (!seen.has(key)) {
+        seen.add(key);
+        visible.push(item);
+      }
+    }
+    if (visible.length >= limit) break;
+  }
+  return { visible, totalMatched, truncated: totalMatched > visible.length };
 }

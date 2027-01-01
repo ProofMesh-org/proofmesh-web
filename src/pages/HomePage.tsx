@@ -1,14 +1,15 @@
 /* Landing page: what ProofMesh is, how to join in one command, where the
  * community lives and how many members are online right now. */
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import { SITE } from '@/config/site';
-import { useSession } from '@/core/session';
+import { useSessionAccess } from '@/core/session';
 import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 import { CopyButton } from '@/components/ui';
 import { InstallCommand } from '@/components/InstallCommand';
 import { CommunityQr } from '@/features/join/CommunityQr';
+import { HomeLeaderboardPreview } from '@/features/home/HomeLeaderboardPreview';
 import { ArrowIcon, ProofMeshMark } from '@/components/icons';
 import { OnlineBadge } from '@/components/OnlineBadge';
 import { WelcomeBanner } from '@/features/welcome/WelcomeBanner';
@@ -18,7 +19,7 @@ import {
   installCommand,
   installerChannel,
   type Platform,
-} from '@/features/join/install';
+} from '@/core/install';
 import '@/styles/home-flow.css';
 
 export function HomePage() {
@@ -57,7 +58,7 @@ export function HomePage() {
         <h1 id="hero-title">{SITE.name}</h1>
         <p className="tagline">
           {/* Keep each clause on one line so CJK text never breaks mid-word. */}
-          {SITE.tagline.split(/(?<=，)/).map((phrase) => (
+          {TAGLINE_PHRASES.map((phrase) => (
             <span key={phrase} className="phrase">
               {phrase}
             </span>
@@ -88,9 +89,13 @@ export function HomePage() {
         <JoinCard sectionRef={joinRef} />
         <CommunityCard />
       </div>
+
+      <HomeLeaderboardPreview />
     </div>
   );
 }
+
+const TAGLINE_PHRASES = SITE.tagline.split(/(?<=，)/);
 
 /** Long, open curves give the home ground a slow current without becoming a
  *  band or a box. The rails are the quiet line; the same paths carry a short
@@ -106,14 +111,20 @@ const HOME_FLOW_PATHS = [
 /* ------------------------------- one-click join ------------------------------ */
 
 function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> }) {
-  const { bootstrap, bootstrapReady } = useSession();
+  const { bootstrap, bootstrapReady } = useSessionAccess();
   const [platform, setPlatform] = useState<Platform>(detectPlatform);
   const tabsRef = useSlidingIndicator<HTMLDivElement>(platform);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const baseId = useId();
 
-  const { scripts: origin, dev } = installerChannel(bootstrap.installer_origin, bootstrap.github_device_pat, bootstrap.installer_channel);
-  const command = bootstrapReady && origin ? installCommand(platform, origin, { roles: ['prover'] }) : null;
+  const { scripts: origin, dev } = useMemo(
+    () => installerChannel(bootstrap.installer_origin, bootstrap.github_device_pat, bootstrap.installer_channel),
+    [bootstrap.installer_origin, bootstrap.github_device_pat, bootstrap.installer_channel],
+  );
+  const command = useMemo(
+    () => (bootstrapReady && origin ? installCommand(platform, origin, { roles: ['prover'] }) : null),
+    [bootstrapReady, origin, platform],
+  );
   const current = PLATFORMS.find((item) => item.id === platform) ?? PLATFORMS[0];
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -193,7 +204,7 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
 
 /* --------------------------------- community -------------------------------- */
 
-function CommunityCard() {
+const CommunityCard = memo(function CommunityCard() {
   const { qqGroup, qqJoinUrl, qrImage } = SITE.community;
   return (
     <section className="card community-card" aria-labelledby="community-title">
@@ -227,4 +238,4 @@ function CommunityCard() {
       <p className="hint card-foot">交流 Lean 4 形式化、多 Agent 协作证明、集群部署与算力贡献。</p>
     </section>
   );
-}
+});

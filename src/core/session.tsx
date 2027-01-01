@@ -60,6 +60,8 @@ export interface SessionAccess {
   canCreateTask: boolean;
   /** Connected callers, or anyone when the Host allows a tokenless workbench. */
   canOpenWorkbench: boolean;
+  /** Re-resolves deployment capabilities in place without resetting bootstrapReady. */
+  refreshBootstrap: () => Promise<void>;
 }
 
 export interface SessionValue extends SessionAccess {
@@ -606,9 +608,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     bootstrap, bootstrapReady, connected, authEpoch, client, rolesReady,
     memberId, isAdmin, isPlanner, isProver, verifierOnly, hostCredential, canCreateTask, healthFailed,
     canOpenWorkbench: connected || Boolean(bootstrap.tokenless_workbench),
+    refreshBootstrap,
   }), [
     bootstrap, bootstrapReady, connected, authEpoch, client, rolesReady,
     memberId, isAdmin, isPlanner, isProver, verifierOnly, hostCredential, canCreateTask, healthFailed,
+    refreshBootstrap,
   ]);
 
   const value = useMemo<SessionValue>(() => {

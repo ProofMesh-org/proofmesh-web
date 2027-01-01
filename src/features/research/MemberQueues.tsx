@@ -1,8 +1,9 @@
+import { memo, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
 import { CopyButton } from '@/components/ui';
 import { useQuery } from '@/core/hooks';
-import { useSession } from '@/core/session';
+import { useSessionAccess } from '@/core/session';
 import { readCollection, type ClaimableWork, type MemberCollection, type PendingDelivery } from './memberReads';
 import { evidenceLabel, researchKindLabel, verificationLabel } from './verification';
 import './MemberQueues.css';
@@ -16,11 +17,16 @@ function Identifier({ label, id }: { label: string; id: string }) {
   );
 }
 
-function WorkRow({ work }: { work: ClaimableWork }) {
-  const { state } = useLocation();
+const WorkRow = memo(function WorkRow({
+  work,
+  locationState,
+}: {
+  work: ClaimableWork;
+  locationState: unknown;
+}) {
   return (
     <li>
-      <strong><Link state={state} to={`/projects/${encodeURIComponent(work.project_id)}/work/${encodeURIComponent(work.work_id)}`}>{work.title}</Link></strong>
+      <strong><Link state={locationState} to={`/projects/${encodeURIComponent(work.project_id)}/work/${encodeURIComponent(work.work_id)}`}>{work.title}</Link></strong>
       <p>{work.bench_id} · {researchKindLabel(work.kind)} · 清单 {work.manifest_version}</p>
       <p>版本 {work.work_version} · 租约轮次 {work.lease_epoch}</p>
       {work.sources.length === 1 ? (
@@ -29,20 +35,25 @@ function WorkRow({ work }: { work: ClaimableWork }) {
       <Identifier label="工作" id={work.work_id} />
     </li>
   );
-}
+});
 
-function DeliveryRow({ item }: { item: PendingDelivery }) {
-  const { state } = useLocation();
+const DeliveryRow = memo(function DeliveryRow({
+  item,
+  locationState,
+}: {
+  item: PendingDelivery;
+  locationState: unknown;
+}) {
   const evidence = evidenceLabel(item.evidence_level);
   return (
     <li>
-      <strong><Link state={state} to={`/projects/${encodeURIComponent(item.project_id)}/deliveries/${encodeURIComponent(item.delivery_id)}`}>{item.work_id} · 版本 {item.version}</Link></strong>
+      <strong><Link state={locationState} to={`/projects/${encodeURIComponent(item.project_id)}/deliveries/${encodeURIComponent(item.delivery_id)}`}>{item.work_id} · 版本 {item.version}</Link></strong>
       <p>{item.bench_id} · {researchKindLabel(item.kind)} · 作者 {item.author_id}</p>
       <p>{evidence} · 复核状态：待复核 · 验证状态：{verificationLabel(item.verification_status)}</p>
       <Identifier label="交付" id={item.delivery_id} />
     </li>
   );
-}
+});
 
 function Collection({
   projectId,
@@ -53,7 +64,7 @@ function Collection({
   kind: MemberCollection;
   refreshToken?: number;
 }) {
-  const { client, memberId, authEpoch } = useSession();
+  const { client, memberId, authEpoch } = useSessionAccess();
   const { pathname, search, hash, state } = useLocation();
   const navigate = useNavigate();
   // Keep both cursor stacks on this history entry, scoped to its reader.
@@ -65,8 +76,24 @@ function Collection({
     state: { ...state, queues: { ...queues, [kind]: cursors } },
   });
   const after = history.at(-1);
+  const identityRef = useRef<{ authEpoch: number; memberId: string | null; hydrated: boolean; gen: number }>({
+    authEpoch,
+    memberId,
+    hydrated: memberId !== null,
+    gen: 0,
+  });
+  if (identityRef.current.authEpoch !== authEpoch) {
+    identityRef.current = { authEpoch, memberId, hydrated: memberId !== null, gen: 0 };
+  } else if (identityRef.current.memberId !== memberId) {
+    if (!identityRef.current.hydrated && identityRef.current.memberId === null && memberId !== null) {
+      identityRef.current = { authEpoch, memberId, hydrated: true, gen: identityRef.current.gen };
+    } else {
+      identityRef.current = { authEpoch, memberId, hydrated: true, gen: identityRef.current.gen + 1 };
+    }
+  }
   const { data, error, loading, refresh } = useQuery({
-    key: JSON.stringify([projectId, kind, after, refreshToken]),
+    clearDataOnUnauthorized: true,
+    key: JSON.stringify([projectId, kind, after, refreshToken, authEpoch, identityRef.current.gen]),
     fetcher: (signal) => readCollection(client, signal, projectId, kind, after),
   });
   const work = kind === 'work';
@@ -97,8 +124,8 @@ function Collection({
       ) : (
         <ul>
           {data.kind === 'work'
-            ? data.rows.map((work) => <WorkRow key={work.work_id} work={work} />)
-            : data.rows.map((item) => <DeliveryRow key={item.delivery_id} item={item} />)}
+            ? data.rows.map((work) => <WorkRow key={work.work_id} work={work} locationState={state} />)
+            : data.rows.map((item) => <DeliveryRow key={item.delivery_id} item={item} locationState={state} />)}
         </ul>
       )}
       {(after || next) && (

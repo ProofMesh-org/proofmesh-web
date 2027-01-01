@@ -1,7 +1,15 @@
 /* Sub-tab 3: Task notes & planner broadcasts timeline + composer. */
 
 import { useBeforeUnload, useBlocker } from 'react-router-dom';
-import { useState, type FormEvent } from 'react';
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { errorMessage } from '@/api/client';
 import { hasMcpCapability } from '@/api/config';
 import { commands, mcpToolResult } from '@/api/endpoints';
@@ -9,10 +17,11 @@ import type { TaskDetail, TaskNote } from '@/api/types';
 import { Badge, Modal, useToast } from '@/components/ui';
 import { MarkdownBody, MarkdownEditor } from '@/components/MarkdownPreview';
 import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
-import { summarizeText } from '@/core/format';
+import { formatInteger, summarizeText } from '@/core/format';
 import type { QueryResult } from '@/core/hooks';
 import { isVerifierOnlyRoles } from '@/core/roles';
 import { useSession } from '@/core/session';
+import { useCappedNodeFilter } from './nodeSelectFilter';
 import {
   NOTE_KIND_OPTIONS,
   formatTimestamp,
@@ -53,6 +62,71 @@ function UnsavedNoteGuard() {
   );
 }
 
+const MAX_NOTE_NODE_OPTIONS = 300;
+
+const NotesTimeline = memo(function NotesTimeline({
+  notes,
+  delimiter,
+  onJumpNode,
+  onViewNote,
+}: {
+  notes: TaskNote[];
+  delimiter: string | undefined;
+  onJumpNode: (nodeId: string) => void;
+  onViewNote: (note: TaskNote, cleanContent: string) => void;
+}) {
+  return (
+    <ol className="wb-timeline wb-history-scroll-lg" tabIndex={0} aria-label="笔记时间线滚动列表">
+      {notes.map((note) => {
+        const kindMeta = noteKindMeta(note.kind);
+        const isAuthoritative =
+          note.authority === 'authoritative'
+          || (note.authority === 'planner' && note.kind === 'planner_broadcast');
+        const cleanContent = stripUntrustedDelimiter(note.content, delimiter);
+        const preview = summarizeText(cleanContent, 180, 3);
+        return (
+          <li key={String(note.note_id)} className="wb-timeline-item">
+            <div className="wb-timeline-head">
+              <div className="cluster" style={{ gap: 6 }}>
+                <Badge tone={kindMeta.tone}>{kindMeta.label}</Badge>
+                {isAuthoritative ? <Badge tone="flesh">权威广播</Badge> : null}
+                <strong className="wb-note-author">{note.author_member || note.author_role}</strong>
+                <span className="hint">{note.author_role}</span>
+                {note.node_id ? (
+                  <button
+                    type="button"
+                    className="wb-chip wb-chip-button wb-mono"
+                    onClick={() => onJumpNode(note.node_id!)}
+                  >
+                    节点 {note.node_id}
+                  </button>
+                ) : null}
+              </div>
+              <time className="hint wb-mono">{formatTimestamp(note.created_at)}</time>
+            </div>
+            {preview.truncated ? (
+              <div className="stack" data-gap="xs">
+                <p className="wb-summary-text">{preview.summary}</p>
+                <div>
+                  <button
+                    type="button"
+                    className="button button-small button-quiet"
+                    onClick={() => onViewNote(note, cleanContent)}
+                  >
+                    查看详情
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <MarkdownBody source={cleanContent} className="wb-note-body" />
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+});
+
 export function NotesTab({
   task, query, onJumpNode, onNotePosted, historyRows, onToggleHistory, onLoadMoreHistory,
 }: NotesTabProps) {
@@ -69,12 +143,87 @@ export function NotesTab({
   const [kind, setKind] = useState('proof_idea');
   const [nodeId, setNodeId] = useState('');
   const [content, setContent] = useState('');
-  const target = nodeId ? task.nodes?.find((node) => node.node_id === nodeId) : undefined;
+  const allNodes = task.nodes ?? [];
+  const {
+    nodeFilter,
+    setNodeFilter,
+    effectiveNeedle: effectiveNodeNeedle,
+    showFilterInput,
+  } = useCappedNodeFilter(allNodes.length, MAX_NOTE_NODE_OPTIONS);
+  const nodeById = useMemo(
+    () => new Map(allNodes.map((node) => [node.node_id, node])),
+    [allNodes],
+  );
+  const target = nodeId ? nodeById.get(nodeId) : undefined;
   const canUseTemplate = target && Number.isInteger(target.version) && (kind === 'proof_idea' || kind === 'blocker');
   const [editorRevision, setEditorRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
   const [viewingNote, setViewingNote] = useState<{ note: TaskNote; content: string } | null>(null);
+
+  const jumpNodeRef = useRef(onJumpNode);
+  useLayoutEffect(() => {
+    jumpNodeRef.current = onJumpNode;
+  }, [onJumpNode]);
+  const handleJumpNode = useCallback((id: string) => jumpNodeRef.current(id), []);
+  const handleViewNote = useCallback(
+    (note: TaskNote, cleanContent: string) => setViewingNote({ note, content: cleanContent }),
+    [],
+  );
+
+  const noteNodeOptions = useMemo(() => {
+    if (allNodes.length <= MAX_NOTE_NODE_OPTIONS) {
+      return {
+        options: allNodes.map((node) => ({
+          nodeId: node.node_id,
+          label: `${node.node_id}（${nodeStatusMeta(node.status).label}）`,
+        })),
+        matchedCount: allNodes.length,
+        truncated: false,
+      };
+    }
+
+    const activeMatches: typeof allNodes = [];
+    const settledMatches: typeof allNodes = [];
+    for (const node of allNodes) {
+      const statusLabel = nodeStatusMeta(node.status).label;
+      if (
+        effectiveNodeNeedle &&
+        !node.node_id.toLowerCase().includes(effectiveNodeNeedle) &&
+        !node.status.toLowerCase().includes(effectiveNodeNeedle) &&
+        !statusLabel.toLowerCase().includes(effectiveNodeNeedle)
+      ) {
+        continue;
+      }
+      if (node.status === 'VERIFIED' || node.status === 'PRUNED' || node.status === 'DECOMPOSED') {
+        settledMatches.push(node);
+      } else {
+        activeMatches.push(node);
+      }
+    }
+
+    const matchedCount = activeMatches.length + settledMatches.length;
+    const combined =
+      matchedCount > MAX_NOTE_NODE_OPTIONS
+        ? [...activeMatches, ...settledMatches].slice(0, MAX_NOTE_NODE_OPTIONS)
+        : [...activeMatches, ...settledMatches];
+    const options = combined.map((node) => ({
+      nodeId: node.node_id,
+      label: `${node.node_id}（${nodeStatusMeta(node.status).label}）`,
+    }));
+    if (target && !options.some((opt) => opt.nodeId === target.node_id)) {
+      if (options.length >= MAX_NOTE_NODE_OPTIONS) options.pop();
+      options.unshift({
+        nodeId: target.node_id,
+        label: `${target.node_id}（${nodeStatusMeta(target.status).label}）`,
+      });
+    }
+    return {
+      options,
+      matchedCount,
+      truncated: matchedCount > MAX_NOTE_NODE_OPTIONS,
+    };
+  }, [allNodes, target, effectiveNodeNeedle]);
 
   const dirty = Boolean(content || nodeId || kind !== 'proof_idea');
   useUnsavedDraftGuard(dirty);
@@ -143,54 +292,12 @@ export function NotesTab({
           <div className="empty">该任务暂无笔记或规划广播。</div>
         ) : null}
         {notes.length > 0 ? (
-          <ol className="wb-timeline wb-history-scroll-lg" tabIndex={0} aria-label="笔记时间线滚动列表">
-            {notes.map((note) => {
-              const kindMeta = noteKindMeta(note.kind);
-              const isAuthoritative =
-                note.authority === 'authoritative'
-                || (note.authority === 'planner' && note.kind === 'planner_broadcast');
-              const cleanContent = stripUntrustedDelimiter(note.content, delimiter);
-              const preview = summarizeText(cleanContent, 180, 3);
-              return (
-                <li key={String(note.note_id)} className="wb-timeline-item">
-                  <div className="wb-timeline-head">
-                    <div className="cluster" style={{ gap: 6 }}>
-                      <Badge tone={kindMeta.tone}>{kindMeta.label}</Badge>
-                      {isAuthoritative ? <Badge tone="flesh">权威广播</Badge> : null}
-                      <strong className="wb-note-author">{note.author_member || note.author_role}</strong>
-                      <span className="hint">{note.author_role}</span>
-                      {note.node_id ? (
-                        <button
-                          type="button"
-                          className="wb-chip wb-chip-button wb-mono"
-                          onClick={() => onJumpNode(note.node_id!)}
-                        >
-                          节点 {note.node_id}
-                        </button>
-                      ) : null}
-                    </div>
-                    <time className="hint wb-mono">{formatTimestamp(note.created_at)}</time>
-                  </div>
-                  {preview.truncated ? (
-                    <div className="stack" data-gap="xs">
-                      <p className="wb-summary-text">{preview.summary}</p>
-                      <div>
-                        <button
-                          type="button"
-                          className="button button-small button-quiet"
-                          onClick={() => setViewingNote({ note, content: cleanContent })}
-                        >
-                          查看详情
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <MarkdownBody source={cleanContent} className="wb-note-body" />
-                  )}
-                </li>
-              );
-            })}
-          </ol>
+          <NotesTimeline
+            notes={notes}
+            delimiter={delimiter}
+            onJumpNode={handleJumpNode}
+            onViewNote={handleViewNote}
+          />
         ) : null}
       </section>
 
@@ -230,6 +337,18 @@ export function NotesTab({
               <label className="field-label" htmlFor="wb-note-node">
                 关联节点（可选）
               </label>
+              {showFilterInput ? (
+                <input
+                  type="search"
+                  className="input wb-mono-input"
+                  aria-label="筛选关联节点"
+                  disabled={busy}
+                  placeholder={`筛选关联节点 ID 或状态（共 ${formatInteger(allNodes.length)} 个）…`}
+                  value={nodeFilter}
+                  onChange={(event) => setNodeFilter(event.target.value)}
+                  style={{ marginBottom: 6 }}
+                />
+              ) : null}
               <select
                 id="wb-note-node"
                 disabled={busy}
@@ -238,12 +357,17 @@ export function NotesTab({
                 onChange={(event) => setNodeId(event.target.value)}
               >
                 <option value="">整个任务</option>
-                {(task.nodes ?? []).map((node) => (
-                  <option key={node.node_id} value={node.node_id}>
-                    {node.node_id}（{nodeStatusMeta(node.status).label}）
+                {noteNodeOptions.options.map((opt) => (
+                  <option key={opt.nodeId} value={opt.nodeId}>
+                    {opt.label}
                   </option>
                 ))}
               </select>
+              {noteNodeOptions.truncated ? (
+                <span className="field-hint">
+                  当前展示 {formatInteger(noteNodeOptions.options.length)} / {formatInteger(noteNodeOptions.matchedCount)} 个节点，输入关键字可检索任意节点。
+                </span>
+              ) : null}
             </div>
 
             <div className="field">

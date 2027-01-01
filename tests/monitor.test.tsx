@@ -206,6 +206,115 @@ describe('monitor page', () => {
     expect(calls.some(({ path }) => path === '/api/verifiers')).toBe(false);
   });
 
+  it('omits tasks_summary on the overview tab when live_task_status_counts is advertised and fetches task rows lazily on tab switch', async () => {
+    const original = sampleSnapshot();
+    const compactSnap = {
+      ...original,
+      tasks_summary: undefined,
+      outcomes: {
+        ...original.outcomes,
+        tasks_total: 3,
+        tasks_merged: 3,
+        task_status_counts: { MERGED: 2, ARCHIVED: 1 },
+      },
+    };
+    const { calls } = mockHost(
+      anonymousHost(
+        { body: original },
+        {
+          'GET /api/web/bootstrap': { body: { github_enabled: false, live_task_status_counts: true } },
+          '/api/cluster/live?public=1&omit=tasks_summary%2Cleaderboards': { body: compactSnap },
+        },
+      ),
+    );
+    renderMonitorIsolated();
+    const tasksRegion = await screen.findByRole('region', { name: '任务' });
+    expect(within(tasksRegion).getByText('已合并').nextElementSibling).toHaveTextContent('2');
+    expect(within(tasksRegion).getByText('已归档 1')).toBeVisible();
+    expect(calls.some((call) => call.path.includes('omit=tasks_summary%2Cleaderboards'))).toBe(true);
+    expect(calls.some((call) => call.path.endsWith('omit=leaderboards'))).toBe(false);
+
+    fireEvent.click(screen.getByRole('tab', { name: /任务进度/ }));
+    await waitFor(() => expect(calls.some((call) => call.path.endsWith('omit=leaderboards'))).toBe(true));
+  });
+
+  it('temporarily falls back to the tasks snapshot when a lightweight summary lacks valid task_status_counts and resumes lightweight mode upon recovery', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
+    try {
+      const original = sampleSnapshot();
+      let mode: 'missing' | 'mismatch' | 'recovered' = 'missing';
+      const fullTasksSnap = {
+        ...original,
+        tasks_summary: [
+          { task_id: 't1', status: 'MERGED' },
+          { task_id: 't2', status: 'ACTIVE' },
+          { task_id: 't3', status: 'ARCHIVED' },
+        ],
+        outcomes: {
+          ...original.outcomes,
+          tasks_total: 3,
+          tasks_merged: 2,
+        },
+      };
+      const { calls } = mockHost(
+        anonymousHost(
+          { body: fullTasksSnap },
+          {
+            'GET /api/web/bootstrap': { body: { github_enabled: false, live_task_status_counts: true } },
+            '/api/cluster/live?public=1&omit=tasks_summary%2Cleaderboards': () => ({
+              body: {
+                ...original,
+                tasks_summary: undefined,
+                outcomes: {
+                  ...original.outcomes,
+                  tasks_total: 3,
+                  tasks_merged: 2,
+                  task_status_counts:
+                    mode === 'missing'
+                      ? undefined
+                      : mode === 'mismatch'
+                        ? { MERGED: 1 }
+                        : { MERGED: 2, ARCHIVED: 1 },
+                },
+              },
+            }),
+            '/api/cluster/live?public=1&omit=leaderboards': { body: fullTasksSnap },
+          },
+        ),
+      );
+
+      renderMonitorIsolated();
+      const tasksRegion = await screen.findByRole('region', { name: '任务' });
+      await waitFor(() =>
+        expect(calls.filter((call) => call.path.endsWith('omit=leaderboards')).length).toBe(1),
+      );
+      expect(within(tasksRegion).getByText('已合并').nextElementSibling).toHaveTextContent('1');
+      expect(within(tasksRegion).getByText('已归档 1')).toBeVisible();
+
+      mode = 'mismatch';
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+      });
+      expect(within(tasksRegion).getByText('已合并').nextElementSibling).toHaveTextContent('1');
+
+      mode = 'recovered';
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+      });
+      await waitFor(() =>
+        expect(within(tasksRegion).getByText('已合并').nextElementSibling).toHaveTextContent('2'),
+      );
+      const tasksCallsAtRecovery = calls.filter((call) => call.path.endsWith('omit=leaderboards')).length;
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+      });
+      expect(calls.filter((call) => call.path.endsWith('omit=leaderboards')).length).toBe(tasksCallsAtRecovery);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([0, 13])('uses %i current merges even when an archive retains its source', async (merged) => {
     const snap = sampleSnapshot();
     snap.tasks_summary = [
@@ -562,20 +671,26 @@ describe('monitor data freshness', () => {
     expect(screen.getByText(/暂时无法读取排行榜/)).toBeVisible();
   });
 
-  it('labels peak RSS as a per-task measurement and omits missing samples', async () => {
+  it('labels peak RSS as a per-task measurement, preserves zero, and omits missing or invalid samples', async () => {
     const snapshot: LiveSnapshot = sampleSnapshot();
     snapshot.recent_activity = {
       recent_verifications: [
         { run_id: 1, peak_rss_mb: 101.83 },
-        { run_id: 2, peak_rss_mb: null },
-        { run_id: 3 },
+        { run_id: 2, peak_rss_mb: 0 },
+        { run_id: 3, peak_rss_mb: null },
+        { run_id: 4 },
+        { run_id: 5, peak_rss_mb: -5 },
+        { run_id: 6, peak_rss_mb: Number.NaN },
       ],
     };
     mockHost(authenticatedHost({ body: snapshot }));
     renderMonitorIsolated('/monitor?tab=leaderboard');
     const recent = await screen.findByRole('region', { name: '近期验证记录' });
-    expect(recent).toHaveTextContent('任务峰值内存 101.83 MiB');
-    expect(within(recent).getAllByText(/任务峰值内存/)).toHaveLength(1);
+    const rssEntries = within(recent).getAllByText(/任务峰值内存/);
+    expect(rssEntries).toHaveLength(2);
+    expect(rssEntries[0]).toHaveTextContent('任务峰值内存 101.83 MiB');
+    expect(rssEntries[0]).toHaveAttribute('title', expect.stringContaining('峰值常驻内存'));
+    expect(rssEntries[1]).toHaveTextContent('任务峰值内存 0 MiB');
   });
 
   it('recovers a missing snapshot separately from scores and stops refreshing a hidden board', async () => {

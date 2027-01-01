@@ -3289,3 +3289,409 @@ describe('WorkbenchPage · sub-tabs (merged, notes, proposals/policy, exploratio
     expect(resultPanel.compareDocumentPosition(lookupForm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
+
+describe('WorkbenchPage · server-paged task catalog (task_catalog_pages)', () => {
+  it('fetches /api/tasks?view=catalog instead of full /api/tasks and delegates filters, paging, and status_counts', async () => {
+    writeStoredToken('tok-prover');
+    const { calls } = mockHost(
+      authRoutes('prover', {
+        'GET /api/web/bootstrap': {
+          body: {
+            github_enabled: false,
+            task_tree_pages: true,
+            task_catalog_pages: true,
+            capabilities: ['tasks', 'mcp'],
+          },
+        },
+        'GET /api/tasks?view=catalog&page=1&limit=10': {
+          body: {
+            items: [SAMPLE_TASKS[0]],
+            page: 1,
+            limit: 10,
+            total: 25,
+            has_more: true,
+            status_counts: {
+              ALL: 25,
+              ACTIVE: 20,
+              NEEDS_REPLAN: 2,
+              PENDING_PROPOSALS: 0,
+              MERGED: 3,
+              MERGE_FAILED: 0,
+              ARCHIVED: 2,
+            },
+            attention_count: 4,
+          },
+        },
+        'GET /api/tasks?view=catalog&page=2&limit=10': {
+          body: {
+            items: [SAMPLE_TASKS[1]],
+            page: 2,
+            limit: 10,
+            total: 25,
+            has_more: true,
+          },
+        },
+        'GET /api/tasks?view=catalog&page=1&limit=10&status=MERGED&leased=1&sort=leased-desc': {
+          body: {
+            items: [SAMPLE_TASKS[1]],
+            page: 1,
+            limit: 10,
+            total: 1,
+            has_more: false,
+          },
+        },
+        'GET /api/tasks?view=catalog&page=1&limit=10&q=collatz': {
+          body: {
+            items: [SAMPLE_TASKS[2]],
+            page: 1,
+            limit: 10,
+            total: 1,
+            has_more: false,
+          },
+        },
+      }),
+    );
+
+    renderWorkbench('/workbench');
+    expect(await screen.findByText('L-deep-tree-069')).toBeVisible();
+    expect(calls.some((call) => call.path === '/api/tasks')).toBe(false);
+    expect(calls.some((call) => call.path === '/api/tasks?view=catalog&page=1&limit=10')).toBe(true);
+
+    const statusGroup = screen.getByRole('group', { name: '按任务状态筛选' });
+    expect(within(statusGroup).getByRole('button', { name: /全部/ })).toHaveTextContent('25');
+    expect(within(statusGroup).getByRole('button', { name: /进行中/ })).toHaveTextContent('20');
+    expect(screen.getByRole('button', { name: /需关注/ })).toHaveTextContent('4');
+
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(await screen.findByText('L-task-010')).toBeVisible();
+
+    fireEvent.change(screen.getByLabelText('任务排序'), { target: { value: 'leased-desc' } });
+    fireEvent.click(screen.getByLabelText('仅显示证明中的任务'));
+    fireEvent.click(within(statusGroup).getByRole('button', { name: /已合并/ }));
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) => call.path === '/api/tasks?view=catalog&page=1&limit=10&status=MERGED&leased=1&sort=leased-desc',
+        ),
+      ).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    fireEvent.change(screen.getByLabelText('任务排序'), { target: { value: 'recent' } });
+    fireEvent.change(screen.getByLabelText('搜索任务'), { target: { value: 'collatz' } });
+    expect(await screen.findByText('L-task-fail')).toBeVisible();
+  });
+
+  it('isolates retained catalog snapshots across identity switches and clears cached rows on auth denial', async () => {
+    writeStoredToken('tok-bob');
+    let resolveAliceCatalog!: (response: Response) => void;
+    const aliceCatalogPending = new Promise<Response>((resolve) => {
+      resolveAliceCatalog = resolve;
+    });
+    let denyAliceNext = false;
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      const auth = new Headers(init?.headers).get('Authorization');
+      if (url.pathname === '/api/web/bootstrap') {
+        return json({
+          github_enabled: false,
+          task_tree_pages: true,
+          task_catalog_pages: true,
+          capabilities: ['tasks', 'mcp'],
+        });
+      }
+      if (url.pathname === '/api/health') {
+        return json(
+          auth === 'Bearer tok-alice'
+            ? { ok: true, role: 'prover', roles: ['prover'], member_id: 'alice' }
+            : { ok: true, role: 'prover', roles: ['prover'], member_id: 'bob' },
+        );
+      }
+      if (url.pathname === '/api/tasks' && url.searchParams.get('view') === 'catalog') {
+        if (auth === 'Bearer tok-bob') {
+          return json({
+            items: [{ ...SAMPLE_TASKS[0], task_id: 'L-bob-secret', module_name: 'Bob.PrivateTask' }],
+            page: 1,
+            limit: 10,
+            total: 7,
+            has_more: false,
+            status_counts: { ALL: 7, ACTIVE: 7, NEEDS_REPLAN: 0, PENDING_PROPOSALS: 0, MERGED: 0, MERGE_FAILED: 0, ARCHIVED: 0 },
+            attention_count: 0,
+          });
+        }
+        if (denyAliceNext) {
+          return json({ error: 'catalog forbidden' }, 403);
+        }
+        return aliceCatalogPending;
+      }
+      return json({});
+    }));
+
+    function SwitchToAlice() {
+      const { setToken } = useSession();
+      return (
+        <button type="button" onClick={() => setToken('tok-alice')}>
+          switch-alice
+        </button>
+      );
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/workbench']}>
+        <SessionProvider>
+          <ToastProvider>
+            <ConfirmProvider>
+              <SwitchToAlice />
+              <Routes>
+                <Route path="/workbench" element={<WorkbenchPage />} />
+              </Routes>
+            </ConfirmProvider>
+          </ToastProvider>
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('L-bob-secret')).toBeVisible();
+    const statusGroup = screen.getByRole('group', { name: '按任务状态筛选' });
+    expect(within(statusGroup).getByRole('button', { name: /全部/ })).toHaveTextContent('7');
+
+    fireEvent.click(screen.getByRole('button', { name: 'switch-alice' }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('L-bob-secret')).not.toBeInTheDocument();
+      expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+    });
+    expect(within(screen.getByRole('group', { name: '按任务状态筛选' })).getByRole('button', { name: /全部/ })).not.toHaveTextContent('7');
+
+    await act(async () => {
+      resolveAliceCatalog(json({
+        items: [{ ...SAMPLE_TASKS[1], task_id: 'L-alice-own', module_name: 'Alice.PublicTask' }],
+        page: 1,
+        limit: 10,
+        total: 1,
+        has_more: false,
+      }));
+    });
+    expect(await screen.findByText('L-alice-own')).toBeVisible();
+
+    denyAliceNext = true;
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/暂时无法读取任务目录：catalog forbidden/);
+    expect(screen.queryByText('L-alice-own')).not.toBeInTheDocument();
+  });
+
+  it('retains previous page range with a refreshing notice on delayed page turns and surfaces errors after an empty page', async () => {
+    writeStoredToken('tok-prover');
+    const page1Items = Array.from({ length: 10 }, (_, idx) => ({
+      ...SAMPLE_TASKS[0],
+      task_id: `L-p1-${idx + 1}`,
+      module_name: `Conjectures.Page1.Case${idx + 1}`,
+    }));
+    let resolvePage2!: (response: Response) => void;
+    const page2Pending = new Promise<Response>((resolve) => {
+      resolvePage2 = resolve;
+    });
+    let failAllNext = false;
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/web/bootstrap') {
+        return json({
+          github_enabled: false,
+          task_tree_pages: true,
+          task_catalog_pages: true,
+          capabilities: ['tasks', 'mcp'],
+        });
+      }
+      if (url.pathname === '/api/health') {
+        return json({ ok: true, role: 'prover', roles: ['prover'], member_id: 'bob' });
+      }
+      if (url.pathname === '/api/tasks' && url.searchParams.get('view') === 'catalog') {
+        const status = url.searchParams.get('status');
+        const page = Number(url.searchParams.get('page') ?? '1');
+        if (status === 'ARCHIVED') {
+          return json({ items: [], page: 1, limit: 10, total: 0, has_more: false });
+        }
+        if (page === 2) {
+          return page2Pending;
+        }
+        if (failAllNext) {
+          return json({ error: 'catalog backend down' }, 500);
+        }
+        return json({
+          items: page1Items,
+          page: 1,
+          limit: 10,
+          total: 12,
+          has_more: true,
+        });
+      }
+      return json({});
+    }));
+
+    renderWorkbench('/workbench');
+    expect(await screen.findByText('L-p1-1')).toBeVisible();
+    expect(screen.getByText('显示 1–10 / 共 12 项任务')).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('正在加载新筛选或页码，当前暂显第 1 页上次成功读取的结果…');
+    expect(screen.getByText('显示 1–10 / 共 12 项任务（上次结果）')).toBeVisible();
+    expect(screen.queryByText(/显示 11–/)).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolvePage2(json({
+        items: [
+          { ...SAMPLE_TASKS[1], task_id: 'L-p2-11', module_name: 'Conjectures.Page2.Case11' },
+          { ...SAMPLE_TASKS[2], task_id: 'L-p2-12', module_name: 'Conjectures.Page2.Case12' },
+        ],
+        page: 2,
+        limit: 10,
+        total: 12,
+        has_more: false,
+      }));
+    });
+    expect(await screen.findByText('L-p2-11')).toBeVisible();
+    expect(screen.getByText('显示 11–12 / 共 12 项任务')).toBeVisible();
+    expect(screen.queryByText(/当前暂显/)).not.toBeInTheDocument();
+
+    const statusGroup = screen.getByRole('group', { name: '按任务状态筛选' });
+    fireEvent.click(within(statusGroup).getByRole('button', { name: /已归档/ }));
+    expect(await screen.findByText('没有匹配当前筛选条件的任务')).toBeVisible();
+
+    failAllNext = true;
+    fireEvent.click(within(statusGroup).getByRole('button', { name: /全部/ }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('暂时无法读取任务目录：catalog backend down');
+    expect(screen.queryByText('暂无证明任务')).not.toBeInTheDocument();
+
+    failAllNext = false;
+    fireEvent.click(within(alert).getByRole('button', { name: '重试' }));
+    expect(await screen.findByText('L-p1-1')).toBeVisible();
+  });
+
+  it('re-handshakes bootstrap and falls back to /api/tasks while preserving active filters after a Host rollback', async () => {
+    writeStoredToken('tok-prover');
+    let rolledBack = false;
+    let bootstrapCalls = 0;
+    let legacyTaskCalls = 0;
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/web/bootstrap') {
+        bootstrapCalls += 1;
+        return json(
+          rolledBack
+            ? { github_enabled: false, version: '4.5.2', capabilities: ['tasks', 'mcp'] }
+            : {
+                github_enabled: false,
+                version: '4.8.2',
+                task_tree_pages: true,
+                task_catalog_pages: true,
+                capabilities: ['tasks', 'mcp'],
+              },
+        );
+      }
+      if (url.pathname === '/api/health') {
+        return json({ ok: true, role: 'prover', roles: ['prover'], member_id: 'bob' });
+      }
+      if (url.pathname === '/api/tasks' && url.searchParams.get('view') === 'catalog') {
+        if (rolledBack) {
+          return json({ error: 'invalid task catalogue query' }, 400);
+        }
+        return json({
+          items: [SAMPLE_TASKS[1]],
+          page: 1,
+          limit: 10,
+          total: 1,
+          has_more: false,
+        });
+      }
+      if (url.pathname === '/api/tasks') {
+        legacyTaskCalls += 1;
+        return json(SAMPLE_TASKS);
+      }
+      return json({});
+    }));
+
+    renderWorkbench('/workbench?status=MERGED');
+    expect(await screen.findByText('L-task-010')).toBeVisible();
+    expect(legacyTaskCalls).toBe(0);
+    expect(bootstrapCalls).toBe(1);
+
+    rolledBack = true;
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+
+    await waitFor(() => {
+      expect(legacyTaskCalls).toBeGreaterThanOrEqual(1);
+      expect(bootstrapCalls).toBeGreaterThanOrEqual(2);
+    });
+    expect(await screen.findByText('L-task-010')).toBeVisible();
+    expect(screen.queryByText('L-deep-tree-069')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('caps search input at 512 UTF-8 bytes and keeps paged catalog enabled after a validation 400 without fetching full /api/tasks', async () => {
+    writeStoredToken('tok-prover');
+    let legacyTaskCalls = 0;
+    const seenCatalogQueries: string[] = [];
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/web/bootstrap') {
+        return json({
+          github_enabled: false,
+          version: '4.8.2',
+          task_tree_pages: true,
+          task_catalog_pages: true,
+          capabilities: ['tasks', 'mcp'],
+        });
+      }
+      if (url.pathname === '/api/health') {
+        return json({ ok: true, role: 'prover', roles: ['prover'], member_id: 'bob' });
+      }
+      if (url.pathname === '/api/tasks' && url.searchParams.get('view') === 'catalog') {
+        const q = url.searchParams.get('q') ?? '';
+        seenCatalogQueries.push(q);
+        if (new TextEncoder().encode(q).length > 512) {
+          return json({ error: 'invalid task catalog query' }, 400);
+        }
+        return json({
+          items: q ? [] : [SAMPLE_TASKS[0]],
+          page: 1,
+          limit: 10,
+          total: q ? 0 : 1,
+          has_more: false,
+        });
+      }
+      if (url.pathname === '/api/tasks') {
+        legacyTaskCalls += 1;
+        return json(SAMPLE_TASKS);
+      }
+      return json({});
+    }));
+
+    renderWorkbench(`/workbench?q=${'x'.repeat(513)}`);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('暂时无法读取任务目录：invalid task catalog query');
+    expect(legacyTaskCalls).toBe(0);
+
+    const searchInput = screen.getByLabelText('搜索任务');
+    fireEvent.change(searchInput, { target: { value: '汉'.repeat(200) } });
+    expect(new TextEncoder().encode((searchInput as HTMLInputElement).value).length).toBeLessThanOrEqual(512);
+
+    fireEvent.change(searchInput, { target: { value: '' } });
+    expect(await screen.findByText(SAMPLE_TASKS[0].task_id)).toBeVisible();
+    expect(legacyTaskCalls).toBe(0);
+    expect(seenCatalogQueries).toContain('');
+  });
+});

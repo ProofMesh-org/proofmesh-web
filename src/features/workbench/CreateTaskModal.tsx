@@ -1,11 +1,14 @@
 /* Modal form for creating a new proof task (POST /api/tasks). */
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { errorMessage } from '@/api/client';
-import { commands } from '@/api/endpoints';
+import { Link } from 'react-router-dom';
+import { ApiError, errorMessage } from '@/api/client';
+import { hasPlannerFlow } from '@/api/config';
+import { commands, reads } from '@/api/endpoints';
 import type { CreateTaskBody, TaskDetail } from '@/api/types';
 import { Modal, useToast } from '@/components/ui';
 import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
+import { useQuery, useRetryCountdown } from '@/core/hooks';
 import { useSession } from '@/core/session';
 import { parseListInput } from './utils';
 
@@ -16,9 +19,10 @@ export interface CreateTaskModalProps {
 }
 
 export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalProps) {
-  const { client, isAdmin, memberId } = useSession();
+  const { client, isAdmin, memberId, bootstrap, authEpoch, canCreateTask } = useSession();
   const toast = useToast();
   const firstRef = useRef<HTMLInputElement>(null);
+  const quotaErrorRef = useRef<HTMLDivElement>(null);
 
   const [taskId, setTaskId] = useState('');
   const [moduleName, setModuleName] = useState('');
@@ -32,9 +36,28 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
   const [dispatchEnabled, setDispatchEnabled] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [rateError, setRateError] = useState<ApiError | null>(null);
+  const plannerFlow = hasPlannerFlow(bootstrap);
+  const quota = useQuery({
+    key: open && canCreateTask && plannerFlow && memberId && !isAdmin ? `wb-create-quota:${authEpoch}:${memberId}` : null,
+    fetcher: (signal) => reads.plannerStatus(client, signal),
+  });
+  // A quota may have been revoked since the dialog opened. A zero limit
+  // has no time-based reset, even when retry_after_seconds is also zero.
+  const disabledByPolicy = quota.data?.hourly_task_limit === 0
+    || (rateError?.body as { limit_per_hour?: number } | undefined)?.limit_per_hour === 0;
+  const { blocked, remainingSeconds } = useRetryCountdown(open && !disabledByPolicy ? rateError : null);
+  const blockedSubmit = !canCreateTask || busy || blocked || disabledByPolicy;
 
   useEffect(() => {
-    if (!open) return;
+    if (rateError) quotaErrorRef.current?.focus();
+  }, [rateError]);
+
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    const opening = open && !wasOpen.current;
+    wasOpen.current = open;
+    if (!opening) return;
     setTaskId('');
     setModuleName('');
     setFrozenStatement('');
@@ -47,7 +70,8 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
     setDispatchEnabled(true);
     setBusy(false);
     setError('');
-  }, [open, isAdmin, memberId]);
+    setRateError(null);
+  }, [open, isAdmin, memberId, authEpoch]);
 
   useUnsavedDraftGuard(
     open && Boolean(taskId.trim() || moduleName.trim() || frozenStatement.trim()),
@@ -55,7 +79,7 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy) return;
+    if (blockedSubmit) return;
     const mod = moduleName.trim();
     const stmt = frozenStatement.trim();
     if (!mod) {
@@ -93,13 +117,18 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
 
     setBusy(true);
     setError('');
+    setRateError(null);
     try {
       const created = await commands.createTask(client, body);
       toast.show(`任务 ${created.task_id} 已创建`, { tone: 'success' });
       onCreated(created);
       onClose();
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (caught instanceof ApiError && caught.rateLimited && caught.message === 'PLANNER_TASK_RATE_LIMITED') {
+        setRateError(caught);
+      } else {
+        setError(errorMessage(caught));
+      }
     } finally {
       setBusy(false);
     }
@@ -108,7 +137,7 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => { if (!busy) onClose(); }}
       title="创建证明任务"
       size="lg"
       initialFocusRef={firstRef}
@@ -121,7 +150,7 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
             type="submit"
             form="wb-create-task-form"
             className="button button-small button-primary"
-            disabled={busy}
+            disabled={blockedSubmit}
           >
             {busy ? '正在创建…' : '创建任务'}
           </button>
@@ -129,6 +158,36 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
       }
     >
       <form id="wb-create-task-form" className="form-grid" onSubmit={(event) => void submit(event)}>
+        {!canCreateTask ? (
+          <p className="field-error field-wide" role="alert">
+            建题权限已变更，暂时无法提交。草稿保留在此窗口，关闭前请复制保存。
+          </p>
+        ) : rateError || (plannerFlow && (isAdmin || memberId)) ? (
+          <div className="cluster field-wide">
+            {rateError ? (
+              <div className="field-error" ref={quotaErrorRef} tabIndex={-1}>
+                <span role="alert">
+                  {disabledByPolicy ? '当前建题上限为 0，请申请恢复配额。' : '本次建题未成功，已达每小时配额。'}
+                </span>
+                {blocked && <span role="timer">还需等待 {remainingSeconds} 秒。</span>}
+              </div>
+            ) : (
+              <span role="status">
+                {isAdmin ? '管理员不受每小时建题配额限制。'
+                  : disabledByPolicy ? '当前建题上限为 0，暂时无法建题。'
+                  : quota.data ? `过去一小时已建 ${quota.data.used_in_last_hour} / ${quota.data.hourly_task_limit} 题，剩余 ${quota.data.remaining_this_hour} 题。`
+                  : quota.error ? '暂时无法读取建题配额，请以提交结果为准。' : '正在读取建题配额…'}
+              </span>
+            )}
+            {plannerFlow && (rateError || quota.data?.remaining_this_hour === 0) && <QuotaRequestLink />}
+            {plannerFlow && memberId && !isAdmin && !blocked && (
+              <button type="button" className="button button-small button-quiet" disabled={quota.loading}
+                onClick={() => { setRateError(null); quota.refresh(); }}>
+                刷新配额
+              </button>
+            )}
+          </div>
+        ) : null}
         <div className="field">
           <label className="field-label" htmlFor="wb-create-module">
             模块名 / 标题 *
@@ -275,12 +334,21 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
           </label>
         </div>
 
-        {error ? (
+        {error && canCreateTask ? (
           <p id="wb-create-error" className="field-error field-wide" role="alert">
             {error}
           </p>
         ) : null}
       </form>
     </Modal>
+  );
+}
+
+function QuotaRequestLink() {
+  // Open separately so the unsent Lean statement stays in the modal.
+  return (
+    <Link className="button button-small" to="/account?tab=feedback&category=quota_increase" target="_blank" rel="noopener">
+      前往反馈通道申请提额
+    </Link>
   );
 }

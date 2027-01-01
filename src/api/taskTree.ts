@@ -1,7 +1,7 @@
 /** Paged workbench reads. A preview must never be treated as the complete task or proof. */
 import type { NodeRow, TaskDetail } from './types';
 
-export type TreeFilter = 'ALL' | 'OPEN' | 'LEASED' | 'VERIFYING' | 'VERIFIED' | 'DECOMPOSED' | 'NEEDS_REPLAN' | 'PAUSED' | 'FAILED_HISTORY';
+export type TreeFilter = 'ALL' | 'OPEN' | 'STAGED' | 'LEASED' | 'VERIFYING' | 'VERIFIED' | 'DECOMPOSED' | 'NEEDS_REPLAN' | 'PAUSED' | 'FAILED_HISTORY';
 
 export interface TreeRow extends Omit<NodeRow, 'depends_on'> {
   version: number;
@@ -14,8 +14,10 @@ export interface TreeRow extends Omit<NodeRow, 'depends_on'> {
 
 export interface TreeOverview extends Omit<TaskDetail, 'nodes'> {
   root: TreeRow | null;
-  counts: Record<Exclude<TreeFilter, 'FAILED_HISTORY' | 'VERIFYING'>, number> & {
+  counts: Record<Exclude<TreeFilter, 'FAILED_HISTORY' | 'VERIFYING' | 'STAGED'>, number> & {
     FAILED_HISTORY?: number;
+    /** Omitted by older Hosts and when no first-proof batch is pending. */
+    STAGED?: number;
     /** Absent on older page servers. Zero still advertises support. */
     VERIFYING?: number;
   };

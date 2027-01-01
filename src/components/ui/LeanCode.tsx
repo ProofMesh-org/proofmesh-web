@@ -25,6 +25,33 @@ export interface LeanCodeProps {
 /** CopyButton prefixes its label with “复制”, so pass only the object noun. */
 const copyNoun = (label: string) => (label.startsWith('复制') ? label.slice(2) || label : label);
 
+const INITIAL_RENDERED_LINES = 600;
+const LOAD_MORE_LINES = 1200;
+const MAX_DIRECT_EXPAND_LINES = 10_000;
+
+function sliceVisibleLines(
+  code: string,
+  maxLines: number,
+): { slice: string; totalLines: number; renderedLines: number } {
+  let totalLines = 1;
+  let cutIndex = -1;
+  for (let i = 0; i < code.length; i += 1) {
+    const ch = code.charCodeAt(i);
+    if (ch === 13 || ch === 10) {
+      const lineBreakStart = i;
+      if (ch === 13 && code.charCodeAt(i + 1) === 10) i += 1;
+      if (totalLines === maxLines && cutIndex === -1) {
+        cutIndex = lineBreakStart;
+      }
+      totalLines += 1;
+    }
+  }
+  if (cutIndex === -1) {
+    return { slice: code, totalLines, renderedLines: totalLines };
+  }
+  return { slice: code.slice(0, cutIndex), totalLines, renderedLines: maxLines };
+}
+
 /** Read-only, syntax-highlighted Lean 4 source with a line-number gutter. Text only: no HTML injection. */
 export function LeanCode({
   code,
@@ -39,8 +66,19 @@ export function LeanCode({
 }: LeanCodeProps) {
   const [wrapped, setWrapped] = useState(wrap);
   const [expandedOpen, setExpandedOpen] = useState(false);
-  const lines = useMemo(() => tokenizeLeanLines(code), [code]);
-  const lastLine = startLine + lines.length - 1;
+  const [limitState, setLimitState] = useState<{ code: string; limit: number }>(() => ({
+    code,
+    limit: INITIAL_RENDERED_LINES,
+  }));
+  const maxLines = limitState.code === code ? limitState.limit : INITIAL_RENDERED_LINES;
+  const { slice, totalLines, renderedLines } = useMemo(
+    () => sliceVisibleLines(code, maxLines),
+    [code, maxLines],
+  );
+  const lines = useMemo(() => tokenizeLeanLines(slice), [slice]);
+  const lastLine = startLine + totalLines - 1;
+  const remainingLines = Math.max(0, totalLines - renderedLines);
+  const hasMoreLines = remainingLines > 0;
   const bodyStyle = {
     '--lean-gutter': `${String(lastLine).length}ch`,
     ...(maxHeight ? { maxHeight: `${maxHeight}px` } : {}),
@@ -104,6 +142,46 @@ export function LeanCode({
               ))}
             </code>
           </pre>
+          {hasMoreLines ? (
+            <div
+              className="cluster"
+              role="status"
+              style={{
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 8,
+                padding: '8px 12px',
+                borderTop: '1px solid var(--border, rgba(128, 128, 128, 0.2))',
+              }}
+            >
+              <span className="hint">
+                已渲染前 {renderedLines.toLocaleString('zh-CN')} / {totalLines.toLocaleString('zh-CN')} 行（复制与下载仍包含完整源码）
+              </span>
+              <div className="cluster" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="lean-code-toggle"
+                  onClick={() =>
+                    setLimitState({
+                      code,
+                      limit: Math.min(totalLines, maxLines + LOAD_MORE_LINES),
+                    })
+                  }
+                >
+                  继续加载 {Math.min(LOAD_MORE_LINES, remainingLines).toLocaleString('zh-CN')} 行
+                </button>
+                {totalLines <= MAX_DIRECT_EXPAND_LINES && remainingLines > LOAD_MORE_LINES ? (
+                  <button
+                    type="button"
+                    className="lean-code-toggle"
+                    onClick={() => setLimitState({ code, limit: totalLines })}
+                  >
+                    显示全部
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
         </div>
       </figure>
       {expandable ? (

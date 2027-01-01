@@ -434,8 +434,6 @@ function ProjectResourceDetail({
       <ProjectAccessNotice />
       {projectQuery.error ? (
         <Failure error={projectQuery.error} retry={projectQuery.refresh} busy={projectQuery.loading} />
-      ) : !project ? (
-        <p role="status">正在读取项目目录…</p>
       ) : workId ? (
         <WorkDetailView projectId={projectId} workId={workId} />
       ) : (

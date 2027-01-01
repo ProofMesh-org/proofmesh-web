@@ -9,7 +9,7 @@
  * Write panels are only rendered for bound non-verifier members; anonymous and
  * unbound visitors stay strictly read-only. */
 
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { memo, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
@@ -20,7 +20,7 @@ import { safeInstallerOrigin } from '@/core/base';
 import { formatClock } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { isVerifierOnlyRoles } from '@/core/roles';
-import { useSession, type SessionValue } from '@/core/session';
+import { useSessionAccess, type SessionAccess } from '@/core/session';
 import {
   readKnowledgeDetail,
   readKnowledgeList,
@@ -45,6 +45,7 @@ import { evidenceLabel, researchKindLabel, verificationLabel } from './verificat
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const MAX_CONTENT_BYTES = 65_536;
+const UTF8_ENCODER = new TextEncoder();
 const DEFAULT_SPEC = JSON.stringify({ max_n: 1006, split: 'explore', timeout_secs: 10 }, null, 2);
 
 // Host scopes request_id to (project_id, work_id, author_id). Keep existing
@@ -55,8 +56,17 @@ function deliveryRequestId(work: WorkDetail, author: string) {
   return ID_RE.test(legacy) ? legacy : `web-${lease}`;
 }
 
-export function isBoundMember(session: SessionValue): boolean {
-  return session.connected && session.memberId !== null && !isVerifierOnlyRoles(session.roles);
+export function isBoundMember(
+  session: Pick<SessionAccess, 'connected' | 'memberId'> & {
+    verifierOnly?: boolean;
+    roles?: readonly string[];
+  },
+): boolean {
+  const verifierOnly =
+    typeof session.verifierOnly === 'boolean'
+      ? session.verifierOnly
+      : Array.isArray(session.roles) && isVerifierOnlyRoles(session.roles);
+  return session.connected && session.memberId !== null && !verifierOnly;
 }
 
 function manifestWorkKinds(bench: ProjectBench): string[] {
@@ -92,7 +102,7 @@ export function ProjectBenchAndWorkControls({
   onMutated: () => void;
   stale?: boolean;
 }) {
-  const session = useSession();
+  const session = useSessionAccess();
   const [busyBench, setBusyBench] = useState<string | null>(null);
   const [benchNotice, setBenchNotice] = useState<string | null>(null);
   const [benchError, setBenchError] = useState<string | null>(null);
@@ -425,7 +435,7 @@ export function WorkActionControls({
   work: WorkDetail;
   onUpdated: () => void;
 }) {
-  const session = useSession();
+  const session = useSessionAccess();
   const [claiming, setClaiming] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [claimNotice, setClaimNotice] = useState<string | null>(null);
@@ -479,24 +489,27 @@ export function WorkActionControls({
   const handleContentChange = (next: string) => {
     setContent(next);
     let extracted = false;
-    try {
-      const parsed = JSON.parse(next) as Record<string, unknown>;
-      if (parsed && typeof parsed === 'object' && typeof parsed.config_sha256 === 'string' && SHA256_RE.test(parsed.config_sha256)) {
-        setConfigSha(parsed.config_sha256);
-        setInputFingerprint(`sha256:${parsed.config_sha256}`);
-        extracted = true;
-        autoFilledConfigRef.current = true;
-        autoFilledFingerprintRef.current = true;
-        if (typeof parsed.proof_status === 'string' && parsed.proof_status.trim()) {
-          setEvidenceLevel(parsed.proof_status.trim());
-          autoFilledEvidenceRef.current = true;
-        } else if (autoFilledEvidenceRef.current) {
-          setEvidenceLevel('numerical');
-          autoFilledEvidenceRef.current = false;
+    const trimmed = next.trimStart();
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object' && typeof parsed.config_sha256 === 'string' && SHA256_RE.test(parsed.config_sha256)) {
+          setConfigSha(parsed.config_sha256);
+          setInputFingerprint(`sha256:${parsed.config_sha256}`);
+          extracted = true;
+          autoFilledConfigRef.current = true;
+          autoFilledFingerprintRef.current = true;
+          if (typeof parsed.proof_status === 'string' && parsed.proof_status.trim()) {
+            setEvidenceLevel(parsed.proof_status.trim());
+            autoFilledEvidenceRef.current = true;
+          } else if (autoFilledEvidenceRef.current) {
+            setEvidenceLevel('numerical');
+            autoFilledEvidenceRef.current = false;
+          }
         }
+      } catch {
+        /* Allow arbitrary UTF-8 report text or partial JSON while typing. */
       }
-    } catch {
-      /* Allow arbitrary UTF-8 report text or partial JSON while typing. */
     }
     if (!extracted) {
       if (autoFilledConfigRef.current) {
@@ -538,7 +551,7 @@ export function WorkActionControls({
       setSubmitError('请粘贴 725 报告正文或 11 键 JSON 摘要。');
       return;
     }
-    if (new TextEncoder().encode(finalContent).length > MAX_CONTENT_BYTES) {
+    if (UTF8_ENCODER.encode(finalContent).length > MAX_CONTENT_BYTES) {
       setSubmitError('交付正文超过 64 KiB 上限，请提交规范 11 键摘要。');
       return;
     }
@@ -700,7 +713,7 @@ export function DeliveryReviewControls({
   delivery: DeliveryDetail;
   onReviewed: () => void;
 }) {
-  const session = useSession();
+  const session = useSessionAccess();
   const [note, setNote] = useState('');
   const [acceptanceConfirmed, setAcceptanceConfirmed] = useState(false);
   const [busyDecision, setBusyDecision] = useState<ProjectDeliveryReviewDecision | null>(null);
@@ -814,17 +827,20 @@ export function DeliveryReviewControls({
 
 /* --------------------- Project Knowledge Panel -------------------------- */
 
-function KnowledgeRow({
+const KnowledgeRow = memo(function KnowledgeRow({
   projectId,
   item,
+  identityScope,
 }: {
   projectId: string;
   item: KnowledgeSummary;
+  identityScope: string;
 }) {
-  const session = useSession();
+  const session = useSessionAccess();
   const [expanded, setExpanded] = useState(false);
   const detailQuery = useQuery<KnowledgeDetail>({
-    key: expanded ? JSON.stringify(['knowledge-detail', projectId, item.entry_id, session.authEpoch]) : null,
+    clearDataOnUnauthorized: true,
+    key: expanded ? JSON.stringify(['knowledge-detail', projectId, item.entry_id, identityScope]) : null,
     enabled: expanded,
     fetcher: (signal) => readKnowledgeDetail(session.client, signal, projectId, item.entry_id),
   });
@@ -865,15 +881,75 @@ function KnowledgeRow({
       </p>
     </li>
   );
-}
+});
 
 export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId: string; stale?: boolean }) {
-  const session = useSession();
+  const session = useSessionAccess();
+  const identityRef = useRef<{
+    authEpoch: number;
+    connected: boolean;
+    memberId: string | null;
+    hydrated: boolean;
+    gen: number;
+  }>({
+    authEpoch: session.authEpoch,
+    connected: session.connected,
+    memberId: session.memberId,
+    hydrated: !session.connected || session.memberId !== null,
+    gen: 0,
+  });
+  if (identityRef.current.authEpoch !== session.authEpoch) {
+    identityRef.current = {
+      authEpoch: session.authEpoch,
+      connected: session.connected,
+      memberId: session.memberId,
+      hydrated: !session.connected || session.memberId !== null,
+      gen: 0,
+    };
+  } else if (
+    identityRef.current.connected !== session.connected
+    || identityRef.current.memberId !== session.memberId
+  ) {
+    if (
+      !identityRef.current.hydrated
+      && identityRef.current.connected
+      && session.connected
+      && identityRef.current.memberId === null
+      && session.memberId !== null
+    ) {
+      identityRef.current = {
+        authEpoch: session.authEpoch,
+        connected: session.connected,
+        memberId: session.memberId,
+        hydrated: true,
+        gen: identityRef.current.gen,
+      };
+    } else {
+      identityRef.current = {
+        authEpoch: session.authEpoch,
+        connected: session.connected,
+        memberId: session.memberId,
+        hydrated: !session.connected || session.memberId !== null,
+        gen: identityRef.current.gen + 1,
+      };
+    }
+  }
+  const identityScope = `${projectId}:${session.authEpoch}:${identityRef.current.gen}`;
   const [searchInput, setSearchInput] = useState('');
   const [q, setQ] = useState('');
-  const [cursors, setCursors] = useState<string[]>([]);
+  const [cursorState, setCursorState] = useState<{ scope: string; list: string[] }>({
+    scope: identityScope,
+    list: [],
+  });
+  const cursors = cursorState.scope === identityScope ? cursorState.list : [];
   const after = cursors.at(-1);
-  const [lookup, setLookup] = useState('');
+  const [lookupState, setLookupState] = useState<{ scope: string; id: string }>({
+    scope: identityScope,
+    id: '',
+  });
+  const lookup = lookupState.scope === identityScope ? lookupState.id : '';
+  const setCursors = (list: string[]) => setCursorState({ scope: identityScope, list });
+  const setLookup = (id: string) => setLookupState({ scope: identityScope, id });
   const searchRef = useRef<HTMLFormElement>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [entryId, setEntryId] = useState('');
@@ -883,16 +959,23 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
   const [content, setContent] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [savedId, setSavedId] = useState<string | null>(null);
+  const [savedState, setSavedState] = useState<{ scope: string; id: string | null }>({
+    scope: identityScope,
+    id: null,
+  });
+  const savedId = savedState.scope === identityScope ? savedState.id : null;
+  const setSavedId = (id: string | null) => setSavedState({ scope: identityScope, id });
 
   const query = useQuery({
-    key: JSON.stringify(['project-knowledge', projectId, q, after, session.authEpoch]),
+    clearDataOnUnauthorized: true,
+    key: JSON.stringify(['project-knowledge', identityScope, q, after]),
     fetcher: (signal) => readKnowledgeList(session.client, signal, projectId, { q: q || undefined, limit: 20, after }),
   });
 
   const next = query.data?.next_after;
   const detail = useQuery({
-    key: lookup ? JSON.stringify(['knowledge-by-id', projectId, lookup, session.authEpoch]) : null,
+    clearDataOnUnauthorized: true,
+    key: lookup ? JSON.stringify(['knowledge-by-id', identityScope, lookup]) : null,
     fetcher: (signal) => readKnowledgeDetail(session.client, signal, projectId, lookup),
   });
 
@@ -1115,7 +1198,7 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
       ) : (
         <ul>
           {query.data.items.map((item) => (
-            <KnowledgeRow key={item.entry_id} projectId={projectId} item={item} />
+            <KnowledgeRow key={item.entry_id} projectId={projectId} item={item} identityScope={identityScope} />
           ))}
         </ul>
       )}
@@ -1134,9 +1217,11 @@ export function ProjectKnowledgePanel({ projectId, stale = false }: { projectId:
 
 /* --------------------- Parity-Lab Runner Quickstart --------------------- */
 
-export function ParityLabCliGuide({ projectId }: { projectId: string }) {
-  const origin = safeInstallerOrigin(apiBase() || (typeof window !== 'undefined' ? window.location.origin : null));
-  const snippet = origin ? buildParityLabCliSnippet(origin, projectId) : null;
+export const ParityLabCliGuide = memo(function ParityLabCliGuide({ projectId }: { projectId: string }) {
+  const snippet = useMemo(() => {
+    const origin = safeInstallerOrigin(apiBase() || (typeof window !== 'undefined' ? window.location.origin : null));
+    return origin ? buildParityLabCliSnippet(origin, projectId) : null;
+  }, [projectId]);
   return (
     <section className="card" aria-label="725 算力机接入速查">
       <details>
@@ -1159,4 +1244,4 @@ export function ParityLabCliGuide({ projectId }: { projectId: string }) {
       </details>
     </section>
   );
-}
+});

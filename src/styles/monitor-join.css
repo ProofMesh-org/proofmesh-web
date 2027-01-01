@@ -67,6 +67,17 @@
   font-variant-numeric: tabular-nums;
 }
 
+.leaderboard-member-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.leaderboard-member-link:hover {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .num-text {
   font-variant-numeric: tabular-nums;
 }

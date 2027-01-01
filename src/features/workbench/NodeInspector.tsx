@@ -1,23 +1,25 @@
 /* Node detail inspector panel shown beside (or below on mobile) the proof tree. */
 
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { hasMcpCapability, hasPlannerCapability } from '@/api/config';
 import { useQuery } from '@/core/hooks';
 import { commands, reads } from '@/api/endpoints';
 import type { CountCounterexample, NodeDetail, NodeRow, Solvability } from '@/api/types';
-import { MarkdownBody } from '@/components/MarkdownPreview';
+import { LazyMarkdownBody } from '@/components/LazyMarkdownBody';
 import { Badge, CopyButton, LeanCode, Modal, useConfirm, useToast } from '@/components/ui';
 import { basePath } from '@/core/base';
 import { formatClock, formatSolvabilityTag, summarizeText } from '@/core/format';
 import { useSessionAccess } from '@/core/session';
-import {
-  CounterexampleModal,
-  DispatchModal,
-  GuidanceModal,
-  ReplanModal,
-  RoutingModal,
-} from './NodeModals';
+
+const loadNodeModals = () => import('./NodeModals');
+const GuidanceModal = lazy(() => loadNodeModals().then((m) => ({ default: m.GuidanceModal })));
+const RoutingModal = lazy(() => loadNodeModals().then((m) => ({ default: m.RoutingModal })));
+const DispatchModal = lazy(() => loadNodeModals().then((m) => ({ default: m.DispatchModal })));
+const ReplanModal = lazy(() => loadNodeModals().then((m) => ({ default: m.ReplanModal })));
+const CounterexampleModal = lazy(() =>
+  loadNodeModals().then((m) => ({ default: m.CounterexampleModal })),
+);
 import {
   checkLabel,
   counterexampleDispositionMeta,
@@ -25,11 +27,13 @@ import {
   difficultyLabel,
   downloadLeanFile,
   failureClassLabel,
+  FIRST_PROOF_RELEASE_WARNING,
   formatLeaseRemaining,
   MISSING_LEASE_EPOCH,
   nodeStatusMeta,
   pauseCategoryLabel,
   releaseEpoch,
+  STAGED_HINT,
   stripUntrustedDelimiter,
   type FlatTreeNode,
 } from './utils';
@@ -218,21 +222,23 @@ export function NodeInspector({
 
   const current = detail.error ? null : detail.data;
 
-  useEffect(() => {
+  // Commit the observed lock before paint. The inspector reads detail directly,
+  // while tree rows and draft actions read the shared task summary.
+  useLayoutEffect(() => {
     if (!selected || !current || !onObserveNodeDetail) return;
     if (current.task_id !== taskId || current.node_id !== selected.node_id) return;
     if (typeof selected.version === 'number' && current.version < selected.version) return;
     const statusChanged = current.status !== selected.status;
     const versionAdvanced = typeof selected.version === 'number' && current.version > selected.version;
-    const staleVerifyingLease =
-      current.status === 'VERIFYING' &&
+    const staleLockedLease =
+      (current.status === 'VERIFYING' || current.status === 'STAGED') &&
       Boolean(
         selected.claimed_by != null ||
           selected.lease_epoch != null ||
           selected.lease_expires_at != null ||
           selected.draft_lease_matches,
       );
-    if (!statusChanged && !versionAdvanced && !staleVerifyingLease) return;
+    if (!statusChanged && !versionAdvanced && !staleLockedLease) return;
     if (statusChanged) {
       lastObservedRef.current = {
         taskId,
@@ -246,6 +252,22 @@ export function NodeInspector({
     onObserveNodeDetail(current);
   }, [selected, current, onObserveNodeDetail, taskId, taskUpdatedAt, keyStatus]);
 
+  const staged = (current?.status ?? selected?.status) === 'STAGED';
+  const releaseGeneration = useRef(0);
+  useEffect(() => {
+    // An expired retained lease can be staged while its rollback is pending.
+    // Cancel open writes permanently, even if another refresh reopens the node.
+    if (staged) {
+      setEditing(null);
+      setRoutingOpen(false);
+      setDispatchTarget(null);
+      setReplanOpen(false);
+      setReviewingCe(null);
+    }
+    // The confirmation provider outlives the inspector and its action modals.
+    return () => { releaseGeneration.current += 1; };
+  }, [taskId, selected?.node_id, staged]);
+
   if (!item) {
     return (
       <aside className="card wb-inspector" aria-label="节点详检">
@@ -255,11 +277,18 @@ export function NodeInspector({
   }
 
   const { depth, overflowDepth, hasFailures } = item;
+  // A path read can predate the sibling's release or rollback. The newer
+  // detail carries status, but no authoritative lease or leaf result.
+  const leftStaging = item.node.status === 'STAGED' && current && current.status !== 'STAGED';
   const node = current ? {
     ...item.node,
     version: current.version,
     // A formal submission or transition can arrive between summary/path and detail reads.
-    status: current.status === 'VERIFYING' ? current.status : item.node.status,
+    status: leftStaging || current.status === 'VERIFYING' || current.status === 'STAGED'
+      ? current.status : item.node.status,
+    ...(leftStaging ? {
+      claimed_by: null, lease_epoch: null, lease_expires_at: null, draft_lease_matches: false, leaf_check: null,
+    } : {}),
     statement: current.statement ?? item.node.statement,
     depends_on: current.depends_on ?? item.node.depends_on,
     pause_reason: current.pause_reason,
@@ -267,7 +296,7 @@ export function NodeInspector({
   } : item.node;
   const status = nodeStatusMeta(node.status);
   // Build a clean link without copying private query parameters or proof text.
-  const handoff = current && Array.isArray(node.depends_on) ? [
+  const handoff = !staged && current && Array.isArray(node.depends_on) ? [
     new URL(`${basePath()}/workbench/${encodeURIComponent(taskId)}?node=${encodeURIComponent(node.node_id)}`, window.location.origin).href,
     `任务 ${taskId} · 节点 ${node.node_id} · v${current.version} · ${current.status}`,
     `直接依赖　${node.depends_on.join('、') || '无'}`,
@@ -302,11 +331,13 @@ export function NodeInspector({
     if (releasing || epoch === null) return;
     // Keep what the user saw, even if the overview refreshes during confirmation.
     const { node_id: nodeId, claimed_by: holder } = node;
+    const generation = releaseGeneration.current;
     const accepted = await confirm({
       title: `强制释放 ${nodeId} 的租约？`,
       body: (
         <p className="hint">
-          当前持有者 <strong className="wb-mono">{holder}</strong>（第 {epoch} 轮）未提交的进度将被中断，节点将重新变为待认领状态。
+          当前持有者 <strong className="wb-mono">{holder}</strong>（第 {epoch} 轮）未提交的进度将被中断。
+          {FIRST_PROOF_RELEASE_WARNING}
         </p>
       ),
       confirmLabel: '确认强制释放',
@@ -314,6 +345,10 @@ export function NodeInspector({
       tone: 'danger',
     });
     if (!accepted) return;
+    if (generation !== releaseGeneration.current) {
+      toast.show('节点状态已变化，未执行释放。请刷新任务后重新核对。', { tone: 'error' });
+      return;
+    }
     setReleasing(true);
     try {
       await commands.nodeCommand(client, taskId, nodeId, 'release', {
@@ -359,7 +394,7 @@ export function NodeInspector({
             </div>
           </div>
 
-          {canVerifyDraft && node.status !== 'VERIFYING' ? (
+          {canVerifyDraft && !staged && node.status !== 'VERIFYING' ? (
             <button
               type="button"
               className="button button-small button-quiet"
@@ -417,7 +452,9 @@ export function NodeInspector({
 
           <dt>租约信息</dt>
           <dd>
-            {node.status === 'VERIFYING' ? (
+            {staged ? (
+              <span className="hint">{STAGED_HINT}</span>
+            ) : node.status === 'VERIFYING' ? (
               <span className="hint">原题保持锁定，核验结束前不可认领。名额占用以个人视图为准。</span>
             ) : node.claimed_by ? (
               <div className="stack" data-gap="sm">
@@ -442,7 +479,7 @@ export function NodeInspector({
           <dt>核验状态</dt>
           <dd>
             {[
-              node.status === 'VERIFYING' ? '正式提交核验中' :
+              staged ? '等待首证' : node.status === 'VERIFYING' ? '正式提交核验中' :
                 node.leaf_check ? `叶子：${checkLabel(node.leaf_check)}` : null,
               node.glue_check ? `胶水：${checkLabel(node.glue_check)}` : null,
               node.contributor ? `贡献者：${node.contributor}` : null,
@@ -531,14 +568,14 @@ export function NodeInspector({
               <button type="button" className="button button-small" onClick={onMutated}>重试读取</button>
             </div>
           ) : !current ? <p className="hint">正在读取节点详情…</p> : current.planner_guidance ? (
-            <MarkdownBody source={current.planner_guidance} className="wb-guidance-box" />
+            <LazyMarkdownBody source={current.planner_guidance} className="wb-guidance-box" />
           ) : (
             <p className="hint">暂无 Planner 数学指引。</p>
           )}
         </section>
 
         {/* Planner/Admin action bar */}
-        {canManage ? (
+        {canManage && !staged ? (
           <section className="wb-section" aria-label="Planner 管理操作">
             <div className="wb-section-bar">
               <h3>Planner 管理操作</h3>
@@ -776,7 +813,7 @@ export function NodeInspector({
                           >
                             查看详情
                           </button>
-                          {canManage && hasPlanner && ce.disposition === 'PENDING' && node.status !== 'PRUNED' ? (
+                          {canManage && !staged && hasPlanner && ce.disposition === 'PENDING' && node.status !== 'PRUNED' ? (
                             <button
                               type="button"
                               className="button button-small button-quiet"
@@ -840,43 +877,74 @@ export function NodeInspector({
         })() : null}
       </Modal>
 
-      {/* Action modals */}
-      <GuidanceModal
-        open={editing?.node_id === node.node_id && editing.task_id === taskId}
-        taskId={taskId}
-        node={editing}
-        onClose={() => setEditing(null)}
-        onSaved={detail.refresh}
-      />
-      <RoutingModal
-        open={routingOpen}
-        taskId={taskId}
-        node={node}
-        onClose={() => setRoutingOpen(false)}
-        onSaved={onMutated}
-      />
-      <DispatchModal
-        open={dispatchTarget?.taskId === taskId && dispatchTarget.node.node_id === node.node_id}
-        taskId={taskId}
-        node={dispatchTarget?.node ?? null}
-        onClose={() => setDispatchTarget(null)}
-        onSaved={onMutated}
-      />
-      <ReplanModal
-        open={replanOpen}
-        taskId={taskId}
-        node={node}
-        onClose={() => setReplanOpen(false)}
-        onSaved={onMutated}
-      />
-      <CounterexampleModal
-        open={Boolean(reviewingCe)}
-        taskId={taskId}
-        node={node}
-        evidence={reviewingCe}
-        onClose={() => setReviewingCe(null)}
-        onSaved={onMutated}
-      />
+      {/* Action modals — loaded on demand only when an operator opens one */}
+      {(() => {
+        const guidanceOpen = !staged && editing?.node_id === node.node_id && editing.task_id === taskId;
+        const routingModalOpen = !staged && routingOpen;
+        const dispatchModalOpen =
+          !staged && dispatchTarget?.taskId === taskId && dispatchTarget.node.node_id === node.node_id;
+        const replanModalOpen = replanOpen && canReplanStatus;
+        const counterexampleModalOpen = !staged && Boolean(reviewingCe);
+        if (
+          !guidanceOpen &&
+          !routingModalOpen &&
+          !dispatchModalOpen &&
+          !replanModalOpen &&
+          !counterexampleModalOpen
+        ) {
+          return null;
+        }
+        return (
+          <Suspense fallback={null}>
+            {guidanceOpen ? (
+              <GuidanceModal
+                open
+                taskId={taskId}
+                node={editing}
+                onClose={() => setEditing(null)}
+                onSaved={detail.refresh}
+              />
+            ) : null}
+            {routingModalOpen ? (
+              <RoutingModal
+                open
+                taskId={taskId}
+                node={node}
+                onClose={() => setRoutingOpen(false)}
+                onSaved={onMutated}
+              />
+            ) : null}
+            {dispatchModalOpen ? (
+              <DispatchModal
+                open
+                taskId={taskId}
+                node={dispatchTarget?.node ?? null}
+                onClose={() => setDispatchTarget(null)}
+                onSaved={onMutated}
+              />
+            ) : null}
+            {replanModalOpen ? (
+              <ReplanModal
+                open
+                taskId={taskId}
+                node={node}
+                onClose={() => setReplanOpen(false)}
+                onSaved={onMutated}
+              />
+            ) : null}
+            {counterexampleModalOpen ? (
+              <CounterexampleModal
+                open
+                taskId={taskId}
+                node={node}
+                evidence={reviewingCe}
+                onClose={() => setReviewingCe(null)}
+                onSaved={onMutated}
+              />
+            ) : null}
+          </Suspense>
+        );
+      })()}
     </aside>
   );
 }

@@ -26,6 +26,8 @@ export interface UseQueryOptions<T> {
   interval?: number;
   /** Drop the last payload when the Host denies access. */
   clearDataOnUnauthorized?: boolean;
+  /** Drop the last payload when the Host withdraws a resource (HTTP 404). */
+  clearDataOnNotFound?: boolean;
   enabled?: boolean;
   initialData?: T | null;
 }
@@ -65,6 +67,7 @@ export function useQuery<T>({
   fetcher,
   interval,
   clearDataOnUnauthorized = false,
+  clearDataOnNotFound = false,
   enabled = true,
   initialData = null,
 }: UseQueryOptions<T>): QueryResult<T> {
@@ -167,11 +170,15 @@ export function useQuery<T>({
             retryBlockedUntil = Math.max(retryBlockedUntil, error.retryAfterAt);
             schedulePostCooldownPoll();
           }
+          const shouldClear =
+            error instanceof ApiError &&
+            ((clearDataOnUnauthorized && error.unauthorized) || (clearDataOnNotFound && error.status === 404));
           setState((prev) =>
             prev.key === requestKey
               ? {
                   ...prev,
-                  data: clearDataOnUnauthorized && error instanceof ApiError && error.unauthorized ? null : prev.data,
+                  data: shouldClear ? null : prev.data,
+                  updatedAt: shouldClear ? 0 : prev.updatedAt,
                   loading: false,
                   error: error instanceof Error ? error : new Error(String(error)),
                 }
@@ -213,7 +220,7 @@ export function useQuery<T>({
       document.removeEventListener('visibilitychange', onVisible);
     };
     // `key`/`enabled`/`interval` define the request lifecycle; `nonce` forces a reload.
-  }, [key, active, interval, nonce, clearDataOnUnauthorized]);
+  }, [key, active, interval, nonce, clearDataOnUnauthorized, clearDataOnNotFound]);
 
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
 

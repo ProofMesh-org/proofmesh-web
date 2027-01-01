@@ -8,7 +8,7 @@ import {
   installCommand,
   installerChannel,
   safeInstallerOrigin,
-} from '../src/features/join/install';
+} from '../src/core/install';
 import { JoinPage } from '../src/pages/JoinPage';
 import { mockHost, type Route as MockRoute } from './helpers';
 

@@ -1,0 +1,25 @@
+.planner-access {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-column: 1 / -1;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.planner-access p { margin: 0; }
+.planner-access a { text-decoration: underline; text-underline-offset: 0.18em; }
+.planner-access .install-command { white-space: pre-wrap; }
+
+.planner-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.planner-actions > button:last-child { margin-inline-start: auto; }

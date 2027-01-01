@@ -77,12 +77,55 @@ export interface ModelCatalog {
   classification?: { model_id: string; canonical_model?: string; tier: string; source?: string; matched_by?: string };
 }
 
-export interface AdminModelTier { version: string; model_id: string; tier: string; aliases: string[] }
-export interface AdminModelTiersResponse { models: AdminModelTier[] }
-export interface AdminModelTierBody { tier: string; aliases: string[] }
+export type ModelTierSource =
+  | 'catalog'
+  | 'routing_default'
+  | 'override'
+  | 'routing_override'
+  | 'pattern'
+  | 'reserved'
+  | 'unknown'
+  | (string & {});
+
+export interface AdminModelTier {
+  version: string;
+  model_id: string;
+  tier: string;
+  aliases: string[];
+  source?: ModelTierSource;
+}
+
+export interface AdminModelTierAuditEntry {
+  id?: number | string;
+  actor: string;
+  changed_at: string | number;
+  action: 'put' | 'delete' | (string & {});
+  model_id: string;
+  tier?: string | null;
+  aliases: string[];
+}
+
+export interface AdminModelTiersResponse {
+  models: AdminModelTier[];
+  audit?: AdminModelTierAuditEntry[];
+}
+
+export interface AdminModelTierBody {
+  tier: string;
+  aliases: string[];
+}
+
+export interface TierReloadSummary {
+  version: number;
+  digest: string;
+  global_rule_count: number;
+  member_rule_count: number;
+  member_count: number;
+}
 
 /** Deployment facts, from `GET /api/web/bootstrap` or derived by `resolveBootstrap()`. */
 export interface BootstrapResponse {
+  planner_flow?: boolean;
   project_api?: 'v4' | 'legacy';
   capabilities?: string[];
   github_enabled: boolean;
@@ -99,12 +142,45 @@ export interface BootstrapResponse {
   tokenless_workbench?: boolean;
   /** Only an explicit true enables paged task reads. */
   task_tree_pages?: boolean;
+  /** Server-paged `/api/tasks?view=catalog` directory reads on `/workbench`. */
+  task_catalog_pages?: boolean;
+  /** True when `/api/cluster/live?omit=tasks_summary` embeds exact `outcomes.task_status_counts`. */
+  live_task_status_counts?: boolean;
+  /** Compact `/api/tasks/{id}/tree?view=editor` node selector index without Lean statements. */
+  task_editor_index?: boolean;
+  /** Compact `/api/tasks?view=switcher` `{task_id, module_name}` list for detail header switching. */
+  task_switcher?: boolean;
   metacognition?: boolean;
   /** True when the Host is actively rejecting reads with 503 `host_maintenance`. */
   maintenance?: boolean;
   /** False when GitHub login is off and no admin credential exists (admin console warning). */
   admin_credential_configured?: boolean;
   model_catalog?: ModelCatalog | null;
+}
+
+export interface TaskCatalogQuery {
+  page?: number;
+  limit?: number;
+  q?: string;
+  status?: string;
+  attention?: boolean;
+  leased?: boolean;
+  sort?: 'recent' | 'leased-asc' | 'leased-desc';
+}
+
+export interface TaskCatalogPage {
+  items: TaskListItem[];
+  page: number;
+  limit: number;
+  total: number;
+  has_more: boolean;
+  status_counts?: Partial<Record<string, number>>;
+  attention_count?: number;
+}
+
+export interface TaskSwitcherChoice {
+  task_id: string;
+  module_name: string;
 }
 
 /* --------------------------------- notices --------------------------------- */
@@ -232,7 +308,7 @@ export interface GithubAccount {
 
 /** `GET /api/me/agents(?activity=1)` — parallel Prover instances of the caller.
  *  `solved_hour`, `access_id` and `online_count` are only filled with `activity`. */
-export interface AgentSlot {
+export interface AgentActivity {
   slot: number;
   agent_id: string;
   status: 'idle' | 'working' | 'offline' | string;
@@ -252,7 +328,23 @@ export interface AgentVerifyingEntry {
   task_id?: string | null;
 }
 
+export interface MemberWork {
+  task_ref: string;
+  node_ref: string;
+  agent_ref: string | null;
+  /** Internal join key only. A claim does not identify subsequent submitters. */
+  claim_token_id: string | null;
+  phase: 'solving' | 'verifying' | 'verified';
+  quota_occupied: boolean;
+  expires_at: UnixSeconds | null;
+  last_activity_at: UnixSeconds | null;
+}
+
 export interface AgentsReport {
+  /** Current nodes and distinct nodes verified in the past hour. Absent on older Hosts. */
+  work?: MemberWork[];
+  /** Last observed MCP ping per PAT. No process or Agent identity is implied. */
+  pat_pings?: Record<string, UnixSeconds>;
   desired_count: number;
   max_instances: number;
   active_leases: number;
@@ -262,19 +354,13 @@ export interface AgentsReport {
   verifying_count?: number | null;
   remaining_leases?: number | null;
   verifying?: AgentVerifyingEntry[] | null;
-  agents: AgentSlot[];
+  agents: AgentActivity[];
   online_count?: number | null;
   solved_hour?: number | null;
 }
 
 /** Same endpoint with `?activity=1`. */
 export type AgentsActivityReport = AgentsReport;
-
-/** Alias kept for readability in account views. */
-export type AgentActivity = AgentSlot;
-
-/** `POST /api/me/agents` — exactly one of `count` (0..max) or `stop` (slots). */
-export type SetAgentsBody = { count: number } | { stop: number[] };
 
 /** `POST /api/me/agents/revoke` */
 export interface RevokeAgentBody {
@@ -440,6 +526,7 @@ export interface NegativeCacheEntry {
 export type NodeStatus =
   | 'OPEN'
   | 'LEASED'
+  | 'STAGED'
   | 'VERIFYING'
   | 'VERIFIED'
   | 'DECOMPOSED'
@@ -583,6 +670,8 @@ export interface TaskDetail extends TaskListItem {
 export interface CreditMember {
   member: string;
   online?: boolean;
+  /** True only when the member has opted into a public contributor profile (#347). */
+  profile_public?: boolean;
   solve_score?: number;
   compute_score?: number;
   total_score: number;
@@ -835,6 +924,62 @@ export interface HistoricalMemberResponse {
   member_summary: HistoricalMemberSummary | null;
 }
 
+/** Public-safe contribution achievement item for contributor profiles (#347 / #348). */
+export interface ContributorProfileAchievement {
+  task_id: string;
+  node_id: string;
+  task_title?: string | null;
+  source?: PointSource | string | null;
+  score?: number | null;
+  completed_at?: UnixSeconds | null;
+}
+
+/** Editable member profile settings (`GET/PUT /api/me/profile`). */
+export interface ContributorProfileSettings {
+  member_id: string;
+  display_name?: string | null;
+  bio?: string | null;
+  public: boolean;
+  show_rank?: boolean;
+  show_trend?: boolean;
+  featured_nodes?: Array<{ task_id: string; node_id: string }>;
+  updated_at?: UnixSeconds | null;
+}
+
+export interface ContributorProfileUpdateBody {
+  display_name?: string | null;
+  bio?: string | null;
+  public: boolean;
+  show_rank?: boolean;
+  show_trend?: boolean;
+  featured_nodes?: Array<{ task_id: string; node_id: string }>;
+}
+
+/** Visitor-scoped contributor profile response (`GET /api/profiles/{member_id}`).
+ *  Server filters all fields by caller permission and never returns tokens,
+ *  devices, private tasks, or unauthorized rankings. */
+export interface PublicContributorProfile {
+  member_id: string;
+  github_login?: string | null;
+  display_name?: string | null;
+  bio?: string | null;
+  public: boolean;
+  roles?: string[];
+  online?: boolean;
+  updated_at?: UnixSeconds | null;
+  metrics?: {
+    total_score?: number | null;
+    completed_proofs?: number | null;
+    active_days?: number | null;
+    rank?: number | null;
+    share_pct?: number | null;
+    board_label?: string | null;
+  } | null;
+  daily?: Array<{ day: string; score: number }>;
+  featured?: ContributorProfileAchievement[];
+  recent_achievements?: ContributorProfileAchievement[];
+}
+
 /** `GET /api/leaderboard` */
 export interface Leaderboard {
   scoring_source?: string;
@@ -920,6 +1065,8 @@ export interface AdminConfig {
   metacognition?: boolean;
   reload_supported?: boolean;
   reload_status?: 'applied' | 'pending' | 'rejected' | 'unsupported' | string;
+  tier_reload_supported?: boolean;
+  tier_reload_status?: 'ready' | 'unconfigured' | string;
   persistent?: boolean;
   goldbach_focus: GoldbachFocusState;
   controls: SettingControl[];
@@ -998,6 +1145,9 @@ export interface AdminWorker {
 }
 
 export interface GithubBinding {
+  profile_version?: number;
+  /** Per-member override. null follows the global hourly limit. */
+  hourly_task_limit?: number | null;
   login: string;
   github_id: number;
   member_id: string;
@@ -1012,6 +1162,87 @@ export interface GithubMemberPage {
   members: GithubBinding[];
   total: number;
   admin_count: number;
+}
+
+export interface PlannerStatus {
+  is_planner: boolean;
+  roles: string[];
+  audit_status: 'none' | 'provisional' | 'approved' | 'revoked';
+  hourly_task_limit: number;
+  hourly_task_limit_overridden: boolean;
+  used_in_last_hour: number;
+  remaining_this_hour: number;
+  next_reset_in_secs: number;
+  cooldown_until: UnixSeconds | null;
+}
+
+export type FeedbackCategory = 'quota_increase' | 'planner_appeal' | 'planner_help' | 'general';
+export type FeedbackStatus = 'pending' | 'approved' | 'rejected' | 'resolved';
+
+export interface FeedbackSubmission {
+  category: FeedbackCategory;
+  title: string;
+  body: string;
+  requested_hourly_limit?: number | null;
+}
+
+export interface FeedbackTicket extends FeedbackSubmission {
+  profile_version?: number;
+  ticket_id: string;
+  member_id: string;
+  status: FeedbackStatus;
+  created_at: UnixSeconds;
+  updated_at: UnixSeconds;
+  granted_hourly_limit?: number | null;
+  admin_reply?: string | null;
+  handled_at?: UnixSeconds | null;
+  handled_by?: string | null;
+}
+
+export interface PendingPlanner {
+  profile_version?: number;
+  member_id: string;
+  github_login?: string | null;
+  audit_status: 'provisional';
+  applied_at: UnixSeconds;
+  hourly_task_limit: number;
+  hourly_task_limit_overridden: boolean;
+  low_quality_split_count?: number | null;
+  reflector_rejection_count?: number | null;
+  low_quality_split_penalty?: number | null;
+}
+
+export interface AdminFeedbackPage {
+  tickets: FeedbackTicket[];
+  total: number;
+  provisional_planners: PendingPlanner[];
+  planner_total: number;
+}
+
+export interface FeedbackQuery {
+  status?: FeedbackStatus | '';
+  category?: FeedbackCategory | '';
+  member_id?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+  planner_limit?: number;
+  planner_offset?: number;
+}
+
+export interface FeedbackResolution {
+  expected_profile_version?: number;
+  status: Exclude<FeedbackStatus, 'pending'>;
+  admin_reply: string;
+  grant_hourly_limit?: number;
+}
+
+export interface PlannerAudit {
+  expected_profile_version?: number;
+  member_id: string;
+  action: 'approve' | 'revoke';
+  review_note?: string;
+  cooldown_hours?: number;
 }
 
 export interface GithubReport {
@@ -1079,6 +1310,7 @@ export interface ContributorCorrectionResult extends NodeAttribution {
 /** `GET /api/admin/overview` */
 export interface AdminOverview {
   config: AdminConfig;
+  tier_reload?: TierReloadSummary | null;
   live: {
     runtime: LiveRuntime;
     online: AdminLiveOnline;

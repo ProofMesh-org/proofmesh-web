@@ -52,7 +52,11 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function open(extra: Record<string, Route> = {}, search = '') {
+function open(
+  extra: Record<string, Route> = {},
+  search = '',
+  initialEntry = `/workbench/${taskId}${search}`,
+) {
   writeStoredToken('synthetic');
   const { calls } = mockHost({
     '/api/web/bootstrap': { body: { github_enabled: false, task_tree_pages: true } },
@@ -68,7 +72,7 @@ function open(extra: Record<string, Route> = {}, search = '') {
         <ToastProvider><ConfirmProvider><WorkbenchPage /></ConfirmProvider></ToastProvider>
       </SessionProvider>
     ),
-  }], { initialEntries: [`/workbench/${taskId}${search}`] });
+  }], { initialEntries: [initialEntry] });
   render(<RouterProvider router={router} />);
   return {
     router,
@@ -889,5 +893,561 @@ describe('VERIFYING locks in the paged and legacy workbench', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('STAGED first-proof siblings on the workbench route', () => {
+  const waiting = { ...row('sibling', 'root'), status: 'STAGED', leaf_check: 'STAGED' };
+  const kept = { ...row('retained', 'root'), status: 'VERIFYING' };
+  const head = {
+    ...overview, total_leaves: 2, verified_leaves: 0, open_nodes: 0, leased_nodes: 0,
+    needs_replan_nodes: 0, paused_count: 0,
+    counts: { ALL: 3, OPEN: 0, DECOMPOSED: 1, LEASED: 0, NEEDS_REPLAN: 0,
+      PAUSED: 0, VERIFIED: 0, VERIFYING: 1, STAGED: 1 },
+  };
+  const query = nodes + '?status=STAGED&limit=50';
+  const filter = () => screen.queryByRole('button', { name: /^等待首证/ });
+  const admin = { body: { ok: true, role: 'admin', roles: ['admin'], member_id: 'Planner' } };
+  const common = {
+    [tree]: { body: head },
+    [branch('root')]: page([kept, waiting]),
+    [path('sibling')]: segment([waiting, root]),
+    [nodes + '/sibling']: detail(waiting),
+    [query]: page([{ ...waiting, ancestor_ids: ['root'] }]),
+  };
+
+  it('counts STAGED separately and filters by status without exposing management or lease actions', async () => {
+    const old = { ...waiting, claimed_by: 'ExpiredHolder', lease_epoch: 1 };
+    const { taskReads } = open({
+      ...common, '/api/health': admin,
+      [branch('root')]: page([kept, old]),
+      [path('sibling')]: segment([{ ...old, status: 'LEASED' }, root]),
+    }, '?node=sibling');
+    const button = (await screen.findByText('Preview sibling')).closest('button');
+    expect(button).toHaveTextContent('等待首证');
+    expect(button).not.toHaveTextContent(/ExpiredHolder|待认领/);
+    const hero = screen.getByRole('region', { name: '任务概览' });
+    for (const text of ['等待首证 1', '核验中 1', '待认领 0', '证明中 0', '0 / 2']) {
+      expect(hero).toHaveTextContent(text);
+    }
+    const aside = await screen.findByRole('complementary', { name: '节点详检 sibling' });
+    await within(aside).findByText(/本节点暂存，不可认领/);
+    expect(aside).not.toHaveTextContent(/ExpiredHolder|强制释放租约|重规划节点|交接节点/);
+    expect(within(aside).queryByRole('button', { name: '草稿验证' })).toBeNull();
+    expect(filter()).toHaveTextContent('1');
+    fireEvent.click(filter()!);
+    await screen.findByText('第 1 页 · 本页 1 条');
+    expect(taskReads()).toContain(query);
+    expect(screen.queryByText('Preview retained')).toBeNull();
+  });
+
+  it('never requests the STAGED filter from a legacy paged server that omits its count', async () => {
+    const { taskReads } = open({ ...common, [tree]: { body: { ...head, counts: { ...head.counts, STAGED: undefined } } } });
+    expect((await screen.findByText('Preview sibling')).closest('button')).toHaveTextContent('等待首证');
+    expect(filter()).toBeNull();
+    expect(taskReads()).not.toContain(query);
+  });
+
+  it('uses local counts and keeps draft submission and claim locked on a complete list', async () => {
+    const { taskReads } = open({
+      '/api/web/bootstrap': { body: { github_enabled: false } },
+      '/api/tasks': { body: [head] },
+      [base + '?include_proofs=0']: {
+        body: { ...head, nodes: [root, kept, waiting].map(n => ({ ...n, depends_on: [] })) },
+      },
+      [nodes + '/sibling']: detail(waiting),
+    }, '?node=sibling');
+    await screen.findByText('Preview sibling');
+    expect(filter()).toHaveTextContent('1');
+    fireEvent.click(filter()!);
+    expect(screen.queryByText('Preview retained')).toBeNull();
+    expect(taskReads()).not.toContain(query);
+    fireEvent.click(screen.getByRole('tab', { name: '草稿验证' }));
+    expect(await screen.findByLabelText(/目标节点/)).toHaveValue('sibling');
+    expect(screen.getByRole('button', { name: '提交草稿验证' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '认领此节点' })).toBeNull();
+    expect(screen.getByText(/本节点暂存，不可认领/)).toBeVisible();
+  });
+
+  it('on retained proof success exposes the sibling only after Host reports OPEN', async () => {
+    let settled = false;
+    const released = row('sibling', 'root');
+    const verified = { ...kept, status: 'VERIFIED' };
+    const { taskReads } = open({
+      ...common,
+      [tree]: () => ({ body: settled ? {
+        ...head, open_nodes: 1, verified_leaves: 1,
+        counts: { ...head.counts, STAGED: undefined, OPEN: 1, VERIFIED: 1, VERIFYING: 0 },
+      } : head }),
+      [query]: () => page(settled ? [] : [{ ...waiting, ancestor_ids: ['root'] }]),
+      [branch('root')]: () => page(settled ? [verified, released] : [kept, waiting]),
+      [path('sibling')]: () => segment([settled ? released : waiting, root]),
+      [nodes + '/sibling']: () => detail(settled ? released : waiting),
+    }, '?node=sibling');
+    await screen.findByText(/本节点暂存，不可认领/);
+    fireEvent.click(filter()!);
+    await screen.findByText('第 1 页 · 本页 1 条');
+    settled = true;
+    fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
+    await waitFor(() => expect(filter()).toBeNull());
+    await waitFor(() => expect(screen.getByText('Preview sibling').closest('button')).toHaveTextContent('待认领'));
+    expect(screen.getByRole('region', { name: '任务概览' })).toHaveTextContent('待认领 1');
+    expect(screen.getByRole('region', { name: '任务概览' })).toHaveTextContent('1 / 2');
+    // Manual refresh revalidates the active page alongside the overview. Once
+    // the overview drops STAGED, the next refresh must use the root scope.
+    const offset = taskReads().length;
+    fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
+    await waitFor(() => expect(taskReads().slice(offset)).toContain(branch('root')));
+    expect(taskReads().slice(offset)).not.toContain(query);
+  });
+
+  it('recovers the next parent version after a failed first proof without opening its pruned siblings', async () => {
+    let failed = false;
+    const reopened = { ...row('root', null), version: root.version + 1 };
+    open({
+      ...common,
+      [tree]: () => ({ body: failed ? {
+        ...head, root: reopened, total_leaves: 1, open_nodes: 1,
+        counts: { ...head.counts, STAGED: undefined, ALL: 1, OPEN: 1, DECOMPOSED: 0, VERIFYING: 0 },
+      } : head }),
+      [path('sibling')]: () => failed ? { status: 404, body: { error: 'pruned' } } : segment([waiting, root]),
+      [path('root')]: segment([reopened]),
+      [nodes + '/root']: detail(reopened),
+    }, '?node=sibling');
+    await screen.findByText(/本节点暂存，不可认领/);
+    failed = true;
+    fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
+    await screen.findByText('节点 sibling 不存在或已剪枝。');
+    expect(screen.queryByText('Preview sibling')).toBeNull();
+    expect(screen.queryByText('Preview retained')).toBeNull();
+    expect(filter()).toBeNull();
+    expect(screen.getByRole('region', { name: '任务概览' })).toHaveTextContent('待认领 1');
+    fireEvent.click(screen.getByText('Preview root'));
+    const aside = await screen.findByRole('complementary', { name: '节点详检 root' });
+    expect(aside).toHaveTextContent('v2');
+    expect(aside).toHaveTextContent('待认领');
+  });
+
+  it.each([['OPEN', '待认领'], ['LEASED', '证明中']])(
+    'uses %s from the newer detail without carrying over any staged-path lease',
+    async (status, label) => {
+      const oldPath = { ...waiting, claimed_by: 'ExpiredHolder', lease_epoch: 7 };
+      open({
+        ...common, '/api/health': admin,
+        [path('sibling')]: segment([oldPath, root]),
+        [nodes + '/sibling']: detail({ ...row('sibling', 'root'), status }),
+      }, '?node=sibling');
+      const aside = await screen.findByRole('complementary', { name: '节点详检 sibling' });
+      await waitFor(() => expect(aside).toHaveTextContent(label));
+      expect(aside).not.toHaveTextContent(/等待首证|ExpiredHolder|本节点暂存/);
+      const release = within(aside).queryByRole('button', { name: '强制释放租约' });
+      if (status === 'LEASED') expect(release).toBeDisabled();
+      else expect(release).toBeNull();
+    },
+  );
+
+  it.each(['强制释放租约', '暂停派发'])('warns that %s on the retained lease can roll back the split', async (action) => {
+    const retained = { ...kept, status: 'LEASED', claimed_by: 'Member', lease_epoch: 4 };
+    open({
+      ...common, '/api/health': admin,
+      [tree]: { body: { ...head, leased_nodes: 1, counts: { ...head.counts, VERIFYING: 0, LEASED: 1 } } },
+      [branch('root')]: page([retained, waiting]),
+      [path('retained')]: segment([retained, root]),
+      [nodes + '/retained']: detail(retained),
+    }, '?node=retained');
+    const aside = await screen.findByRole('complementary', { name: '节点详检 retained' });
+    fireEvent.click(await within(aside).findByRole('button', { name: action }));
+    const dialog = await screen.findByRole('dialog');
+    if (action === '暂停派发') {
+      expect(dialog).not.toHaveTextContent('拆分回滚');
+      fireEvent.click(within(dialog).getByRole('switch'));
+    }
+    expect(dialog).toHaveTextContent(/首证.*拆分回滚.*父节点/);
+    expect(dialog).not.toHaveTextContent('重新变为待认领');
+  });
+
+  it.each(['设置数学指引', '调整路由档位', '暂停派发', '复核反例', '重规划节点', '强制释放租约'])(
+    'cancels stale %s actions when a retained lease becomes STAGED mid-dialog',
+    async (action) => {
+      const leased = {
+        ...kept, status: 'LEASED', claimed_by: 'Member', lease_epoch: 4,
+        count_counterexamples: [{
+          failure_id: 1, disposition: 'PENDING', instance: 'n=2',
+          lhs_lower_bound: '2', rhs_upper_bound: '1', reproduction: 'demo',
+        }],
+      };
+      let retained = leased;
+      const { taskReads } = open({
+        '/api/web/bootstrap': { body: { github_enabled: false } },
+        '/api/health': admin,
+        '/api/tasks': { body: [head] },
+        [base + '?include_proofs=0']: () => ({
+          body: { ...head, nodes: [root, retained, waiting].map(n => ({ ...n, depends_on: [] })) },
+        }),
+        [nodes + '/retained']: () => detail(retained),
+      }, '?node=retained');
+      const aside = await screen.findByRole('complementary', { name: '节点详检 retained' });
+      await within(aside).findByRole('button', { name: '设置数学指引' });
+      const refresh = screen.getByRole('button', { name: '刷新任务' });
+      fireEvent.click(within(aside).getByRole('button', { name: action }));
+      const dialog = await screen.findByRole('dialog');
+      retained = { ...leased, status: 'STAGED' };
+      fireEvent.click(refresh);
+      await within(aside).findByText(/本节点暂存，不可认领/);
+      if (action === '强制释放租约') {
+        fireEvent.click(within(dialog).getByRole('button', { name: '确认强制释放' }));
+        await screen.findByText(/节点状态已变化，未执行释放/);
+        expect(taskReads()).not.toContain(nodes + '/retained/release');
+      }
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      retained = leased;
+      fireEvent.click(refresh);
+      await within(aside).findByRole('button', { name: '设置数学指引' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    },
+  );
+
+  it('explains a pending retained child when changing routing without reporting a stale lease', async () => {
+    open({
+      ...common, '/api/health': admin,
+      [path('root')]: segment([root]),
+      [nodes + '/root']: detail(root),
+      ['POST ' + nodes + '/root/routing']: { status: 409, body: { error: 'FIRST_PROOF_PENDING: wait for rollback' } },
+    }, '?node=root');
+    const aside = await screen.findByRole('complementary', { name: '节点详检 root' });
+    fireEvent.click(await within(aside).findByRole('button', { name: '调整路由档位' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存路由' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/等待首证.*拆分回滚.*刷新任务/);
+    expect(dialog).not.toHaveTextContent(/重新确认租约|重规划|FIRST_PROOF_PENDING/);
+  });
+
+  it('explains FIRST_PROOF_PENDING for a parent replan and never auto-retries the write', async () => {
+    let writes = 0;
+    open({
+      ...common, '/api/health': admin,
+      [path('root')]: segment([root]),
+      [nodes + '/root']: detail(root),
+      'POST /mcp': () => {
+        writes += 1;
+        return { body: { jsonrpc: '2.0', id: 1, result: {
+          isError: true, content: [{ type: 'text', text: 'FIRST_PROOF_PENDING: wait for rollback' }],
+        } } };
+      },
+    }, '?node=root');
+    const aside = await screen.findByRole('complementary', { name: '节点详检 root' });
+    fireEvent.click(within(aside).getByRole('button', { name: '重规划节点' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '执行重规划' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/等待首证.*拆分回滚.*刷新任务/);
+    expect(writes).toBe(1);
+    expect(screen.queryByText(/重规划已提交/)).toBeNull();
+  });
+
+  it('uses lightweight view=editor, view=switcher, on-demand draft node detail, and caps >300 select options', async () => {
+    const bulkTasks = Array.from({ length: 420 }, (_, i) => ({
+      task_id: i === 0 ? taskId : `T-bulk-${i}`,
+      module_name: i === 419 ? 'Conjectures.TargetTail' : `Conjectures.Bulk.M${i}`,
+    }));
+    const bulkEditorNodes = Array.from({ length: 450 }, (_, i) => ({
+      node_id: i === 449 ? 'leaf_tail_target' : `node_${i}`,
+      version: 1,
+      status: i === 0 ? 'LEASED' : 'OPEN',
+      ...(i === 0
+        ? {
+            claimed_by: 'Member:cli',
+            draft_lease_matches: true,
+            lease_epoch: 3,
+            lease_expires_at: Math.floor(Date.now() / 1000) + 3600,
+          }
+        : {}),
+    }));
+    const { taskReads } = open(
+      {
+        '/api/web/bootstrap': {
+          body: {
+            github_enabled: false,
+            remote_verifier: true,
+            capabilities: ['tasks', 'mcp'],
+            task_tree_pages: true,
+            task_editor_index: true,
+            task_switcher: true,
+          },
+        },
+        [`${tree}?view=editor`]: {
+          body: { task_id: taskId, server_time: Math.floor(Date.now() / 1000), nodes: bulkEditorNodes },
+        },
+        '/api/tasks?view=switcher': { body: bulkTasks },
+        [`${nodes}/node_0`]: {
+          body: {
+            task_id: taskId,
+            node_id: 'node_0',
+            version: 1,
+            status: 'LEASED',
+            statement: 'theorem leased_head_goal : True',
+            depends_on: [],
+            imports: [],
+          },
+        },
+        [`${nodes}/leaf_tail_target`]: {
+          body: {
+            task_id: taskId,
+            node_id: 'leaf_tail_target',
+            version: 1,
+            status: 'OPEN',
+            statement: 'theorem tail_target_goal : 1 + 1 = 2',
+            depends_on: [],
+            imports: [],
+          },
+        },
+      },
+      '?tab=draft',
+    );
+
+    expect(await screen.findByText(/leased_head_goal/)).toBeVisible();
+    expect(taskReads()).not.toContain(`${base}?include_proofs=0`);
+    expect(taskReads()).toContain(`${tree}?view=editor`);
+    expect(taskReads()).toContain(`${nodes}/node_0`);
+
+    const draftSelect = screen.getByLabelText('目标节点 *') as HTMLSelectElement;
+    expect(draftSelect.options.length).toBe(300);
+    fireEvent.change(screen.getByLabelText('筛选目标节点'), { target: { value: 'leaf_tail_target' } });
+    await waitFor(() =>
+      expect(Array.from(draftSelect.options).some((opt) => opt.value === 'leaf_tail_target')).toBe(true),
+    );
+    fireEvent.change(draftSelect, { target: { value: 'leaf_tail_target' } });
+    expect(await screen.findByText(/tail_target_goal/)).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: '快速切换任务' }));
+    const switcherSelect = (await screen.findByRole('combobox', { name: '快速切换任务' })) as HTMLSelectElement;
+    expect(taskReads()).toContain('/api/tasks?view=switcher');
+    expect(taskReads()).not.toContain('/api/tasks');
+    expect(switcherSelect.options.length).toBe(300);
+    fireEvent.change(screen.getByLabelText('筛选切换任务'), { target: { value: 'TargetTail' } });
+    await waitFor(() =>
+      expect(Array.from(switcherSelect.options).some((opt) => opt.value === 'T-bulk-419')).toBe(true),
+    );
+  });
+
+  it('verifies draft node detail task_id + node_id + version, refreshes stale editor index, and surfaces detail read errors with retry', async () => {
+    let editorVersion = 1;
+    let failLeafDetail = true;
+    const leaseExpiry = Math.floor(Date.now() / 1000) + 3600;
+    const { taskReads } = open(
+      {
+        '/api/web/bootstrap': {
+          body: {
+            github_enabled: false,
+            remote_verifier: true,
+            capabilities: ['tasks', 'mcp'],
+            task_tree_pages: true,
+            task_editor_index: true,
+            task_switcher: true,
+          },
+        },
+        [`${tree}?view=editor`]: () => {
+          const currentVersion = editorVersion;
+          // Advance the server index right after the initial v1 read so the automatic refresh resolves v2.
+          editorVersion = 2;
+          return {
+            body: {
+              task_id: taskId,
+              server_time: Math.floor(Date.now() / 1000),
+              nodes: [
+                {
+                  node_id: 'node_0',
+                  version: currentVersion,
+                  status: 'LEASED',
+                  claimed_by: 'Member:cli',
+                  draft_lease_matches: true,
+                  lease_epoch: currentVersion === 1 ? 3 : 4,
+                  lease_expires_at: leaseExpiry,
+                },
+                {
+                  node_id: 'node_err',
+                  version: 1,
+                  status: 'OPEN',
+                },
+              ],
+            },
+          };
+        },
+        [`${nodes}/node_0`]: () => ({
+          body: {
+            task_id: taskId,
+            node_id: 'node_0',
+            version: 2,
+            status: 'LEASED',
+            statement: 'theorem node_0_v2_statement : 2 + 2 = 4',
+            depends_on: [],
+            imports: [],
+          },
+        }),
+        [`${nodes}/node_err`]: () => {
+          if (failLeafDetail) {
+            return { status: 502, body: { error: 'node detail upstream timeout' } };
+          }
+          return {
+            body: {
+              task_id: taskId,
+              node_id: 'node_err',
+              version: 1,
+              status: 'OPEN',
+              statement: 'theorem node_err_recovered : True',
+              depends_on: [],
+              imports: [],
+            },
+          };
+        },
+      },
+      '?tab=draft',
+    );
+
+    // Initial v1 editor index detects v2 detail mismatch, triggers view=editor refresh, and then displays v2 cleanly.
+    expect(await screen.findByText(/node_0_v2_statement/)).toBeVisible();
+    expect(taskReads().filter((p) => p === `${tree}?view=editor`).length).toBeGreaterThanOrEqual(2);
+
+    // Selecting node_err when detail read fails must show an explicit alert and retry button (never silently empty).
+    fireEvent.change(screen.getByLabelText('目标节点 *'), { target: { value: 'node_err' } });
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('读取目标节点冻结命题失败');
+    expect(alert).toHaveTextContent('node detail upstream timeout');
+
+    failLeafDetail = false;
+    fireEvent.click(within(alert).getByRole('button', { name: '重试读取命题' }));
+    expect(await screen.findByText(/node_err_recovered/)).toBeVisible();
+  });
+
+  it('clears leftover select filters when a >300 node/task list shrinks back to <=300 after refresh', async () => {
+    let shrink = false;
+    open(
+      {
+        '/api/web/bootstrap': {
+          body: {
+            github_enabled: false,
+            remote_verifier: true,
+            capabilities: ['tasks', 'mcp'],
+            task_tree_pages: true,
+            task_editor_index: true,
+            task_switcher: true,
+          },
+        },
+        [`${tree}?view=editor`]: () => ({
+          body: {
+            task_id: taskId,
+            server_time: Math.floor(Date.now() / 1000),
+            nodes: Array.from({ length: shrink ? 12 : 340 }, (_, i) => ({
+              node_id: i === 0 ? 'keep_only_target' : `small_node_${i}`,
+              version: 1,
+              status: 'OPEN',
+            })),
+          },
+        }),
+        '/api/tasks?view=switcher': () => ({
+          body: Array.from({ length: shrink ? 8 : 320 }, (_, i) => ({
+            task_id: i === 0 ? taskId : `T-shrink-${i}`,
+            module_name: i === 1 ? 'Conjectures.OnlyMatch' : `Conjectures.Other.${i}`,
+          })),
+        }),
+        [`${nodes}/keep_only_target`]: {
+          body: {
+            task_id: taskId,
+            node_id: 'keep_only_target',
+            version: 1,
+            status: 'OPEN',
+            statement: 'theorem keep_only_goal : True',
+            depends_on: [],
+            imports: [],
+          },
+        },
+      },
+      '?tab=draft',
+    );
+
+    expect(await screen.findByText(/keep_only_goal/)).toBeVisible();
+    fireEvent.change(screen.getByLabelText('筛选目标节点'), { target: { value: 'keep_only_target' } });
+    const draftSelect = screen.getByLabelText('目标节点 *') as HTMLSelectElement;
+    await waitFor(() => expect(draftSelect.options.length).toBe(1));
+
+    fireEvent.click(screen.getByRole('button', { name: '快速切换任务' }));
+    const switcherSelect = (await screen.findByRole('combobox', { name: '快速切换任务' })) as HTMLSelectElement;
+    fireEvent.change(screen.getByLabelText('筛选切换任务'), { target: { value: 'OnlyMatch' } });
+    await waitFor(() => expect(switcherSelect.options.length).toBe(2));
+
+    // Shrink both lists below 300 and refresh: filter inputs disappear AND all items become selectable again.
+    shrink = true;
+    fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
+    await waitFor(() => {
+      expect(screen.queryByLabelText('筛选目标节点')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('筛选切换任务')).not.toBeInTheDocument();
+      expect((screen.getByLabelText('目标节点 *') as HTMLSelectElement).options.length).toBe(12);
+      expect((screen.getByRole('combobox', { name: '快速切换任务' }) as HTMLSelectElement).options.length).toBe(8);
+    });
+  });
+
+  it('reuses directory cache on first switcher open and fetches lightweight /api/tasks?view=switcher on explicit refresh', async () => {
+    let remoteUpdated = false;
+    const { taskReads } = open(
+      {
+        '/api/web/bootstrap': {
+          body: {
+            github_enabled: false,
+            remote_verifier: true,
+            capabilities: ['tasks', 'mcp'],
+            task_tree_pages: true,
+            task_editor_index: true,
+            task_switcher: true,
+          },
+        },
+        '/api/tasks': {
+          body: [
+            head,
+            { ...head, task_id: 'T-peer-1', module_name: 'Conjectures.Peer.Initial' },
+          ],
+        },
+        '/api/tasks?view=switcher': () => ({
+          body: remoteUpdated
+            ? [
+                { task_id: taskId, module_name: head.module_name },
+                { task_id: 'T-peer-1', module_name: 'Conjectures.Peer.Renamed' },
+                { task_id: 'T-peer-2', module_name: 'Conjectures.Peer.NewlyCreated' },
+              ]
+            : [
+                { task_id: taskId, module_name: head.module_name },
+                { task_id: 'T-peer-1', module_name: 'Conjectures.Peer.Initial' },
+              ],
+        }),
+      },
+      '',
+      '/workbench',
+    );
+
+    // 1. Directory loads full /api/tasks once, then user enters task detail.
+    const taskLink = await screen.findByRole('link', { name: head.module_name });
+    expect(taskReads().filter((p) => p === '/api/tasks').length).toBe(1);
+    fireEvent.click(taskLink);
+    await screen.findByRole('heading', { level: 1, name: head.module_name });
+
+    // 2. First open of quick switcher reuses cached directory with 0 extra network requests.
+    fireEvent.click(screen.getByRole('button', { name: '快速切换任务' }));
+    const switcherSelect = (await screen.findByRole('combobox', { name: '快速切换任务' })) as HTMLSelectElement;
+    expect(Array.from(switcherSelect.options).map((o) => o.textContent)).toContain(
+      'Conjectures.Peer.Initial · T-peer-1',
+    );
+    expect(taskReads()).not.toContain('/api/tasks?view=switcher');
+    expect(taskReads().filter((p) => p === '/api/tasks').length).toBe(1);
+
+    // 3. Another member renames T-peer-1 and creates T-peer-2; clicking refresh fetches lightweight view=switcher only.
+    remoteUpdated = true;
+    fireEvent.click(screen.getByRole('button', { name: '刷新任务' }));
+    await waitFor(() => {
+      const texts = Array.from(
+        (screen.getByRole('combobox', { name: '快速切换任务' }) as HTMLSelectElement).options,
+      ).map((o) => o.textContent);
+      expect(texts).toContain('Conjectures.Peer.Renamed · T-peer-1');
+      expect(texts).toContain('Conjectures.Peer.NewlyCreated · T-peer-2');
+    });
+    expect(taskReads().filter((p) => p === '/api/tasks?view=switcher').length).toBe(1);
+    expect(taskReads().filter((p) => p === '/api/tasks').length).toBe(1);
   });
 });

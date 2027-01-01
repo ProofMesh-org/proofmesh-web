@@ -478,6 +478,17 @@
   padding: 22px 24px;
 }
 
+.wb-first-split {
+  gap: 8px;
+  padding: 16px 20px;
+  overflow-wrap: anywhere;
+}
+
+.wb-first-split p {
+  margin: 0;
+  user-select: text;
+}
+
 .wb-hero-top {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(220px, 0.9fr);

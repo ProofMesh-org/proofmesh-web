@@ -14,6 +14,38 @@
   padding-bottom: 12px;
 }
 
+.member-feedback {
+  scroll-margin-top: 90px;
+  overflow-wrap: anywhere;
+}
+
+.member-feedback label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.member-feedback :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+}
+
+.member-feedback .feedback-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+}
+
+.member-feedback .feedback-entry {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.member-feedback .feedback-entry p {
+  white-space: pre-wrap;
+  margin: 6px 0 0;
+}
+
 .account .button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -299,107 +331,6 @@
   overflow-wrap: anywhere;
 }
 
-.account-agents-control {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px 20px;
-  padding: 16px 18px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--well);
-}
-
-.account-agents-control-copy {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.account-agents-control-label {
-  color: var(--text);
-  font-size: var(--fs-body);
-  font-weight: 500;
-}
-
-.account-agents-control-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.account-stepper {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  background: var(--surface-raised);
-}
-
-.account-stepper-btn {
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text);
-  font-size: var(--fs-md);
-  line-height: 1;
-  cursor: pointer;
-  transition: background-color var(--speed) var(--ease), color var(--speed) var(--ease);
-}
-
-.account-stepper-btn:hover:not(:disabled) {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-
-.account-stepper-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-
-.account-stepper-input {
-  width: 48px;
-  height: 28px;
-  padding: 0 4px;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: var(--fs-body);
-  font-weight: 500;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  -moz-appearance: textfield;
-}
-
-.account-stepper-input::-webkit-inner-spin-button,
-.account-stepper-input::-webkit-outer-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-.account-stepper-input:focus-visible {
-  outline: 2px solid var(--accent-text);
-  outline-offset: 1px;
-  border-radius: 6px;
-}
-
-.account-row-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
 .account-status-badges {
   display: inline-flex;
   flex-wrap: wrap;
@@ -660,10 +591,6 @@
     padding: 16px 20px 20px;
   }
 
-  .account-agents-control {
-    padding: 14px;
-  }
-
   .account-pat-form {
     padding: 14px;
   }
@@ -672,4 +599,36 @@
     grid-template-columns: 1fr;
   }
 
+}
+
+#personal-tokens {
+  scroll-margin-top: 88px;
+  overflow-wrap: anywhere;
+}
+
+.account-activity {
+  border-top: 1px solid var(--line);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.account-activity summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 12px 0;
+  line-height: 1.8;
+}
+
+.account-activity .button {
+  min-height: 44px;
+}
+
+.account-last-use {
+  display: block;
+  margin: 0;
+}
+
+.account-pat-history {
+  max-height: 360px;
+  overflow-y: auto;
 }

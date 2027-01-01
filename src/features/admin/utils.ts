@@ -33,7 +33,19 @@ export const GATEWAY_STATES: Record<string, string> = {
   blocked: '等待网关处理',
 };
 
+export const PLANNER_DEFAULT_KEY = 'planner_hourly_task_limit_default';
+export const MAX_PLANNER_QUOTA = 1_000_000;
+
+export function validPlannerQuota(value: string | boolean): boolean {
+  return typeof value === 'string' && /^\d+$/.test(value) && Number(value) <= MAX_PLANNER_QUOTA;
+}
+
 export const SETTING_LABELS: Record<string, { label: string; help: string; effect: string }> = {
+  [PLANNER_DEFAULT_KEY]: {
+    label: 'Planner 默认每小时建题上限',
+    help: '按最近一小时统计，0 表示暂停建题。已单独设置配额的成员和管理员不受此项限制。',
+    effect: '修改后立即生效。在 GitHub 团队中恢复成员的全局默认配额，即可让该成员使用此上限。',
+  },
   planner_can_create_tasks: {
     label: '允许 Planner 创建任务',
     help: '关闭后仅管理员可创建新证明任务（带乐观版本校验）。',
