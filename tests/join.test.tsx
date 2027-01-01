@@ -59,20 +59,27 @@ afterEach(() => {
 });
 
 describe('join section links', () => {
+  async function flushBootstrap() {
+    // The prompt can render before the effect that scrolls and installs the history listener.
+    await screen.findByRole('region', { name: 'AI 代装提示词' });
+    await act(async () => {});
+  }
+
   it.each(['quick-start', 'verifier', 'community'])('opens #%s after bootstrap', async (id) => {
     mockHost(defaultHost());
     renderJoin('/join#' + id);
     const target = document.getElementById(id)!;
     target.scrollIntoView = vi.fn();
-    await screen.findByRole('region', { name: 'AI 代装提示词' });
-    expect(target.scrollIntoView).toHaveBeenCalledTimes(1);
-    expect(target).toHaveFocus();
+    await waitFor(() => {
+      expect(target.scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(target).toHaveFocus();
+    });
   });
 
   it('restores a section on same-page history navigation', async () => {
     mockHost(defaultHost());
     renderJoin();
-    await screen.findByRole('region', { name: 'AI 代装提示词' });
+    await flushBootstrap();
     const target = document.getElementById('community')!;
     target.scrollIntoView = vi.fn();
     vi.stubGlobal('scrollY', 120);
@@ -92,8 +99,9 @@ describe('join section links', () => {
     const target = document.getElementById('verifier')!;
     target.scrollIntoView = vi.fn();
     vi.stubGlobal('scrollY', 120);
-    await screen.findByRole('region', { name: 'AI 代装提示词' });
+    await flushBootstrap();
     expect(target.scrollIntoView).not.toHaveBeenCalled();
+    expect(target).not.toHaveFocus();
   });
 });
 
