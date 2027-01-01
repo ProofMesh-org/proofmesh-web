@@ -1,8 +1,6 @@
 import { useId } from 'react';
 import { SITE } from '@/config/site';
 
-const VERIFIER_GUIDE = 'https://github.com/ProofMesh-org/proofmesh-client#独立验证节点verifier';
-
 interface VerifierEnrollProps {
   canInstall: boolean;
   dev?: boolean;
@@ -23,7 +21,7 @@ export function VerifierEnrollSection({ canInstall, dev = false, githubEnabled }
       {!canInstall && (
         <p className="verifier-callout">
           请先向维护者确认目标站点已启用 v3 安装器和独立草稿服务。确认前请勿使用上方命令安装 Verifier。
-          <a href={VERIFIER_GUIDE} target="_blank" rel="noreferrer">查看官方独立验证节点说明</a>
+          <a href={SITE.verifierGuide} target="_blank" rel="noreferrer">查看官方独立验证节点说明</a>
         </p>
       )}
       <ol className="step-list">
@@ -61,7 +59,7 @@ export function VerifierEnrollSection({ canInstall, dev = false, githubEnabled }
               <code className="code-inline">--no-auto-upgrade</code> /{' '}
               <code className="code-inline">-NoAutoUpgrade</code> 切回固定镜像版本）。
               自动更新实现机制、容器权限说明与排空策略详见{' '}
-              <a href={VERIFIER_GUIDE} target="_blank" rel="noreferrer">独立验证节点文档 ↗</a>。
+              <a href={SITE.verifierGuide} target="_blank" rel="noreferrer">独立验证节点文档 ↗</a>。
             </p>
           )}
         </li>

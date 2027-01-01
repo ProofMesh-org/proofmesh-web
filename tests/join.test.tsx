@@ -210,6 +210,12 @@ describe('join page — Verifier node onboarding', () => {
     renderJoin('/join');
     const section = screen.getByRole('region', { name: '独立 Verifier 节点' });
     await within(section).findByText(/选择 Verifier/);
+    fireEvent.click(screen.getByRole('checkbox', { name: /Verifier/ }));
+    for (const name of [/^验证节点文档/, /客户端与验证节点文档/, /独立验证节点文档/]) {
+      expect(screen.getByRole('link', { name })).toHaveAttribute(
+        'href', 'https://github.com/ProofMesh-org/proofmesh-client#独立验证节点',
+      );
+    }
     expect(section).toHaveTextContent(SITE.verifierRequirements.toolchainLabel);
     expect(section).toHaveTextContent(`${SITE.verifierRequirements.minMemoryGiB} GiB`);
     expect(section).toHaveTextContent('PM_VERIFY_LEAN_MEMORY_MB');

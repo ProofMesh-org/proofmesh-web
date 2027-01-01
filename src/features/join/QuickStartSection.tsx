@@ -19,7 +19,6 @@ import {
 } from '@/core/install';
 
 const ONBOARDING_DOC_URL = 'https://github.com/ProofMesh-org/ProofMesh/blob/main/docs/MEMBER_ONBOARDING.md';
-const CLIENT_DOC_URL = 'https://github.com/ProofMesh-org/proofmesh-client#独立验证节点verifier';
 
 interface QuickStartProps {
   channel: ReturnType<typeof installerChannel>;
@@ -143,7 +142,7 @@ export const QuickStartSection = memo(function QuickStartSection({ channel, v3, 
                 ；取消勾选则固定镜像版本并附加{' '}
                 <code className="code-inline">{platform === 'windows' ? '-NoAutoUpgrade' : '--no-auto-upgrade'}</code>
                 。自动更新机制与权限说明见{' '}
-                <a href={CLIENT_DOC_URL} target="_blank" rel="noreferrer">验证节点文档 ↗</a>。
+                <a href={SITE.verifierGuide} target="_blank" rel="noreferrer">验证节点文档 ↗</a>。
               </span>
             </span>
           </label>
@@ -255,7 +254,7 @@ export const QuickStartSection = memo(function QuickStartSection({ channel, v3, 
         安装包完整性校验、自动更新机制与旧版客户端升级等实现细节，请查阅{' '}
         <a href={ONBOARDING_DOC_URL} target="_blank" rel="noreferrer">成员接入文档 ↗</a>{' '}
         与{' '}
-        <a href={CLIENT_DOC_URL} target="_blank" rel="noreferrer">客户端与验证节点文档 ↗</a>。
+        <a href={SITE.verifierGuide} target="_blank" rel="noreferrer">客户端与验证节点文档 ↗</a>。
       </p>
     </section>
   );
