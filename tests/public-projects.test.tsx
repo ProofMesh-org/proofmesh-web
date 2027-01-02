@@ -7,7 +7,7 @@ const publicProject = { project_id: 'sample', title: 'Synthetic', owner_id: 'Pla
 const privateProject = { project_id: 'hidden', title: 'Hidden Lab', owner_id: 'lin', visibility: 'private' };
 const bench = {
   bench_id: 'parity-725', manifest_version: '0.1.0', enabled: true, revision: 1,
-  manifest: { schema_version: 1, bench_id: 'parity-725', version: '0.1.0', display_name: 'Parity 725' },
+  manifest: { schema_version: 1, bench_id: 'parity-725', version: '0.1.0', display_name: 'LAMPAS' },
 };
 const workOpen = {
   project_id: 'sample', work_id: 'probe-01', title: '复查样本间距', kind: 'hypothesis_probe',
@@ -388,7 +388,7 @@ describe('public read-only project browsing (#878)', () => {
 });
 
 describe('research workbench refresh and delivery provenance', () => {
-  it('requires an explicit 725 mode and preserves automatic inputs when a lane is unavailable', async () => {
+  it('requires an explicit LAMPAS mode and preserves automatic inputs when a lane is unavailable', async () => {
     window.__PROOFMESH_CONFIG__ = { bootstrap: boundBootstrap('lin') };
     const path = '/api/v4/projects/sample/work';
     const { calls } = mockHost(projectsRoutes({
@@ -397,7 +397,7 @@ describe('research workbench refresh and delivery provenance', () => {
     }));
     renderAt('/projects/sample');
     fireEvent.click(await screen.findByText('发布实验工单'));
-    fireEvent.click(screen.getByText(/填入 725 基线探针模板/));
+    fireEvent.click(screen.getByText(/填入 LAMPAS 基线探针模板/));
     const spec = screen.getByLabelText(/工单规格/) as HTMLTextAreaElement;
     expect(JSON.parse(spec.value)).toMatchObject({ runner_verification: 'manual' });
     const submit = screen.getByText('提交工单');
@@ -412,7 +412,7 @@ describe('research workbench refresh and delivery provenance', () => {
     fireEvent.click(submit);
     expect(screen.getByText(/人工复核不会执行/)).toBeVisible();
     expect(posts()).toHaveLength(0);
-    fireEvent.click(screen.getByText('填入 725 自动复算模板'));
+    fireEvent.click(screen.getByText('填入 LAMPAS 自动复算模板'));
     const original = spec.value;
     fireEvent.click(submit);
     expect(await screen.findByText(/自动复算暂不可用（runner_route_missing）/)).toBeVisible();

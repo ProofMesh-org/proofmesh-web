@@ -2099,7 +2099,7 @@ describe('v2 · v4 project writes (/api/v4/projects/{p}/...)', () => {
     schema_version: 1,
     bench_id: 'parity-725',
     version: '0.3.0',
-    display_name: 'Parity 725',
+    display_name: 'LAMPAS',
     work_kinds: { hypothesis_probe: { label: '假设探针' } },
     delivery_kinds: { probe_report: { capabilities: ['numerical_probe'] } },
   };

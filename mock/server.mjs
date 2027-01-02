@@ -1710,7 +1710,7 @@ const SAMPLE_MANIFEST = {
   schema_version: 1,
   bench_id: 'parity-725',
   version: '0.1.0',
-  display_name: 'Parity 725',
+  display_name: 'LAMPAS',
   work_kinds: { hypothesis_probe: { label: '假设探针' }, theorem_node: {} },
   delivery_kinds: { probe_report: { auto_verify_capability: 'numerical_probe' }, theorem_node: {} },
 };

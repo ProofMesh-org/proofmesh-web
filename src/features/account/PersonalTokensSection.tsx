@@ -417,7 +417,7 @@ function PatIssuanceForm({
             className="input"
             value={label}
             maxLength={MAX_LABEL_BYTES}
-            placeholder="例如：本机 CLI / 725 算力机 / Lean4 研究台"
+            placeholder="例如：本机 CLI / LAMPAS 算力机 / Lean4 研究台"
             autoComplete="off"
             disabled={creating}
             onChange={(event) => {
