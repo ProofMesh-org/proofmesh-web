@@ -53,6 +53,7 @@ export function ProfilePage() {
     bootstrap,
     bootstrapReady,
     connected,
+    rolesReady,
     authEpoch,
     client,
     token,
@@ -154,9 +155,11 @@ export function ProfilePage() {
   });
 
   // Visitor read for another contributor's public profile (only when authorized & Host supports profiles).
+  // Wait for rolesReady when signed in so `/contributors/<self>` does not fire a
+  // wasted public profile read before `selfMemberId` resolves and switches to owner mode.
   // Reject mismatched member_id or `public !== true` with 404 so cached data is atomically cleared.
   const canReadOtherProfile =
-    !isOwner && Boolean(targetId) && bootstrapReady && canOpenWorkbench && hasServerProfiles;
+    !isOwner && Boolean(targetId) && bootstrapReady && rolesReady && canOpenWorkbench && hasServerProfiles;
   const publicProfileQuery = useQuery<PublicContributorProfile>({
     key: canReadOtherProfile ? `profile-public:${authEpoch}:${targetId!.toLowerCase()}` : null,
     clearDataOnUnauthorized: true,

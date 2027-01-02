@@ -198,9 +198,11 @@ export function sortNoticesByTime<T extends { id?: number | string; created_at?:
 
 /** Feed state for the bar and the detail page (same query key → one request). */
 export function useSiteNoticesFeed() {
-  const { client, connected, authEpoch } = useSessionAccess();
+  const { client, connected, authEpoch, bootstrapReady, rolesReady, isAdmin, isPlanner } = useSessionAccess();
+  const ready = bootstrapReady && (!connected || rolesReady);
+  const roleSig = `${isAdmin ? 1 : 0}:${isPlanner ? 1 : 0}`;
   const query = useQuery<SiteNoticesResponse>({
-    key: `site-notices:${connected ? 'auth' : 'anon'}:${authEpoch}`,
+    key: ready ? `site-notices:${connected ? 'auth' : 'anon'}:${authEpoch}:${roleSig}` : null,
     interval: POLL_INTERVAL_MS * 4,
     fetcher: (signal) => reads.siteNotices(client, signal),
   });

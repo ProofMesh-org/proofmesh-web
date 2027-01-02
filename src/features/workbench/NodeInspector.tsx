@@ -1,6 +1,6 @@
 /* Node detail inspector panel shown beside (or below on mobile) the proof tree. */
 
-import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { hasMcpCapability, hasPlannerCapability } from '@/api/config';
 import { useQuery } from '@/core/hooks';
@@ -123,6 +123,37 @@ export interface NodeInspectorProps {
   onMutated: () => void;
 }
 
+function LeaseRemainingText({
+  expiresAt,
+  serverTime,
+}: {
+  expiresAt: number;
+  serverTime?: number | null;
+}) {
+  const clockOffsetMs = useMemo(
+    () =>
+      typeof serverTime === 'number' && Number.isFinite(serverTime)
+        ? serverTime * 1000 - Date.now()
+        : 0,
+    [serverTime],
+  );
+
+  const [localNowMs, setLocalNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = () => {
+      if (!document.hidden) setLocalNowMs(Date.now());
+    };
+    const timer = window.setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, []);
+
+  return <>{`到期 ${formatClock(expiresAt)}（${formatLeaseRemaining(expiresAt, localNowMs + clockOffsetMs)}）`}</>;
+}
+
 export function NodeInspector({
   taskId,
   taskUpdatedAt,
@@ -195,30 +226,6 @@ export function NodeInspector({
     setStatementOpen(false);
     setVerifiedOpen(false);
   }, [selected?.node_id]);
-
-  const [clockOffsetMs, setClockOffsetMs] = useState(() =>
-    typeof serverTime === 'number' && Number.isFinite(serverTime)
-      ? serverTime * 1000 - Date.now()
-      : 0,
-  );
-  useEffect(() => {
-    if (typeof serverTime === 'number' && Number.isFinite(serverTime)) {
-      setClockOffsetMs(serverTime * 1000 - Date.now());
-    }
-  }, [serverTime]);
-
-  const hasActiveLease =
-    item?.node.status === 'LEASED' &&
-    Boolean(item.node.claimed_by && typeof item.node.lease_expires_at === 'number');
-  const [nowMs, setNowMs] = useState(() => Date.now() + clockOffsetMs);
-  useEffect(() => {
-    setNowMs(Date.now() + clockOffsetMs);
-    if (!hasActiveLease) return;
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now() + clockOffsetMs);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [hasActiveLease, clockOffsetMs, item?.node.node_id, item?.node.lease_expires_at]);
 
   const current = detail.error ? null : detail.data;
 
@@ -460,10 +467,14 @@ export function NodeInspector({
               <div className="stack" data-gap="sm">
                 <span className="wb-mono">{node.claimed_by}</span>
                 <span className="hint">
+                  {node.lease_expires_at ? (
+                    <LeaseRemainingText expiresAt={node.lease_expires_at} serverTime={serverTime} />
+                  ) : null}
+                  {node.lease_expires_at &&
+                  ((node.model_id && node.model_id !== 'unknown') || node.model_family || node.harness)
+                    ? ' · '
+                    : null}
                   {[
-                    node.lease_expires_at
-                      ? `到期 ${formatClock(node.lease_expires_at)}（${formatLeaseRemaining(node.lease_expires_at, nowMs)}）`
-                      : null,
                     node.model_id && node.model_id !== 'unknown' ? node.model_id : node.model_family,
                     node.harness,
                   ]

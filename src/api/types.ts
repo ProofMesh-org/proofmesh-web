@@ -155,6 +155,8 @@ export interface BootstrapResponse {
   maintenance?: boolean;
   /** False when GitHub login is off and no admin credential exists (admin console warning). */
   admin_credential_configured?: boolean;
+  /** Optional embedded caller identity for authenticated boot (eliminates serial /api/health RTT). */
+  health?: HostHealth | null;
   model_catalog?: ModelCatalog | null;
 }
 
@@ -986,6 +988,7 @@ export interface Leaderboard {
   tasks_total: number;
   tasks_merged: number;
   members: CreditMember[];
+  members_total?: number;
   totals?: Record<string, number>;
   scoring_formula: string;
   historical_available?: boolean;

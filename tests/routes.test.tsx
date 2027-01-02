@@ -399,7 +399,7 @@ describe('routes', () => {
     host({
       '/api/site-notices': () => {
         attempts += 1;
-        return attempts <= 2
+        return attempts === 1
           ? { status: 503, body: { error: 'notice store unavailable' } }
           : { body: { notices: [{ id: 9, body: '维护窗口已恢复', level: 'warning', public: true }] } };
       },
@@ -410,7 +410,7 @@ describe('routes', () => {
     expect(screen.getByRole('link', { name: '返回公告列表' })).toHaveAttribute('href', '/notices');
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
     expect(await screen.findByText('维护窗口已恢复')).toBeInTheDocument();
-    expect(attempts).toBeGreaterThanOrEqual(3);
+    expect(attempts).toBeGreaterThanOrEqual(2);
   });
 });
 

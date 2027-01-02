@@ -102,6 +102,11 @@ export function WorkbenchPage() {
   const hasMcp = hasMcpCapability(session.bootstrap);
   const showDraft = hasVerifierPool(session.bootstrap) || (hasMcp && session.bootstrap.remote_verifier === true);
   const selectedTab = parseWorkbenchTab(searchParams.get('tab'));
+  // Preload the active workbench tab chunk in parallel with taskTree/overview
+  // reads instead of waiting for the task header to resolve before downloading.
+  useEffect(() => {
+    if (taskId) prefetchWorkbenchTab(selectedTab);
+  }, [taskId, selectedTab]);
   const { verifierOnly, canCreateTask } = session;
   const canLoadWorkbench =
     session.bootstrapReady && session.canOpenWorkbench && session.rolesReady && !verifierOnly;

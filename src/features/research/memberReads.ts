@@ -20,7 +20,7 @@ function retryMemberRead(
       read({
         signal: attempt,
         timeoutMs: RESEARCH_PROJECTS_TIMEOUT_MS,
-        noCache: true,
+        noCache: false,
       }),
     signal,
     { attempts: RESEARCH_PROJECTS_MAX_ATTEMPTS, delaysMs: RESEARCH_PROJECTS_RETRY_DELAYS_MS },
