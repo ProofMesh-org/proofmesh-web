@@ -10,8 +10,8 @@ import type {
   TierReloadSummary,
 } from '@/api/types';
 import { Badge, useConfirm, useToast, type BadgeTone } from '@/components/ui';
-import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
+import { useAdminRead } from './useAdminRead';
 import { formatTimestamp } from './utils';
 
 const TIERS = ['S', 'A', 'B', 'C', 'U'];
@@ -71,15 +71,19 @@ function shortDigest(digest: string): string {
 
 export interface ModelTiersTabProps {
   overview?: AdminOverview | null;
+  overviewUpdatedAt?: number;
+  overviewError?: Error | null;
   onRefreshOverview?: () => void;
 }
 
-export function ModelTiersTab({ overview, onRefreshOverview }: ModelTiersTabProps = {}) {
+export function ModelTiersTab({ overview, overviewUpdatedAt, overviewError, onRefreshOverview }: ModelTiersTabProps = {}) {
   const { client, authEpoch } = useSession();
   const toast = useToast();
   const confirm = useConfirm();
-  const catalog = useQuery({
+  const overviewReady = overview !== null || !!overviewError;
+  const catalog = useAdminRead({
     key: `admin-models:${authEpoch}`,
+    enabled: overviewReady,
     fetcher: (signal) => reads.adminModelTiers(client, signal),
   });
   const models = catalog.data?.models ?? [];
@@ -127,11 +131,37 @@ export function ModelTiersTab({ overview, onRefreshOverview }: ModelTiersTabProp
     [models],
   );
   const stale = Boolean(editing && versionById.get(editing.model_id) !== editing.version);
+  // Version restarts at 1 and the rules digest excludes audit history.
+  // A put/delete followed by a restart can leave both values unchanged.
+  const revision = JSON.stringify([
+    overview?.live?.runtime?.host_started_at,
+    overviewTierReload?.version,
+    overviewTierReload?.digest,
+  ]);
+  const observed = useRef({ revision, overviewUpdatedAt, overviewReady });
+  const [refreshAfter, setRefreshAfter] = useState<{ overview: AdminOverview; at?: number } | null>(null);
+  const { refresh } = catalog;
+  useEffect(() => {
+    const last = observed.current;
+    observed.current = { revision, overviewUpdatedAt, overviewReady };
+    if (refreshAfter) {
+      if (!overviewError && refreshAfter.overview === overview && refreshAfter.at === overviewUpdatedAt) return;
+      setRefreshAfter(null);
+      refresh();
+      return;
+    }
+    // Enabling the initial query already starts a read. Retry on the next
+    // successful overview poll even when a legacy Host omits tier_reload.
+    if (!last.overviewReady || !overview || overviewError) return;
+    const retry = catalog.error && !unsupported && !catalog.loading && last.overviewUpdatedAt !== overviewUpdatedAt;
+    if (last.revision !== revision || retry) refresh();
+  }, [overview, overviewError, overviewUpdatedAt, overviewReady, revision, refreshAfter, refresh,
+    catalog.error, catalog.loading, unsupported]);
+
   const working = busy || reloading;
-  const locked = working || catalog.loading || !!catalog.error;
+  const locked = working || !!refreshAfter || catalog.loading || !!catalog.error;
   const writeLocked = locked || cutoverPaused;
   const channel = useRef<BroadcastChannel | null>(null);
-  const { refresh } = catalog;
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
     const updates = new BroadcastChannel('proofmesh-model-tiers');
@@ -154,12 +184,22 @@ export function ModelTiersTab({ overview, onRefreshOverview }: ModelTiersTabProp
     if (caught instanceof ApiError && caught.status === 409) refresh();
   };
 
+  // Sequence the two reads to avoid fetching a changed directory twice.
+  // Legacy Hosts and cutover retries can still read the directory directly.
+  const refreshBoth = () => {
+    client.clearReadCache();
+    if (overview?.tier_reload && !overviewError && onRefreshOverview && !cutoverPaused) {
+      setRefreshAfter({ overview, at: overviewUpdatedAt });
+    } else {
+      refresh();
+    }
+    onRefreshOverview?.();
+  };
+
   const afterWrite = (keepPendingReload = false) => {
     setCutoverPaused(false);
     if (!keepPendingReload) setPendingReload(null);
-    client.clearReadCache();
-    refresh();
-    onRefreshOverview?.();
+    refreshBoth();
     if (typeof BroadcastChannel === 'undefined') return;
     // Switching tabs can close the listener while the write is in flight.
     const listener = channel.current;
@@ -175,13 +215,11 @@ export function ModelTiersTab({ overview, onRefreshOverview }: ModelTiersTabProp
     setCutoverPaused(false);
     setPendingReload(null);
     setError('');
-    client.clearReadCache();
-    refresh();
-    onRefreshOverview?.();
+    refreshBoth();
   };
 
   const reloadFileLayer = async () => {
-    if (working || catalog.loading || cutoverPaused) return;
+    if (working || refreshAfter || catalog.loading || cutoverPaused) return;
     setReloading(true);
     setError('');
     try {
@@ -354,7 +392,7 @@ export function ModelTiersTab({ overview, onRefreshOverview }: ModelTiersTabProp
             <button
               type="button"
               className="button button-small"
-              disabled={working || catalog.loading || cutoverPaused}
+              disabled={working || !!refreshAfter || catalog.loading || cutoverPaused}
               onClick={() => void reloadFileLayer()}
             >
               {reloading ? '重载中…' : '重载文件覆盖层'}
@@ -410,8 +448,13 @@ export function ModelTiersTab({ overview, onRefreshOverview }: ModelTiersTabProp
           {error}
         </p>
       ) : null}
-      {catalog.error && !unsupported ? <p role="alert">{errorMessage(catalog.error)}</p> : null}
-      {catalog.loading && !catalog.data ? <p role="status">正在加载模型目录…</p> : null}
+      {catalog.error && !unsupported ? (
+        <p role="alert">
+          {catalog.data && '目录和变更记录未能刷新，仍显示上次数据。'}
+          <span>{errorMessage(catalog.error)}</span>
+        </p>
+      ) : null}
+      {(!overviewReady || catalog.loading) && !catalog.data ? <p role="status">正在加载模型目录…</p> : null}
       {catalog.data && !unsupported ? (
         <>
           <form className="admin-gate-form admin-model-form" onSubmit={(event) => void save(event)}>

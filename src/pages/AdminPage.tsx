@@ -383,6 +383,8 @@ export function AdminPage() {
                 <ModelTiersTab
                   key={authEpoch}
                   overview={overview}
+                  overviewUpdatedAt={overviewQuery.updatedAt}
+                  overviewError={overviewQuery.error}
                   onRefreshOverview={overviewQuery.refresh}
                 />
               ) : activeTab === 'feedback' && showFeedback ? (

@@ -3,6 +3,7 @@ import { useLayoutEffect } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POLL_INTERVAL_MS } from '../src/api/config';
 import type { AdminOverview, TokenRecord } from '../src/api/types';
 import { ConfirmProvider, ToastProvider } from '../src/components/ui';
 import { useSession, SessionProvider, writeStoredToken } from '../src/core/session';
@@ -2948,6 +2949,179 @@ describe('Model directory management', () => {
   const routes = (extra: Record<string, MockRoute> = {}) => adminBaseRoutes({
     'GET /api/admin/model-tiers': { body: { models: [row] } },
     ...extra,
+  });
+
+  function changingDirectory() {
+    const current = {
+      version: 4, digest: 'same-prefix-1', actor: 'first-admin', offline: false, legacy: false, overviewOffline: false,
+    };
+    const { calls } = mockHost(routes({
+      'GET /api/admin/overview': () => current.overviewOffline ? { status: 503, body: { error: 'overview offline' } } : ({
+        body: sampleOverview({
+          tier_reload: current.legacy ? null : {
+            version: current.version, digest: current.digest, global_rule_count: 1, member_rule_count: 0, member_count: 0,
+          },
+        }),
+      }),
+      'GET /api/admin/model-tiers': () => current.offline ? { status: 503, body: { error: 'directory offline' } } : { body: {
+        models: [{ ...row, version: current.actor, source: 'override' }],
+        audit: current.legacy ? undefined : [{ actor: current.actor, action: 'put', model_id: row.model_id, aliases: [], changed_at: NOW }],
+      } },
+    }));
+    renderAdmin('/admin?tab=models');
+    const reads = () => calls.filter(call => call.path === '/api/admin/model-tiers').length;
+    const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS); });
+    return { current, calls, reads, poll };
+  }
+
+  it('updates history for remote edits and cutovers without dropping drafts or polling an unchanged directory', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { current, calls, reads, poll } = changingDirectory();
+      fireEvent.click(await screen.findByText('最近变更审计'));
+      expect(screen.getByText('first-admin')).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+      const aliases = screen.getByLabelText('别名（逗号或换行分隔）');
+      fireEvent.change(aliases, { target: { value: 'external-draft' } });
+      await poll();
+      expect(reads()).toBe(1);
+      // Same process counter and same displayed prefix, different full digest.
+      current.digest = 'same-prefix-2';
+      current.actor = 'second-admin';
+      await poll();
+      expect(screen.getByText('second-admin')).toBeVisible();
+      expect(screen.queryByText('first-admin')).toBeNull();
+      expect(aliases).toHaveValue('external-draft');
+      expect(screen.getByRole('button', { name: '保存修改' })).toBeDisabled();
+      fireEvent.submit(aliases.closest('form')!);
+      expect(calls.some(call => call.method === 'PUT')).toBe(false);
+      // The version can decrease after a Host restart.
+      current.version = 1;
+      current.actor = 'third-admin';
+      await poll();
+      expect(screen.getByText('third-admin')).toBeVisible();
+      expect(reads()).toBe(3);
+      expect(aliases).toHaveValue('external-draft');
+      await poll();
+      expect(reads()).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['restart', 'rollback'])('refreshes history once after a %s with the same version and digest', async (mode) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      let switched = false;
+      const { calls } = mockHost(routes({
+        'GET /api/admin/overview': () => {
+          const body = sampleOverview({
+            tier_reload: { version: 1, digest: 'unchanged', global_rule_count: 0, member_rule_count: 0, member_count: 0 },
+          });
+          if (switched) body.live.runtime.host_started_at = NOW - 60;
+          return { body };
+        },
+        'GET /api/admin/model-tiers': () => {
+          if (switched && mode === 'rollback') return { body: { models: [row] } };
+          // Adding and deleting a temporary model changes only the audit after restart.
+          const audit = switched ? ['delete', 'put'].map(action => ({
+            action, actor: 'other-admin', model_id: 'temporary-model', aliases: [], changed_at: NOW,
+          })) : [];
+          return { body: { models: [{ ...row, source: 'override' }], audit } };
+        },
+      }));
+      renderAdmin('/admin?tab=models');
+      fireEvent.click(await screen.findByText('最近变更审计'));
+      fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+      const aliases = screen.getByLabelText('别名（逗号或换行分隔）');
+      fireEvent.change(aliases, { target: { value: 'unsaved-alias' } });
+      switched = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS); });
+      if (mode === 'rollback') expect(screen.queryByText('最近变更审计')).toBeNull();
+      else expect(screen.getAllByText('temporary-model')).toHaveLength(2);
+      expect(aliases).toHaveValue('unsaved-alias');
+      await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS); });
+      expect(calls.filter(call => call.path === '/api/admin/model-tiers')).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('marks stale history on a failed refresh and retries on the next overview, not in a loop', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { current, reads, poll } = changingDirectory();
+      fireEvent.click(await screen.findByText('最近变更审计'));
+      current.version += 1;
+      current.actor = 'other-admin';
+      current.offline = true;
+      await poll();
+      expect(screen.getByRole('alert')).toHaveTextContent('directory offline');
+      expect(screen.getByRole('button', { name: '编辑' })).toBeDisabled();
+      expect(reads()).toBe(2);
+      current.offline = false;
+      await poll();
+      expect(screen.getByText('other-admin')).toBeVisible();
+      expect(screen.getByRole('button', { name: '编辑' })).toBeEnabled();
+      expect(reads()).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('withdraws history when a cutover removes tier metadata and stays quiet on the legacy Host', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { current, reads, poll } = changingDirectory();
+      fireEvent.click(await screen.findByText('最近变更审计'));
+      current.legacy = true;
+      await poll();
+      expect(screen.queryByText('最近变更审计')).toBeNull();
+      expect(screen.getByText('example-model')).toBeVisible();
+      await poll();
+      expect(reads()).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('recovers after a failed directory read on a Host without tier metadata', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { current, reads, poll } = changingDirectory();
+      fireEvent.click(await screen.findByText('最近变更审计'));
+      current.legacy = true;
+      current.offline = true;
+      await poll();
+      expect(screen.getByRole('alert')).toHaveTextContent('directory offline');
+      expect(screen.getByRole('button', { name: '编辑' })).toBeDisabled();
+      current.offline = false;
+      current.overviewOffline = true;
+      await poll();
+      expect(reads()).toBe(2);
+      current.overviewOffline = false;
+      await poll();
+      expect(screen.queryByText('最近变更审计')).toBeNull();
+      expect(screen.getByRole('button', { name: '编辑' })).toBeEnabled();
+      await poll();
+      expect(reads()).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([false, true])('reads a changed directory once after explicit refresh (overview fails: %s)', async (offline) => {
+    const { current, reads } = changingDirectory();
+    fireEvent.click(await screen.findByText('最近变更审计'));
+    current.version += 1;
+    current.actor = 'other-admin';
+    current.overviewOffline = offline;
+    const section = screen.getByRole('region', { name: '模型目录管理' });
+    fireEvent.click(within(section).getByRole('button', { name: '刷新' }));
+    expect(await screen.findByText('other-admin')).toBeVisible();
+    expect(screen.getByText(offline ? 'v4' : 'v5')).toBeVisible();
+    expect(screen.getByRole('button', { name: '编辑' })).toBeEnabled();
+    expect(reads()).toBe(2);
   });
 
   it('keeps ordinary users out of the model management API', async () => {
