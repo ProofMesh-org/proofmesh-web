@@ -5,7 +5,7 @@ import { tokenStorageKey } from '@/api/config';
 import { paths } from '@/api/endpoints';
 import { useLiveSnapshot } from '@/core/live';
 import { readProjectList } from '@/features/research/memberReads';
-import { SiteNoticesProvider, useSiteNoticesFeed } from '@/core/notices';
+import { useSiteNoticesFeed } from '@/core/notices';
 import { SessionProvider, useSession, useSessionAccess, writeStoredToken } from '@/core/session';
 
 function deferred<T>() {
@@ -248,9 +248,7 @@ describe('Wave 2 frontend latency invariants', () => {
     try {
       render(
         <SessionProvider>
-          <SiteNoticesProvider>
-            <Probe />
-          </SiteNoticesProvider>
+          <Probe />
         </SessionProvider>,
       );
 
