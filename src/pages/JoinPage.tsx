@@ -17,14 +17,25 @@ export function JoinPage() {
     document.title = '接入指南 · ProofMesh';
   }, []);
 
-  // A deep link may arrive before the lazy route has rendered its anchors.
-  // Only focus our own three public destinations, never an invite fragment.
   useEffect(() => {
-    if (!['#quick-start', '#verifier', '#community'].includes(hash)) return;
-    const section = document.getElementById(hash.slice(1));
-    section?.focus({ preventScroll: true });
-    section?.scrollIntoView?.({ block: 'start' });
-  }, [hash, search]);
+    // Only focus our own three public destinations, never an invite fragment.
+    function showSection(fragment: string) {
+      if (!['#quick-start', '#verifier', '#community'].includes(fragment)) return;
+      const section = document.getElementById(fragment.slice(1));
+      section?.focus({ preventScroll: true });
+      section?.scrollIntoView?.({ block: 'start' });
+    }
+
+    // Defer automatic positioning only. History navigation stays active during loading.
+    const active = document.activeElement;
+    if (!installation.loading && window.scrollY === 0 && (active === document.body || active?.id === 'content')) {
+      showSection(hash);
+    }
+
+    const onHashChange = () => showSection(window.location.hash);
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [hash, search, installation.loading]);
 
   return (
     <div className="join-page">

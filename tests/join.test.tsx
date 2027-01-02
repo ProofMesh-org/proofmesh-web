@@ -58,6 +58,65 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('join section links', () => {
+  async function flushBootstrap() {
+    // Wait for installation readiness even when no platform is selected.
+    await within(screen.getByRole('region', { name: '独立 Verifier 节点' })).findByText(/选择 Verifier/);
+    await act(async () => {});
+  }
+
+  it.each(['quick-start', 'verifier', 'community'])('opens #%s after bootstrap', async (id) => {
+    mockHost(defaultHost());
+    renderJoin('/join#' + id);
+    const target = document.getElementById(id)!;
+    target.scrollIntoView = vi.fn();
+    await waitFor(() => {
+      expect(target.scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(target).toHaveFocus();
+    });
+  });
+
+  it.each(['during', 'after'])('restores same-page history %s bootstrap', async (phase) => {
+    mockHost(defaultHost());
+    renderJoin();
+    if (phase === 'after') await flushBootstrap();
+    const target = document.getElementById('community')!;
+    target.scrollIntoView = vi.fn();
+    vi.stubGlobal('scrollY', 120);
+    const previous = window.location.href;
+    try {
+      history.replaceState(null, '', '#community');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      expect(target).toHaveFocus();
+      if (phase === 'during') await flushBootstrap();
+      expect(target.scrollIntoView).toHaveBeenCalledTimes(1);
+    } finally {
+      history.replaceState(null, '', previous);
+    }
+  });
+
+  it('preserves keyboard focus during bootstrap', async () => {
+    mockHost(defaultHost());
+    renderJoin('/join#verifier');
+    const nav = screen.getByRole('navigation', { name: '接入分区导航' });
+    const link = within(nav).getByRole('link', { name: '社群与帮助' });
+    link.focus();
+    await flushBootstrap();
+    expect(link).toHaveFocus();
+  });
+
+  it('leaves the visitor in place if they already scrolled during bootstrap', async () => {
+    mockHost(defaultHost());
+    renderJoin('/join#verifier');
+    const target = document.getElementById('verifier')!;
+    target.scrollIntoView = vi.fn();
+    vi.stubGlobal('scrollY', 120);
+    await flushBootstrap();
+    expect(target.scrollIntoView).not.toHaveBeenCalled();
+    expect(target).not.toHaveFocus();
+  });
+});
+
 describe('join page — quick start (v3+ installer without legacy client-bundle probe)', () => {
   it('keeps the join heading and Verifier guidance consistent when GitHub login is disabled (#205-21)', async () => {
     mockHost(
