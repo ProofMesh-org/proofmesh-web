@@ -361,6 +361,6 @@ describe('#291 · behavioral cross-version regressions', () => {
       fireEvent.click(within(promptBox).getByRole('button', { name: '复制AI 代装提示词' }));
     });
     expect(writeText).toHaveBeenCalledTimes(1);
-    expect(writeText.mock.calls[0][0]).toContain('请勿读取或打印任何令牌');
+    expect(writeText.mock.calls[0][0]).toContain('请勿读取或输出令牌或设备码');
   });
 });

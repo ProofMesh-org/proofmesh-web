@@ -9,8 +9,9 @@
  *   - Zero uncaught JS exceptions and zero horizontal overflow (`scrollWidth <= innerWidth + 1`)
  *   - Desktop & mobile default 10-row paging + live numeric page-size interaction on 390px
  *   - Account PAT section & deep proof tree rendering
- *   - Admin overview maintenance confirmation dialog, access tab role filter, and
- *     config tab clickable setting help disclosure
+ *   - Admin overview maintenance confirmation dialog (cancel closes dialog without changing
+ *     maintenance state), access tab strict `verifier` role filter, and config tab clickable
+ *     setting help disclosure
  *   - First-time onboarding platform tabs, 4-step sequence & safe AI install prompt
  *
  * Env:
@@ -289,7 +290,7 @@ async function run() {
     const posixDetached = process.platform !== 'win32';
     mock = spawn(process.execPath, ['mock/server.mjs', '--port', String(mockPort)], {
       cwd: ROOT,
-      env: { ...process.env, MOCK_HOST: '127.0.0.1', MOCK_TOKENLESS_WORKBENCH: '1' },
+      env: { ...process.env, MOCK_HOST: '127.0.0.1', MOCK_TOKENLESS_WORKBENCH: '1', MOCK_GITHUB_MODE: 'enabled' },
       detached: posixDetached,
       stdio: 'ignore',
     });
@@ -339,6 +340,19 @@ async function run() {
     const tokenPayload = JSON.stringify({ token: 'dev-admin', expiresAt: Date.now() + 3600_000 });
     await cdp.evalJson(`localStorage.setItem(${JSON.stringify(storageKey)}, ${JSON.stringify(tokenPayload)})`);
 
+    async function readMockMaintenance() {
+      const res = await fetch(`http://127.0.0.1:${mockPort}/api/admin/overview`, {
+        headers: { Authorization: 'Bearer dev-admin' },
+        signal: AbortSignal.timeout(5_000),
+      });
+      assertCondition(res.ok, `GET /api/admin/overview failed with status ${res.status}`);
+      const payload = await res.json();
+      return {
+        enabled: payload?.maintenance?.enabled,
+        updatedAt: payload?.maintenance?.updated_at,
+      };
+    }
+
     const routeChecks = [
       {
         name: 'home',
@@ -352,8 +366,8 @@ async function run() {
       {
         name: 'join-onboarding',
         path: '/join',
-        ready: `document.querySelectorAll('.step-item').length >= 4 && Boolean(document.querySelector('.join-prompt-preview'))`,
-        assert: `({ steps: document.querySelectorAll('.step-item').length, hasAiPrompt: Boolean(document.querySelector('.join-prompt-preview')?.textContent?.includes('请勿读取或打印任何令牌')), platforms: document.querySelectorAll('[role="tab"]').length })`,
+        ready: `document.querySelectorAll('#quick-start .step-title').length >= 4 && Boolean(document.querySelector('.join-prompt-preview'))`,
+        assert: `({ steps: document.querySelectorAll('#quick-start .step-title').length, hasAiPrompt: Boolean(document.querySelector('.join-prompt-preview')?.textContent?.includes('请勿读取或输出令牌或设备码')), platforms: document.querySelectorAll('#quick-start [role="tab"]').length })`,
         verify: (d, vp) => {
           assertCondition(d.steps >= 4 && d.platforms === 3 && d.hasAiPrompt, `Join onboarding incomplete on ${vp}: ${JSON.stringify(d)}`);
         },
@@ -416,55 +430,130 @@ async function run() {
       {
         name: 'admin-overview',
         path: '/admin',
-        ready: `Boolean(document.querySelector('button.button-danger'))`,
-        assert: `({ hasMaintBtn: Boolean(document.querySelector('button.button-danger')?.textContent?.includes('维护模式')) })`,
+        ready: `Boolean(document.querySelector('section[aria-labelledby="admin-maint-heading"] button.button-danger'))`,
+        assert: `(() => {
+          const card = document.querySelector('section[aria-labelledby="admin-maint-heading"]');
+          const btn = card?.querySelector('button.button-danger');
+          const badge = card?.querySelector('.badge');
+          return {
+            hasMaintBtn: Boolean(btn?.textContent?.includes('维护模式')),
+            maintBtnTextBefore: btn?.textContent?.trim() ?? '',
+            maintBadgeBefore: badge?.textContent?.trim() ?? '',
+          };
+        })()`,
         interactive: async () => {
-          // Open maintenance confirmation dialog, assert impact warning appears, then cancel cleanly
-          await cdp.evalJson(`document.querySelector('button.button-danger')?.click()`);
+          // Open maintenance confirmation dialog, assert impact warning & cancel button exist,
+          // then click cancel and assert the dialog closes without altering maintenance state.
+          const maintApiBefore = await readMockMaintenance();
+          await cdp.evalJson(`document.querySelector('section[aria-labelledby="admin-maint-heading"] button.button-danger')?.click()`);
           await delay(150);
           const opened = await cdp.evalJson(`(() => {
             const dlg = document.querySelector('[role="dialog"]');
-            const hasImpactText = Boolean(dlg?.textContent?.includes('暂停全部 Prover/Planner'));
+            const hasImpactText = Boolean(dlg?.textContent?.includes('全站将暂停新任务派发与写操作'));
             const cancelBtn = Array.from(dlg?.querySelectorAll('button') ?? []).find((b) => b.textContent?.trim() === '取消');
-            cancelBtn?.click();
-            return { dialogOpened: Boolean(dlg), hasImpactText };
+            const hasCancelButton = Boolean(cancelBtn);
+            if (cancelBtn) cancelBtn.click();
+            return { dialogOpened: Boolean(dlg), hasImpactText, hasCancelButton };
           })()`);
-          await delay(100);
-          return opened;
+          await delay(150);
+          const afterUi = await cdp.evalJson(`(() => {
+            const card = document.querySelector('section[aria-labelledby="admin-maint-heading"]');
+            const btn = card?.querySelector('button');
+            const badge = card?.querySelector('.badge');
+            return {
+              dialogClosed: document.querySelector('[role="dialog"]') === null,
+              maintBtnTextAfter: btn?.textContent?.trim() ?? '',
+              maintBtnStillDanger: Boolean(btn?.classList.contains('button-danger')),
+              maintBadgeAfter: badge?.textContent?.trim() ?? '',
+            };
+          })()`);
+          const maintApiAfter = await readMockMaintenance();
+          return {
+            ...opened,
+            ...afterUi,
+            maintApiBefore,
+            maintApiAfter,
+          };
         },
         verify: (d, vp) => {
           assertCondition(d.hasMaintBtn && d.dialogOpened && d.hasImpactText, `Admin maintenance danger confirm failed on ${vp}: ${JSON.stringify(d)}`);
+          assertCondition(d.hasCancelButton, `Admin maintenance confirm dialog missing cancel button on ${vp}: ${JSON.stringify(d)}`);
+          assertCondition(d.dialogClosed, `Admin maintenance confirm dialog stayed open after cancel on ${vp}: ${JSON.stringify(d)}`);
+          const maintenanceUnchanged =
+            d.maintApiBefore?.enabled === false &&
+            d.maintApiAfter?.enabled === false &&
+            d.maintApiAfter?.updatedAt === d.maintApiBefore?.updatedAt &&
+            d.maintBadgeAfter === d.maintBadgeBefore &&
+            d.maintBtnTextAfter === d.maintBtnTextBefore &&
+            d.maintBtnStillDanger === true;
+          assertCondition(maintenanceUnchanged, `Admin maintenance mode changed after cancel on ${vp}: ${JSON.stringify(d)}`);
         },
       },
       {
         name: 'admin-access',
         path: '/admin?tab=access',
-        ready: `document.querySelectorAll('table tbody tr').length > 0 && Boolean(document.querySelector('select'))`,
-        assert: `({ initialRows: document.querySelectorAll('table tbody tr').length, hasRoleSelect: Boolean(document.querySelector('select')) })`,
+        ready: `Array.from(document.querySelectorAll('table tbody tr')).some((tr) => !tr.classList.contains('data-table-skeleton') && !tr.querySelector('.empty')) && Boolean(document.querySelector('select[aria-label="按角色筛选令牌"]'))`,
+        assert: `(() => {
+          const dataRows = Array.from(document.querySelectorAll('table tbody tr')).filter(
+            (tr) => !tr.classList.contains('data-table-skeleton') && !tr.querySelector('.empty'),
+          );
+          return {
+            initialRows: dataRows.length,
+            hasRoleSelect: Boolean(document.querySelector('select[aria-label="按角色筛选令牌"]')),
+          };
+        })()`,
         interactive: async () => {
-          // Exercise role filter dropdown and confirm the controlled select updates and narrows/preserves rows
+          // Exercise strict `verifier` role filter: fail if target option is missing (no fallback),
+          // and confirm filtered rows are non-empty, strictly fewer than before, and all match `verifier`.
+          const targetRole = 'verifier';
           const applied = await cdp.evalJson(`(() => {
-            const sel = document.querySelector('select');
+            const target = ${JSON.stringify(targetRole)};
+            const sel = document.querySelector('select[aria-label="按角色筛选令牌"]');
             const options = Array.from(sel?.options ?? []).map((o) => o.value);
-            const targetRole = options.includes('verifier') ? 'verifier' : options[1] || '';
-            if (sel && targetRole) {
+            const hasTargetRole = options.includes(target);
+            if (sel && hasTargetRole) {
               const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-              setter.call(sel, targetRole);
+              setter.call(sel, target);
               sel.dispatchEvent(new Event('change', { bubbles: true }));
             }
-            return { roleApplied: targetRole };
+            return { targetRole: target, hasTargetRole, options };
           })()`);
-          await delay(100);
-          const after = await cdp.evalJson(`({
-            selectedValue: document.querySelector('select')?.value ?? '',
-            filteredRows: document.querySelectorAll('table tbody tr').length,
-          })`);
+          await delay(150);
+          const after = await cdp.evalJson(`(() => {
+            const target = ${JSON.stringify(targetRole)};
+            const sel = document.querySelector('select[aria-label="按角色筛选令牌"]');
+            const dataRows = Array.from(document.querySelectorAll('table tbody tr')).filter(
+              (tr) => !tr.classList.contains('data-table-skeleton') && !tr.querySelector('.empty'),
+            );
+            const rowRoles = dataRows.map((tr) => {
+              const table = tr.closest('table');
+              const headers = Array.from(table?.querySelectorAll('thead th') ?? []).map((th) => th.textContent?.trim() ?? '');
+              const roleColIdx = headers.findIndex((h) => h.includes('角色'));
+              const cell = tr.querySelectorAll('td')[roleColIdx >= 0 ? roleColIdx : 1];
+              if (!cell) return [];
+              return Array.from(cell.querySelectorAll('.badge')).map((el) => el.textContent?.trim() ?? '').filter(Boolean);
+            });
+            return {
+              selectedValue: sel?.value ?? '',
+              filteredRows: dataRows.length,
+              rowRoles,
+              allRowsMatchTargetRole: dataRows.length > 0 && rowRoles.every((roles) => roles.includes(target)),
+            };
+          })()`);
           return { ...applied, ...after };
         },
         verify: (d, vp) => {
+          assertCondition(d.initialRows > 0 && d.hasRoleSelect, `Admin access controls incomplete on ${vp}: ${JSON.stringify(d)}`);
+          assertCondition(d.hasTargetRole, `Admin access role filter missing required option "${d.targetRole}" on ${vp}: ${JSON.stringify(d)}`);
+          assertCondition(d.selectedValue === d.targetRole, `Admin access role filter did not select "${d.targetRole}" on ${vp}: ${JSON.stringify(d)}`);
+          assertCondition(d.filteredRows > 0, `Admin access role filter returned no rows for "${d.targetRole}" on ${vp}: ${JSON.stringify(d)}`);
           assertCondition(
-            d.initialRows > 0 && d.hasRoleSelect && Boolean(d.roleApplied) && d.selectedValue === d.roleApplied && d.filteredRows <= d.initialRows,
-            `Admin access controls incomplete on ${vp}: ${JSON.stringify(d)}`,
+            d.filteredRows < d.initialRows,
+            `Admin access role filter did not narrow rows (${d.initialRows} -> ${d.filteredRows}) on ${vp}: ${JSON.stringify(d)}`,
+          );
+          assertCondition(
+            d.allRowsMatchTargetRole,
+            `Admin access role filter returned rows without "${d.targetRole}" role on ${vp}: ${JSON.stringify(d)}`,
           );
         },
       },
