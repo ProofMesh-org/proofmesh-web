@@ -67,7 +67,7 @@ jobs:
           python3 -m scripts.build_hosted ../dist/client/v3 --dev-revision "$revision" --staging-origin "$PROOFMESH_STAGING_ORIGIN"
           python3 scripts/check_bundle.py ../dist/client/v3 --dev-revision "$revision"
           node ../scripts/hosted_checksums.mjs ../dist/client/v3
-      - name: Deploy static release archive over SSH
+      - name: Deploy web to staging Compose over SSH
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_PORT: ${{ secrets.STAGING_PORT }}
@@ -97,7 +97,7 @@ jobs:
             -o ServerAliveCountMax=4 \
             -p "$port" \
             "${user}@${host}" \
-            "${GITHUB_SHA}"
+            "compose-v1 web ${GITHUB_SHA}"
 
       - name: External frontend & backend health check
         run: |
