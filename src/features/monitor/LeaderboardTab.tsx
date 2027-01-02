@@ -247,14 +247,17 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
   const canReadBoard = bootstrapReady && canOpenWorkbench;
   const githubUnbound = githubBindingState(bootstrap) === 'unbound';
 
+  const [boardScope, setBoardScope] = useState<'season' | 'historical'>('season');
+  const [hasDualBoardsSeen, setHasDualBoardsSeen] = useState(false);
+
   const leaderboardQuery = useMonitorQuery<Leaderboard>({
     key: canReadBoard ? `monitor-leaderboard:${authEpoch}` : null,
-    enabled: active,
+    enabled: active && (boardScope === 'season' || !hasDualBoardsSeen),
     fetcher: (signal) => reads.leaderboard(client, signal),
   });
 
-  const [boardScope, setBoardScope] = useState<'season' | 'historical'>('season');
   const hasDualBoards = leaderboardQuery.data?.historical_available === true;
+  if (hasDualBoards && !hasDualBoardsSeen) setHasDualBoardsSeen(true);
   const activeScope: 'season' | 'historical' = hasDualBoards && boardScope === 'historical' ? 'historical' : 'season';
 
   const historicalQuery = useMonitorQuery<Leaderboard>({

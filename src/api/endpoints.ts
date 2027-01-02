@@ -358,7 +358,7 @@ export const reads = {
   task: (api: Reader, taskId: string, signal?: Signal) =>
     api.get<TaskDetail>(withQuery(paths.task(taskId), { include_proofs: 1 }), { signal }),
   taskNode: (api: Reader, taskId: string, nodeId: string, signal?: Signal) =>
-    api.get<NodeDetail>(paths.taskNode(taskId, nodeId), { signal, noCache: true }),
+    api.get<NodeDetail>(paths.taskNode(taskId, nodeId), { signal }),
   taskSummary: (api: Reader, taskId: string, signal?: Signal) =>
     api.get<TaskDetail>(withQuery(paths.task(taskId), { include_proofs: 0 }), { signal }),
   taskCredits: (api: Reader, taskId: string, signal?: Signal) =>
@@ -373,11 +373,11 @@ export const reads = {
     api.get<TaskProposalsResponse>(paths.taskProposals(taskId, status), { signal }),
 
   taskTree: (api: Reader, taskId: string, signal: Signal, context = false) =>
-    api.get<TreeOverview>(paths.taskTree(taskId, context), { signal, noCache: true }),
+    api.get<TreeOverview>(paths.taskTree(taskId, context), { signal }),
   taskNodes: (api: Reader, taskId: string, scope: TreeScope, after: string | undefined, signal: Signal) =>
-    api.get<TreePage>(paths.taskNodes(taskId, scope, after), { signal, noCache: true }),
+    api.get<TreePage>(paths.taskNodes(taskId, scope, after), { signal, dedupe: false }),
   taskNodePath: (api: Reader, taskId: string, nodeId: string, signal: Signal) =>
-    api.get<TreePath>(paths.taskNodePath(taskId, nodeId), { signal, noCache: true }),
+    api.get<TreePath>(paths.taskNodePath(taskId, nodeId), { signal }),
 
   /* admin console */
   githubMembers: (api: Writer, query: string, offset: number, github_id?: number, signal?: Signal) =>

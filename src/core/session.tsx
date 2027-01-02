@@ -578,9 +578,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   unauthorizedHandlerRef.current = handleUnauthorized;
 
   const healthMatchesKey = healthResolvedKeyRef.current === healthQueryKey;
-  const boundHealth = connected && healthMatchesKey ? health : null;
+  const bootstrapHealth =
+    connected &&
+    authEpoch === 0 &&
+    !healthMatchesKey &&
+    bootstrap.health &&
+    typeof bootstrap.health.role === 'string' &&
+    Array.isArray(bootstrap.health.roles)
+      ? bootstrap.health
+      : null;
+  const boundHealth = connected ? (healthMatchesKey ? health : bootstrapHealth) : null;
   const boundHealthError = connected && healthMatchesKey ? healthError : null;
-  const boundHealthLoading = connected ? (healthMatchesKey ? healthLoading : true) : false;
+  const boundHealthLoading = connected
+    ? healthMatchesKey
+      ? healthLoading
+      : bootstrapHealth === null
+    : false;
   const healthAuthFailed =
     boundHealthError instanceof ApiError
     && (boundHealthError.status === 401 || boundHealthError.status === 403);

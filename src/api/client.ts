@@ -61,11 +61,18 @@ export interface RequestOptions {
   timeoutMs?: number;
   /** Skip the ETag cache entry for this read. */
   noCache?: boolean;
+  /** Disable in-flight GET coalescing for this read (defaults to true for cacheable reads). */
+  dedupe?: boolean;
   /** Skip attaching the Authorization Bearer header (e.g. cookie-only session probes). */
   omitAuth?: boolean;
 }
 
 type CacheEntry = { etag: string; value: unknown };
+type InflightEntry = {
+  promise: Promise<unknown>;
+  controller: AbortController;
+  waiters: number;
+};
 
 function staleSessionAbort(): DOMException {
   return new DOMException('Session invalidated', 'AbortError');
@@ -73,6 +80,7 @@ function staleSessionAbort(): DOMException {
 
 export class ApiClient {
   private cache = new Map<string, CacheEntry>();
+  private inflight = new Map<string, InflightEntry>();
   /** Session generation: responses from an older credential session are stale. */
   private generation = 0;
 
@@ -91,16 +99,37 @@ export class ApiClient {
   /** Detach old ETags without retiring unrelated in-flight writes. */
   clearReadCache(): void {
     this.cache = new Map();
+    this.inflight = new Map();
   }
 
   async get<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const { signal, timeoutMs = GET_TIMEOUT_MS, noCache, omitAuth, localAuthError } = options;
-    const headers: Record<string, string> = {};
+    const {
+      signal,
+      timeoutMs = GET_TIMEOUT_MS,
+      noCache,
+      dedupe = true,
+      omitAuth,
+      localAuthError,
+    } = options;
     const requestGeneration = this.generation;
     const token = omitAuth ? '' : this.readToken();
+    const cache = this.cache;
+    const inflight = this.inflight;
+    const dedupeKey =
+      dedupe && !noCache && !omitAuth && !localAuthError && !signal?.aborted
+        ? `${requestGeneration}:${token}:${path}`
+        : null;
+
+    if (dedupeKey) {
+      const existing = inflight.get(dedupeKey);
+      if (existing) {
+        return this.joinInflight<T>(existing, signal, requestGeneration);
+      }
+    }
+
+    const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
     // In-flight reads retain the old map when the UI changes identity.
-    const cache = this.cache;
     const cached = noCache ? undefined : cache.get(path);
     if (cached) headers['If-None-Match'] = cached.etag;
 
@@ -110,53 +139,117 @@ export class ApiClient {
       timedOut = true;
       controller.abort();
     }, timeoutMs);
+
+    const run = (async (): Promise<unknown> => {
+      try {
+        const response = await fetch(this.base() + path, {
+          headers,
+          method: 'GET',
+          cache: 'no-store',
+          redirect: 'error',
+          signal: controller.signal,
+        });
+        if (requestGeneration !== this.generation) throw staleSessionAbort();
+        if (response.status === 304 && cached) return cached.value as T;
+        const parsed = await readJson(response);
+        if (requestGeneration !== this.generation) throw staleSessionAbort();
+        if (response.status === 401 || response.status === 403) {
+          cache.delete(path);
+          if (!localAuthError) this.onUnauthorized?.(response.status, path);
+        }
+        if (!response.ok) {
+          throw toError(response.status, path, parsed.ok ? parsed.value : {}, response.headers);
+        }
+        if (!parsed.ok) {
+          throw new ApiError(NON_JSON_MESSAGE, { status: response.status, path });
+        }
+        const body = parsed.value;
+        if (!noCache && response.status === 200) {
+          const etag = response.headers.get('ETag');
+          if (etag) cache.set(path, { etag, value: body });
+          else cache.delete(path);
+        }
+        return body;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          if (timedOut && requestGeneration === this.generation) {
+            throw new ApiError('请求超时，请检查网络或 Host 状态', { status: 0, path });
+          }
+          throw error;
+        }
+        throw error;
+      } finally {
+        clearTimeout(timer);
+        if (dedupeKey && inflight.get(dedupeKey)?.controller === controller) {
+          inflight.delete(dedupeKey);
+        }
+      }
+    })();
+
+    if (dedupeKey) {
+      const entry: InflightEntry = { promise: run, controller, waiters: 0 };
+      inflight.set(dedupeKey, entry);
+      return this.joinInflight<T>(entry, signal, requestGeneration);
+    }
+
     const abort = () => controller.abort();
     if (signal) {
       if (signal.aborted) controller.abort();
       else signal.addEventListener('abort', abort, { once: true });
     }
-
     try {
-      const response = await fetch(this.base() + path, {
-        headers,
-        method: 'GET',
-        cache: 'no-store',
-        redirect: 'error',
-        signal: controller.signal,
-      });
-      if (requestGeneration !== this.generation) throw staleSessionAbort();
-      if (response.status === 304 && cached) return cached.value as T;
-      const parsed = await readJson(response);
-      if (requestGeneration !== this.generation) throw staleSessionAbort();
-      if (response.status === 401 || response.status === 403) {
-        cache.delete(path);
-        if (!localAuthError) this.onUnauthorized?.(response.status, path);
-      }
-      if (!response.ok) {
-        throw toError(response.status, path, parsed.ok ? parsed.value : {}, response.headers);
-      }
-      if (!parsed.ok) {
-        throw new ApiError(NON_JSON_MESSAGE, { status: response.status, path });
-      }
-      const body = parsed.value;
-      if (!noCache && response.status === 200) {
-        const etag = response.headers.get('ETag');
-        if (etag) cache.set(path, { etag, value: body });
-        else cache.delete(path);
-      }
-      return body as T;
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
-        if (timedOut && !signal?.aborted && requestGeneration === this.generation) {
-          throw new ApiError('请求超时，请检查网络或 Host 状态', { status: 0, path });
-        }
-        throw error;
-      }
-      throw error;
+      return (await run) as T;
     } finally {
-      clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
     }
+  }
+
+  private joinInflight<T>(
+    entry: InflightEntry,
+    signal: AbortSignal | undefined,
+    requestGeneration: number,
+  ): Promise<T> {
+    if (signal?.aborted) {
+      return Promise.reject(
+        signal.reason instanceof Error
+          ? signal.reason
+          : new DOMException('Aborted', 'AbortError'),
+      );
+    }
+    entry.waiters += 1;
+    return new Promise<T>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener('abort', onAbort);
+        entry.waiters = Math.max(0, entry.waiters - 1);
+      };
+      const onAbort = () => {
+        if (settled) return;
+        if (entry.waiters <= 1) {
+          // Last waiter: abort the underlying fetch and propagate its exact AbortError.
+          entry.controller.abort();
+          return;
+        }
+        cleanup();
+        reject(new DOMException('Aborted', 'AbortError'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      entry.promise.then(
+        (value) => {
+          if (settled) return;
+          cleanup();
+          if (requestGeneration !== this.generation) reject(staleSessionAbort());
+          else resolve(value as T);
+        },
+        (error) => {
+          if (settled) return;
+          cleanup();
+          reject(error);
+        },
+      );
+    });
   }
 
   async post<T>(path: string, data: unknown = {}, options: RequestOptions = {}): Promise<T> {
