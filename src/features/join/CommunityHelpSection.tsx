@@ -89,7 +89,7 @@ export function CommunityHelpSection() {
             <Link className="help-link-card" to="/monitor">
               <span className="help-link-body">
                 <strong>集群监控</strong>
-                <span>接入完成后查看在线状态、任务进度与验证队列</span>
+                <span>查看集群整体活动、任务进度与核验队列</span>
               </span>
               <ArrowIcon />
             </Link>

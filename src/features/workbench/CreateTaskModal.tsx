@@ -188,6 +188,7 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
             )}
           </div>
         ) : null}
+        <p className="hint field-wide">这里只创建独立的 Lean 证明任务。拆分已有目标请在原题内使用 decompose_node，保留父子关系和合并证明。</p>
         <div className="field">
           <label className="field-label" htmlFor="wb-create-module">
             模块名 / 标题 *
@@ -227,7 +228,7 @@ export function CreateTaskModal({ open, onClose, onCreated }: CreateTaskModalPro
             id="wb-create-statement"
             className="textarea wb-code-input"
             rows={4}
-            placeholder="theorem demo_goal (n : ℕ) : n = n"
+            placeholder="例如 ∀ n : ℕ, 2 ≤ n → ∃ p : ℕ, Nat.Prime p ∧ p ∣ n"
             required
             aria-invalid={error.includes('冻结根命题') || undefined}
             aria-describedby={error.includes('冻结根命题') ? 'wb-create-error' : undefined}

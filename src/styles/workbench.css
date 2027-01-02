@@ -295,7 +295,7 @@
 
 .wb-pill {
   height: auto;
-  min-height: var(--touch-min, 44px);
+  min-height: 36px;
   padding: 5px 11px;
   border-radius: 999px;
 }
@@ -705,6 +705,7 @@
 
 .wb-tree-meta {
   color: var(--subtle);
+  overflow-wrap: anywhere;
 }
 
 .wb-tree-meta-accent {
@@ -884,6 +885,7 @@
 
 .wb-timeline {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   margin: 0;
   padding: 0;
@@ -892,6 +894,8 @@
 
 .wb-timeline-item {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 8px;
   padding: 14px 16px;
   border: 1px solid var(--line);
@@ -1108,6 +1112,8 @@
 
 .wb-proposal-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 12px;
   padding: 16px 18px;
   border: 1px solid var(--line-strong);
@@ -1123,6 +1129,14 @@
   gap: 10px;
 }
 
+.wb-proposal-head .badge {
+  max-width: 100%;
+  height: auto;
+  min-height: 22px;
+  white-space: normal;
+  line-height: 1.4;
+}
+
 .wb-proposal-id {
   color: var(--accent-text);
   font-weight: 600;
@@ -1134,6 +1148,7 @@
   font-size: var(--fs-body, 15px);
   line-height: 1.65;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* ------------------------- explorations & toolkit -------------------------- */
@@ -1202,6 +1217,32 @@
 }
 
 @media (max-width: 560px) {
+  .wb-tree-caret,
+  .wb-tree-caret-spacer {
+    width: var(--touch-min, 44px);
+    font-size: var(--fs-body);
+  }
+
+  .workbench :is(.editor-tab, .lean-code-toggle, .wb-chip-button, .checkbox-row, .wb-inspector summary) {
+    min-height: var(--touch-min, 44px);
+  }
+
+  /* Keep the target node and version readable above the code controls. */
+  .workbench .lean-code-title,
+  .workbench .lean-code-actions {
+    grid-column: 1 / -1;
+  }
+
+  .workbench .lean-code-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding-bottom: 0;
+  }
+
+  .workbench .lean-code-actions {
+    justify-content: flex-start;
+  }
+
   .wb-tree-row {
     padding-left: calc(var(--tree-indent, 0) * 11px);
   }
@@ -1226,6 +1267,48 @@
   .wb-task-trigger {
     padding: 16px 16px;
   }
+
+  /* Keep the filter toolbar compact on phones: search + sort share one row and
+   * the status pills scroll horizontally instead of stacking into five rows. */
+  .wb-toolbar-card {
+    padding: 14px 16px;
+  }
+
+  .wb-search-input {
+    flex: 1 1 160px;
+  }
+
+  .wb-filter-groups,
+  .wb-toolbar-card > .stack > .wb-pills {
+    width: 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+
+  .wb-filter-groups {
+    overflow-y: hidden;
+  }
+
+  .wb-filter-groups .wb-pills {
+    flex-wrap: nowrap;
+  }
+
+  .wb-pill {
+    flex: 0 0 auto;
+    min-height: var(--touch-min);
+  }
+}
+
+.wb-filter-bar .cluster input[type='checkbox'] {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 /* Paged branches share a scrollport. Paging cannot move the inspector or

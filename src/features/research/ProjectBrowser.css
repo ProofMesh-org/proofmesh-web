@@ -3,6 +3,54 @@
   overflow-wrap: anywhere;
 }
 
+.research-directory,
+.research-directory .stack,
+.research-directory .card,
+.research-directory h2,
+.section .hint > a[href^='/projects/'],
+.project-create-form,
+.project-receipt,
+.project-detail-section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-receipt {
+  border-inline-start: 4px solid var(--accent-text);
+}
+
+.project-receipt .button {
+  margin-top: 8px;
+}
+
+.research-finder {
+  margin-block: 8px 14px;
+}
+
+.research-finder .cluster {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.research-finder .input {
+  flex: 1 1 13rem;
+}
+
+.research-finder .button,
+.project-access .button {
+  white-space: normal;
+  max-width: 100%;
+}
+
+.project-create-form .textarea {
+  min-height: 4.5rem;
+}
+
+.modal:has(.project-create-form) {
+  min-width: 0;
+  max-height: calc(100dvh - 48px);
+}
+
 .project-access h2 {
   margin: 0;
   font-size: var(--fs-md);
@@ -72,7 +120,7 @@
 }
 
 .project-detail-grid code {
-  font: 12.5px/1.5 var(--font-mono);
+  font: 12px/1.5 var(--font-mono);
   word-break: break-all;
 }
 
@@ -87,7 +135,7 @@
 
 .verification-guide code {
   display: inline-block;
-  font: 12.5px/1.5 var(--font-mono);
+  font: 12px/1.5 var(--font-mono);
 }
 
 .project-detail-section {
@@ -99,6 +147,21 @@
 .project-detail-section h3 {
   margin: 0;
   font-size: var(--fs-body);
+}
+
+/* Keep the review confirmation beside its checkbox when the text wraps. */
+.project-detail-section label.field > .cluster:has(input[type='checkbox']) {
+  flex-wrap: nowrap;
+  min-height: var(--touch-min, 44px);
+  cursor: pointer;
+}
+
+.project-detail-section label.field input[type='checkbox'] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 details.project-detail-section > summary {
@@ -121,7 +184,7 @@ details.project-detail-section[data-empty='true'] > summary {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  font: 12.5px/1.55 var(--font-mono);
+  font: 12px/1.55 var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -170,7 +233,7 @@ details.project-detail-section[data-empty='true'] > summary {
 
 .parity-lab-tracks {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
   gap: 12px;
   margin-top: 12px;
 }
@@ -204,12 +267,12 @@ details.project-detail-section[data-empty='true'] > summary {
 
 .project-form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
   gap: 10px 14px;
 }
 
 .project-textarea-mono {
-  font: 12.5px/1.5 var(--font-mono);
+  font: 12px/1.5 var(--font-mono);
   resize: vertical;
 }
 
@@ -226,4 +289,40 @@ details.project-detail-section[data-empty='true'] > summary {
   cursor: pointer;
   font-weight: 600;
   color: var(--text);
+}
+
+@media (max-width: 540px) {
+  .modal:has(.project-create-form) {
+    max-height: calc(100dvh - 24px);
+  }
+
+  .modal:has(.project-create-form) .modal-foot .button,
+  .research-directory .button,
+  .project-create-form .project-visibility-option,
+  .project-detail .button,
+  .project-access .button,
+  .member-queue .button,
+  .member-queue .input {
+    min-height: 44px;
+  }
+
+  .project-create-form :is(.input, .textarea),
+  .research-finder .input {
+    font-size: max(16px, 1rem);
+  }
+
+  .project-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+  }
+
+  .project-detail-grid dd {
+    margin-bottom: 8px;
+  }
+
+  .project-detail .button,
+  .member-queue .button {
+    white-space: normal;
+    max-width: 100%;
+  }
 }

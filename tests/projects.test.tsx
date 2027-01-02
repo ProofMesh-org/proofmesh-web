@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
 import { reads } from '../src/api/endpoints';
@@ -42,6 +42,27 @@ afterEach(() => {
 });
 
 describe('ProjectsPage v4 entry', () => {
+  it('separates known Lean mirrors from experiment projects on old Hosts', async () => {
+    writeStoredToken('tok-prover');
+    mockHost(authRoutes({
+      'GET /api/v4/projects': {
+        body: {
+          items: ['goldbach', 'erdos', 'ben-green', 'triangle-log-saving', 'twin-primes', 'collatz', 'goldbach-lab'].sort()
+            .map((project_id) => ({ project_id, title: 'Project ' + project_id, owner_id: 'ada', visibility: 'public' })),
+          next_after: 'twin-primes',
+        },
+      },
+    }));
+    renderProjects();
+    expect(await screen.findByText('Project goldbach-lab')).toBeVisible();
+    expect(screen.getAllByText(/^Project /)).toHaveLength(1);
+    expect(screen.getByRole('link', { name: '证明工作台按专题选题' })).toHaveAttribute('href', '/workbench');
+    expect(screen.getByRole('button', { name: '下一页' })).toBeEnabled();
+    fireEvent.click(screen.getByLabelText(/显示旧专题项目/));
+    expect(screen.getByRole('link', { name: 'Project goldbach' })).toHaveAttribute('href', '/projects/goldbach');
+    expect(screen.getAllByText(/^Project /)).toHaveLength(7);
+  });
+
   it('always routes through v4 /api/v4/projects and never calls retired /api/research/projects', async () => {
     writeStoredToken('tok-prover');
     const { calls } = mockHost(authRoutes());

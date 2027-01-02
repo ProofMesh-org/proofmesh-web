@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
 import { hasPlannerFlow } from '@/api/config';
@@ -33,6 +33,10 @@ function AccessPanel({ platform = detectPlatform(), onApplied }: Props) {
   const status = query.data;
   const deadline = status?.cooldown_until ?? 0;
   const cooling = deadline > now;
+  // No timer runs while idle. Rebase a new deadline before painting it.
+  useLayoutEffect(() => {
+    setNow(Date.now() / 1000);
+  }, [deadline]);
   useEffect(() => {
     if (!cooling) return;
     const timer = window.setInterval(() => setNow(Date.now() / 1000), 1000);

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
+import { hasUnsavedDrafts } from '../src/core/chunkRecovery';
 import { writeStoredToken } from '../src/core/session';
 import { mockHost, type Route } from './helpers';
 
@@ -14,6 +15,12 @@ const profile = {
   used_in_last_hour: 0, remaining_this_hour: 2, next_reset_in_secs: 0, cooldown_until: null,
 };
 const active = { ...profile, roles: ['planner', 'prover'], is_planner: true, audit_status: 'provisional' };
+const firstPage = '/api/me/feedback?limit=10&offset=0';
+const secondPage = '/api/me/feedback?limit=10&offset=10';
+const historyTickets = Array.from({ length: 11 }, (_, i) => ({
+  ticket_id: String(i), category: 'general', title: `反馈记录 ${i}`, body: '问题说明',
+  status: 'pending', created_at: 1797900000 - i,
+}));
 
 function open(path: string, routes: Record<string, Route> = {}) {
   history.replaceState({}, '', path);
@@ -25,7 +32,7 @@ function open(path: string, routes: Record<string, Route> = {}) {
     '/api/me/tokens': { body: [] },
     '/api/me/planner/status': { body: profile },
     'POST /api/me/planner/apply': { body: active },
-    '/api/me/feedback': { body: { tickets: [] } },
+    [firstPage]: { body: { tickets: [] } },
     ...routes,
   });
   render(<App />);
@@ -76,6 +83,105 @@ describe('Planner member flow', () => {
     expect(await screen.findByRole('combobox', { name: '反馈类型' })).toHaveValue('planner_appeal');
   });
 
+  it('uses the current clock on the first cooldown frame after an idle refresh', async () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      let deadline: number | null = null;
+      open('/join', {
+        '/api/me/planner/status': () => ({ body: { ...profile, cooldown_until: deadline } }),
+      });
+      await screen.findByRole('button', { name: /一键开通 Planner/ });
+      clock.mockReturnValue(now + 300_000);
+      deadline = Date.now() / 1000 + 30;
+      fireEvent.click(screen.getByRole('button', { name: '刷新配额' }));
+      expect(await screen.findByText(/冷却剩余/)).toHaveTextContent('冷却剩余 30 秒');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('only guards a quota-only draft while the request field is visible', async () => {
+    open('/account?tab=feedback&category=quota_increase');
+    const panel = within(await screen.findByRole('region', { name: '我的反馈' }));
+    const category = panel.getByRole('combobox');
+    fireEvent.change(panel.getByRole('spinbutton'), { target: { value: '4' } });
+    expect(hasUnsavedDrafts()).toBe(true);
+    fireEvent.change(category, { target: { value: 'general' } });
+    expect(hasUnsavedDrafts()).toBe(false);
+    fireEvent.change(category, { target: { value: 'quota_increase' } });
+    expect(panel.getByRole('spinbutton')).toHaveValue(4);
+    expect(hasUnsavedDrafts()).toBe(true);
+  });
+
+  it('rejects invalid requested quotas even on direct form submission and keeps the draft', async () => {
+    const calls = open('/account?tab=feedback&category=quota_increase');
+    const panel = within(await screen.findByRole('region', { name: '我的反馈' }));
+    const amount = panel.getByRole('spinbutton');
+    fireEvent.change(panel.getByLabelText('标题'), { target: { value: '提额' } });
+    fireEvent.change(panel.getByLabelText('详细说明'), { target: { value: '请核实' } });
+    for (const value of ['0', '1.5', '1000001', '1e2']) {
+      fireEvent.change(amount, { target: { value } });
+      fireEvent.submit(amount.closest('form')!);
+      expect(calls.some((c) => c.method === 'POST' && c.path === '/api/me/feedback')).toBe(false);
+      expect(panel.getByRole('alert')).toHaveTextContent(/整数/);
+    }
+    expect(hasUnsavedDrafts()).toBe(true);
+  });
+
+  it('keeps drafts across pages and displays new feedback on the first page after submitting', async () => {
+    let tickets = historyTickets;
+    const read = (offset: number) => () => ({
+      body: { tickets: tickets.slice(offset, offset + 10), total: tickets.length, limit: 10, offset },
+    });
+    const calls = open('/account?tab=feedback', {
+      [firstPage]: read(0),
+      [secondPage]: read(10),
+      'POST /api/me/feedback': () => {
+        tickets = [{ ...tickets[0], title: '新工单', ticket_id: 'new' }, ...tickets];
+        return { body: {} };
+      },
+    });
+    const panel = within(await screen.findByRole('region', { name: '我的反馈' }));
+    await panel.findByText('反馈记录 0');
+    expect(panel.queryByText('反馈记录 10')).not.toBeInTheDocument();
+    fireEvent.change(panel.getByLabelText('标题'), { target: { value: '新工单' } });
+    fireEvent.click(panel.getByRole('button', { name: '下一页' }));
+    await panel.findByText('反馈记录 10');
+    expect(panel.queryByText('反馈记录 0')).not.toBeInTheDocument();
+    expect(panel.getByLabelText('标题')).toHaveValue('新工单');
+    expect(hasUnsavedDrafts()).toBe(true);
+    fireEvent.change(panel.getByLabelText('详细说明'), { target: { value: '问题说明' } });
+    fireEvent.click(panel.getByRole('button', { name: '提交反馈' }));
+    await panel.findByText('新工单');
+    expect(panel.getByRole('button', { name: '上一页' })).toBeDisabled();
+    expect(hasUnsavedDrafts()).toBe(false);
+    expect(calls.filter((c) => c.path.startsWith('/api/me/feedback')).map((c) => c.path))
+      .toEqual([firstPage, secondPage, '/api/me/feedback', firstPage]);
+  });
+
+  it('can return to the first feedback page when the next page fails', async () => {
+    open('/account?tab=feedback', {
+      [firstPage]: { body: { tickets: historyTickets.slice(0, 10), total: 11, limit: 10, offset: 0 } },
+      [secondPage]: { status: 503, body: { error: '请稍后重试' } },
+    });
+    const panel = within(await screen.findByRole('region', { name: '我的反馈' }));
+    fireEvent.click(await panel.findByRole('button', { name: '下一页' }));
+    await panel.findByRole('alert');
+    expect(panel.queryByText('反馈记录 0')).not.toBeInTheDocument();
+    fireEvent.click(panel.getByRole('button', { name: '返回反馈首页' }));
+    await panel.findByText('反馈记录 0');
+    expect(panel.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows the full ticket list from a legacy Host without advertising extra pages', async () => {
+    open('/account?tab=feedback', { [firstPage]: { body: { tickets: historyTickets } } });
+    const panel = within(await screen.findByRole('region', { name: '我的反馈' }));
+    await panel.findByText('反馈记录 10');
+    expect(panel.getByText('反馈记录 0')).toBeInTheDocument();
+    expect(panel.queryByRole('navigation', { name: '分页' })).not.toBeInTheDocument();
+  });
+
   it('submits a quota ticket and shows the actual operator reply and grant', async () => {
     let submitted = false;
     const ticket = {
@@ -84,16 +190,19 @@ describe('Planner member flow', () => {
     };
     const calls = open('/account', {
       '/api/me/planner/status': { body: active },
-      '/api/me/feedback': () => ({ body: { tickets: submitted ? [ticket] : [] } }),
+      [firstPage]: () => ({ body: { tickets: submitted ? [ticket] : [] } }),
       'POST /api/me/feedback': () => { submitted = true; return { body: {} }; },
     });
     fireEvent.click(await screen.findByRole('link', { name: '申请提额' }));
     const panel = within(await screen.findByRole('region', { name: '我的反馈' }));
+    expect(hasUnsavedDrafts()).toBe(false);
     fireEvent.change(panel.getByRole('spinbutton'), { target: { value: '4' } });
+    expect(hasUnsavedDrafts()).toBe(true);
     fireEvent.change(panel.getByLabelText('标题'), { target: { value: ' 周会课题 ' } });
     fireEvent.change(panel.getByLabelText('详细说明'), { target: { value: '请允许新增课题' } });
     fireEvent.click(panel.getByRole('button', { name: '提交反馈' }));
     expect(await panel.findByText('已通过')).toBeInTheDocument();
+    expect(hasUnsavedDrafts()).toBe(false);
     expect(panel.getByText(/已核实需求/)).toBeInTheDocument();
     expect(panel.getByText('已批复每小时 3 题')).toBeInTheDocument();
     expect(calls.find((c) => c.method === 'POST' && c.path === '/api/me/feedback')?.body).toEqual({
@@ -114,6 +223,7 @@ describe('Planner member flow', () => {
     fireEvent.click(panel.getByRole('button', { name: '提交反馈' }));
     await panel.findByRole('alert');
     expect(panel.getByLabelText('详细说明')).toHaveValue('其他问题');
+    expect(hasUnsavedDrafts()).toBe(true);
     expect(calls.filter((c) => c.method === 'POST' && c.path === '/api/me/feedback')).toHaveLength(1);
   });
 
@@ -121,7 +231,8 @@ describe('Planner member flow', () => {
     const calls = open('/account?tab=feedback', {
       'POST /auth/github/account': { body: { ...member, login: 'bob', member_id: 'bob' } },
     });
-    await screen.findByRole('heading', { name: 'bob' });
+    await screen.findByText(/账号资料与当前身份不一致/);
+    expect(screen.queryByRole('heading', { name: 'bob' })).toBeNull();
     expect(calls.some((c) => c.path.includes('/planner/') || c.path.includes('/feedback'))).toBe(false);
   });
 

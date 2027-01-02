@@ -6,12 +6,14 @@
  * rendered strictly for authenticated (`connected`) callers.
  */
 
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { memo, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { hasVerifierPool } from '@/api/config';
-import { useSession } from '@/core/session';
+import { useSessionAccess } from '@/core/session';
+import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 import type {
   LiveAlert,
+  LiveOutcomes,
   LiveProverMember,
   LiveProverState,
   LiveSnapshot,
@@ -46,73 +48,72 @@ import {
   ALERT_SEVERITY_LABEL,
   sortAlerts,
 } from '@/core/alerts';
-import { TASK_STATUS, tierTone } from './types';
+import { hasExactTaskStatusCounts, TASK_STATUS, tierTone } from './types';
+import './monitor.css';
 
-export function hasExactTaskStatusCounts(snapshot: LiveSnapshot | null | undefined): boolean {
-  const outcomes = snapshot?.outcomes;
-  const totals = outcomes?.task_status_counts;
-  const grouped = totals && Object.entries(totals);
-  return Boolean(
-    grouped
-      && grouped.every(([status, n]) => status && Number.isSafeInteger(n) && n >= 0)
-      && grouped.reduce((sum, [, n]) => sum + n, 0) === outcomes?.tasks_total,
-  );
-}
-
-export function OverviewTab({ snapshot }: { snapshot: LiveSnapshot }) {
-  const { bootstrap, connected } = useSession();
+export const OverviewTab = memo(function OverviewTab({ snapshot }: { snapshot: LiveSnapshot }) {
+  const { bootstrap, connected } = useSessionAccess();
   const showPool = hasVerifierPool(bootstrap);
   const online = snapshot.online;
   const roles = online?.role_counts;
-  const provers = proverPresenceSummary(online?.provers, roles?.prover);
+  // role_counts is exclusive. The presence feed includes members with another primary role.
+  const provers = proverPresenceSummary(online?.provers);
+  const stateTotal = provers.workingCount !== null && provers.connectedCount !== null
+    ? provers.workingCount + provers.connectedCount
+    : null;
   const proverMembers = useMemo(
     () => (connected ? sortProverMembers(online?.provers?.members) : []),
     [connected, online?.provers?.members],
   );
   const outcomes = snapshot.outcomes;
-  const tasks = snapshot.tasks_summary ?? [];
-  const totals = outcomes?.task_status_counts;
-  const grouped = totals && Object.entries(totals);
-  const exact = hasExactTaskStatusCounts(snapshot);
-  const counts = exact && grouped
-    ? grouped.map(([status, count]) => ({ status, count })).sort((a, b) => b.count - a.count)
-    : taskStatusCounts(tasks);
-  // tasks_merged counts retained merged sources, including archived tasks.
-  // Exact status counts or a complete catalogue tell us how many are currently MERGED.
-  const complete = exact || (tasks.length === outcomes?.tasks_total && tasks.every((task) => task.status));
+  const { counts, complete } = useMemo(
+    () => statusBreakdown(outcomes, snapshot.tasks_summary),
+    [outcomes, snapshot.tasks_summary],
+  );
+  const active = complete ? counts.find(({ status }) => status === 'ACTIVE')?.count ?? 0 : outcomes?.tasks_active;
   const merged = complete ? counts.find(({ status }) => status === 'MERGED')?.count ?? 0 : outcomes?.tasks_merged;
   const runtime = snapshot.runtime;
   const verifiers = online?.verifiers;
   const poolStats = verifierPoolStats(verifiers);
-  const windowMinutes = Math.round((online?.window_seconds ?? 300) / 60);
+  const windowSeconds = online?.window_seconds;
+  const windowHint = typeof windowSeconds === 'number' && windowSeconds > 0 && Number.isFinite(windowSeconds)
+    ? `近 ${windowSeconds % 60 === 0 ? `${windowSeconds / 60} 分钟` : `${windowSeconds} 秒`}活跃`
+    : undefined;
 
   return (
     <div className="monitor-grid">
       <PriorityAlerts alerts={snapshot.alerts ?? []} needsReplan={outcomes?.needs_replan_nodes} />
 
-      <Panel title="在线" wide>
+      <Panel title="在线" meta="成员按主要角色去重，验证节点单独计数" wide>
         <dl className="stats">
-          <Stat label="在线节点" value={formatInteger(online?.total_nodes)} unit="个" hint={`近 ${windowMinutes} 分钟活跃`} emphasis />
-          <Stat
-            label="Prover"
-            value={formatInteger(provers.totalCount)}
-            unit="个"
-            hint={`正在证明 ${withUnit(formatInteger(provers.activeLeasedNodes), '个节点')}`}
-          />
+          <Stat label="在线节点" value={formatInteger(online?.total_nodes)} unit="个" hint={windowHint} emphasis />
+          <Stat label="Prover" value={formatInteger(roles?.prover)} unit="人" />
           {showPool && !poolStats.empty && <Stat label="Verifier" value={formatInteger(roles?.verifier)} unit="个" />}
-          <Stat label="Planner" value={formatInteger(roles?.planner)} unit="个" />
-          <Stat label="Researcher" value={formatInteger(roles?.researcher)} unit="个" />
+          <Stat label="Planner" value={formatInteger(roles?.planner)} unit="人" />
+          <Stat label="Researcher" value={formatInteger(roles?.researcher)} unit="人" />
         </dl>
-        {provers.hasStateBreakdown && provers.workingCount !== null && provers.connectedCount !== null ? (
+        <div className="monitor-scope">
+          <strong>证明活动与连接 {withUnit(formatInteger(provers.totalCount), '人')}</strong>
+          <span>含兼任其他角色的成员</span>
+          {provers.activeLeasedNodes !== null && (
+            <span>活跃租约 · <span>正在证明 {formatInteger(provers.activeLeasedNodes)} 个节点</span></span>
+          )}
+        </div>
+        {provers.workingCount !== null && provers.connectedCount !== null && stateTotal === provers.totalCount ? (
           <ProverStateBar working={provers.workingCount} connected={provers.connectedCount} />
-        ) : null}
+        ) : (
+          <p className="hint">
+            {stateTotal === null ? '状态分项未完整上报' : '状态分项与参与人数不一致'}。
+            解题中 {formatInteger(provers.workingCount)} · 待命 {formatInteger(provers.connectedCount)}
+          </p>
+        )}
         {connected && proverMembers.length > 0 ? <ProverMembersSection members={proverMembers} /> : null}
       </Panel>
 
       <Panel title="任务" meta="当前快照">
         <dl className="stats">
           <Stat label="任务总数" value={formatInteger(outcomes?.tasks_total)} unit="项" />
-          <Stat label="进行中" value={formatInteger(outcomes?.tasks_active)} unit="项" />
+          <Stat label="进行中" value={formatInteger(active)} unit="项" />
           <Stat label={complete ? "已合并" : "累计合并"} value={formatInteger(merged)} unit="项" />
           <Stat
             label="待认领节点"
@@ -122,6 +123,7 @@ export function OverviewTab({ snapshot }: { snapshot: LiveSnapshot }) {
           />
         </dl>
         <TaskStatusBar counts={counts} partial={!complete} />
+        <Link className="monitor-link" to="/monitor?tab=tasks">查看任务明细</Link>
       </Panel>
 
       <Panel title="成果" meta="累计">
@@ -155,15 +157,16 @@ export function OverviewTab({ snapshot }: { snapshot: LiveSnapshot }) {
             <Stat label="槽位占用" value={poolStats.slots} />
             <Stat
               label="排队任务"
-              value={formatInteger(verifiers?.queued?.count)}
+              value={formatInteger(poolStats.empty ? undefined : verifiers?.queued?.count ?? verifiers?.jobs?.QUEUED)}
               unit="个"
-              hint={`P95 等待 ${formatMillis(verifiers?.queue_wait_ms?.p95)}`}
+              hint={poolStats.empty ? undefined : `P95 等待 ${formatMillis(verifiers?.queue_wait_ms?.p95)}`}
             />
           </dl>
           <div className="verifier-detail">
             {!poolStats.empty && <VerifierCapacityTable capacity={verifiers?.capacity} />}
             <RecentRuns runs={snapshot.recent_activity?.recent_verifications ?? []} />
           </div>
+          <Link className="monitor-link" to="/monitor?tab=models">查看验证节点与调度</Link>
         </> : <p className="hint">当前站点暂未提供独立验证节点的在线和队列统计。</p>}
       </Panel>
 
@@ -183,7 +186,7 @@ export function OverviewTab({ snapshot }: { snapshot: LiveSnapshot }) {
       </Panel>
     </div>
   );
-}
+});
 
 function Panel({
   title,
@@ -284,6 +287,7 @@ function ProverMembersSection({ members }: { members: LiveProverMember[] }) {
   }, [hasState, filter]);
 
   const activeFilter: ProverStateFilter = hasState ? filter : 'all';
+  const filterTabsRef = useSlidingIndicator<HTMLDivElement>(activeFilter);
   const visibleMembers = useMemo(
     () =>
       activeFilter === 'all'
@@ -380,10 +384,11 @@ function ProverMembersSection({ members }: { members: LiveProverMember[] }) {
       <div className="prover-members-head">
         <div className="prover-members-title">
           <h3>在线 Prover 成员</h3>
-          <span className="panel-meta">共 {formatInteger(members.length)} 位</span>
+          <span className="panel-meta">本次返回 <span>共 {formatInteger(members.length)} 位</span></span>
         </div>
         {hasState ? (
-          <div className="filter-pills" role="group" aria-label="按 Prover 状态筛选">
+          <div ref={filterTabsRef} className="filter-pills sliding-tabs" role="group" aria-label="按 Prover 状态筛选">
+            <span className="sliding-indicator" aria-hidden="true" />
             {(
               [
                 ['all', '全部', members.length],
@@ -436,6 +441,25 @@ export function taskStatusCounts(tasks: LiveTaskRow[]): Array<{ status: string; 
     .sort((a, b) => b.count - a.count);
 }
 
+// Hosts can include exact status counts even when they omit the detailed catalogue.
+// Invalid group totals must not replace the independently reported cumulative merges.
+function statusBreakdown(
+  outcomes?: LiveOutcomes & { task_status_counts?: Record<string, number> },
+  tasks: LiveTaskRow[] = [],
+) {
+  const total = outcomes?.tasks_total;
+  const groups = outcomes?.task_status_counts;
+  if (groups && hasExactTaskStatusCounts(outcomes)) {
+    const counts = Object.entries(groups).filter(([, count]) => count > 0)
+      .map(([status, count]) => ({ status, count }))
+      .sort((a, b) => b.count - a.count);
+    return { counts, complete: true };
+  }
+  const complete = tasks.length === total && tasks.every((task) => task.task_id && task.status)
+    && new Set(tasks.map((task) => task.task_id)).size === tasks.length;
+  return { counts: taskStatusCounts(tasks), complete };
+}
+
 function TaskStatusBar({ counts, partial }: { counts: ReturnType<typeof taskStatusCounts>; partial: boolean }) {
   const total = counts.reduce((sum, item) => sum + item.count, 0);
   if (!total) return <p className="muted">{partial ? '暂无任务明细' : '暂无任务'}</p>;
@@ -473,20 +497,23 @@ function TaskStatusBar({ counts, partial }: { counts: ReturnType<typeof taskStat
 function RecentRuns({ runs }: { runs: LiveVerificationRun[] }) {
   if (!runs.length) return null;
   const ordered = [...runs].reverse();
-  const passed = runs.filter((run) => run.ok).length;
+  const passed = runs.filter((run) => run.ok === true).length;
+  const failed = runs.filter((run) => run.ok === false).length;
+  const unknown = runs.length - passed - failed;
   return (
     <section className="recent-runs" aria-label="最近验证记录">
       <div className="recent-runs-head">
         <span>最近 {runs.length} 次验证</span>
         <span className="run-legend">
           <span data-ok="true">通过 {passed}</span>
-          <span data-ok="false">失败 {runs.length - passed}</span>
+          <span data-ok="false">失败 {failed}</span>
+          {unknown > 0 && <span>未上报 {unknown}</span>}
         </span>
       </div>
       <ol className="run-list">
         {ordered.map((run, index) => (
-          <li key={run.run_id ?? index} data-ok={run.ok ? 'true' : 'false'}>
-            <span className="run-outcome">{run.ok ? '通过' : '失败'}</span>
+          <li key={run.run_id ?? index} data-ok={typeof run.ok === 'boolean' ? String(run.ok) : undefined}>
+            <span className="run-outcome">{run.ok === true ? '通过' : run.ok === false ? '失败' : NOT_REPORTED}</span>
             <span className="run-tier">{run.tier || '默认档位'}</span>
             <span className="run-duration">{formatMillis(run.duration_ms)}</span>
           </li>
@@ -501,6 +528,7 @@ function RecentRuns({ runs }: { runs: LiveVerificationRun[] }) {
 export { alertLabel };
 
 function PriorityAlerts({ alerts, needsReplan }: { alerts: LiveAlert[]; needsReplan?: number }) {
+  const { connected } = useSessionAccess();
   if (!alerts.length) return null;
   const ordered = sortAlerts(alerts);
   return (
@@ -516,6 +544,10 @@ function PriorityAlerts({ alerts, needsReplan }: { alerts: LiveAlert[]; needsRep
         {ordered.map((alert, index) => {
           const severity = alertSeverity(alert);
           const action = alertAction(alert);
+          const ids = (alert as LiveAlert & { task_ids?: string[] }).task_ids;
+          const targets = connected && alert.code === 'NEEDS_REPLAN' && Array.isArray(ids)
+            ? [...new Set(ids.filter((id) => typeof id === 'string' && id.trim()))]
+            : [];
           return (
             <li
               key={`${alert.code ?? 'alert'}-${index}`}
@@ -524,7 +556,17 @@ function PriorityAlerts({ alerts, needsReplan }: { alerts: LiveAlert[]; needsRep
               title={alert.code || undefined}
             >
               <span className="alert-severity">{ALERT_SEVERITY_LABEL[severity]}</span>
-              <span className="priority-alert-label">{alertLabel(alert, needsReplan)}</span>
+              <div className="priority-alert-label">
+                <span>{alertLabel(alert, needsReplan)}</span>
+                {targets.length > 0 && (
+                  <details className="monitor-targets">
+                    <summary>涉及 {formatInteger(targets.length)} 个任务</summary>
+                    {targets.map((id) => (
+                      <Link key={id} to={`/workbench/${encodeURIComponent(id)}`}>{id}</Link>
+                    ))}
+                  </details>
+                )}
+              </div>
               <Link className="button button-small" to={action.to}>
                 {action.label}
               </Link>

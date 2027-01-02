@@ -7,9 +7,10 @@
  * only rendered for a bound member identity; anonymous and unbound visitors get
  * a one-click GitHub login / member binding guide instead. */
 
-import { useEffect, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
+import { isProofMirror } from '@/core/taskCatalogue';
 import { projectApi } from '@/api/config';
 import { paths } from '@/api/endpoints';
 import { HealthRecoveryCard } from '@/components/HealthRecoveryCard';
@@ -17,7 +18,7 @@ import { MemberAuthGate } from '@/components/MemberAuthGate';
 import { Badge, type BadgeTone } from '@/components/ui';
 import { useQuery } from '@/core/hooks';
 import { isVerifierOnlyRoles } from '@/core/roles';
-import { githubBindingState, useSession, type SessionValue } from '@/core/session';
+import { githubBindingState, useSession } from '@/core/session';
 import { describeResearchProjectError } from './catalog';
 import { CreateProjectModal } from './CreateProjectModal';
 import { ParityLabLauncher, ParityLabOverviewBanner } from './ParityLabLauncher';
@@ -30,6 +31,9 @@ import {
 } from './ProjectWorkbenchControls';
 import { readProjectDetail, readProjectList, type ProjectDetail, type ProjectSummary } from './memberReads';
 import { MemberQueues } from './MemberQueues';
+import { canCreateProject, canUseMemberControls, researchReaderKey } from './projectAccess';
+import { useResearchDetail, useResearchIdentity } from './researchDetail';
+import { ResearchFinder, useResearchBackLabel, useResearchList, useResearchOrigin } from './researchLists';
 import {
   isParityLabProject,
   PARITY_LAB_BENCH_ID,
@@ -37,25 +41,6 @@ import {
   PARITY_LAB_PROJECT_ID,
   PARITY_LAB_TITLE,
 } from './parityLab';
-
-function canUseMemberControls(session: SessionValue): boolean {
-  return session.connected && session.memberId !== null && !isVerifierOnlyRoles(session.roles);
-}
-
-function canCreateProject(session: SessionValue): boolean {
-  return canUseMemberControls(session) && session.isPlanner;
-}
-
-/** Scope reads and in-memory drafts to the verified member as well as the credential. */
-function credentialKey(session: SessionValue): string {
-  return JSON.stringify([
-    session.authEpoch,
-    session.connected,
-    session.memberId,
-    session.bootstrap.github_bound,
-    session.bootstrap.github_username,
-  ]);
-}
 
 export function VisibilityBadge({ visibility }: { visibility: ProjectSummary['visibility'] }) {
   const publicProject = visibility === 'public';
@@ -105,7 +90,7 @@ function Failure({
     <section className="card" role="alert">
       <h2>{heading}</h2>
       {detail ? <p>{detail}</p> : null}
-      <p className="hint">{errorMessage(error)}</p>
+      {status !== 404 && <p className="hint">{errorMessage(error)}</p>}
       <div className="cluster">
         <button type="button" className="button button-small" disabled={busy} onClick={retry}>
           重新读取
@@ -131,92 +116,139 @@ function Failure({
   );
 }
 
+function projectPath(id: string) {
+  return '/projects/' + encodeURIComponent(id);
+}
+
 function ProjectListDirectory() {
   const session = useSession();
-  const [history, setHistory] = useState<string[]>([]);
+  const list = useResearchList('项目');
+  const { history, setHistory, state } = list;
+  const { conceal, unverified } = useResearchIdentity();
   const [createOpen, setCreateOpen] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<{ project: ProjectSummary; count: number } | null>(null);
+  const enterRef = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (receipt) enterRef.current?.focus();
+  }, [receipt]);
   const after = history.at(-1);
   const query = useQuery({
-    key: JSON.stringify(['project-list', after ?? null, credentialKey(session)]),
+    key: JSON.stringify(['project-list', after ?? null, researchReaderKey(session)]),
     fetcher: (signal) => readProjectList(session.client, signal, after),
   });
   const next = query.data?.next_after;
   const canCreate = canCreateProject(session);
-  const parityLabInPage = query.data?.items.some((project) => project.project_id === PARITY_LAB_PROJECT_ID) ?? false;
-  const showParityLabEntry = !after && Boolean(query.data) && !parityLabInPage;
+  const [showMirrors, setShowMirrors] = useState(false);
+  const hasMirrors = query.data?.items.some((project) => isProofMirror(project.project_id)) ?? false;
+  const experiments = query.data?.items.filter((project) => showMirrors || !isProofMirror(project.project_id)) ?? [];
+  const parityLabInPage = experiments.some((project) => project.project_id === PARITY_LAB_PROJECT_ID);
+  const showParityLabEntry = !after && !list.text.trim() && Boolean(query.data) && !parityLabInPage;
+  const projects = experiments.filter((project) => list.matches(project.title, project.project_id));
 
   return (
-    <div className="section">
-      <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+    <div className="section research-directory">
+      <div className="page-head">
         <div className="stack" data-gap="xs">
           <h1>研究项目</h1>
+          <p className="hint">
+            这里展示实验研究台的项目、工单与交付。Lean 形式化证明请前往
+            <Link to="/workbench">证明工作台按专题选题</Link>。
+          </p>
           <p className="hint">
             公开项目对匿名访客与未绑定 GitHub 账号开放只读浏览；私有项目仅其成员可见。写操作仅限项目内具名成员。
           </p>
         </div>
         {canCreate ? (
-          <div className="cluster">
-            <button type="button" className="button button-small button-primary" onClick={() => setCreateOpen(true)}>
+          <div className="page-head-actions">
+            <button type="button" className="button button-small button-primary" disabled={unverified || session.hostMaintenance} onClick={() => setCreateOpen(true)}>
               新建项目
             </button>
           </div>
         ) : null}
       </div>
       <ProjectAccessNotice />
-      {notice ? <p role="status" className="hint">{notice}</p> : null}
-      {query.error ? (
-        <Failure error={query.error} retry={query.refresh} busy={query.loading} />
-      ) : !query.data ? (
-        <p role="status">正在读取项目目录…</p>
-      ) : (
-        <>
-          {query.data.items.length === 0 && (
-            <section className="card">
-              <h2>{after ? '本页无项目' : '当前没有可见的研究项目'}</h2>
-              <p className="hint">
-                {session.connected
-                  ? '公开项目与你所属的私有项目会在此列出。'
-                  : session.bootstrap.github_enabled
-                    ? '公开项目会在此列出；私有项目仅对项目成员显示。也可以登录 GitHub 并绑定成员身份后查看成员可见项目。'
-                    : '公开项目会在此列出；私有项目仅对项目成员显示。也可以在个人中心使用成员令牌登录后查看成员可见项目。'}
-              </p>
-            </section>
-          )}
-          <div className="stack" data-gap="sm">
-            {showParityLabEntry ? (
-              <article className="card" aria-label="Parity-Lab 1218 固定研究台入口">
-                <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                  <h2>
-                    <Link to={`/projects/${PARITY_LAB_PROJECT_ID}`}>{PARITY_LAB_TITLE}</Link>
-                  </h2>
-                  <Badge tone="muted">固定研究台</Badge>
-                </div>
+      {session.healthError && !createOpen && <HealthRecoveryCard />}
+      <div className="stack" data-gap="md" style={conceal ? { visibility: 'hidden' } : undefined}>
+        {receipt && (
+          <section className="card project-receipt" role="status" aria-label="项目创建回执">
+            <p>已创建项目 {receipt.project.title}（{receipt.project.visibility === 'public' ? '公开' : '私有'}）。</p>
+            <p className="hint">
+              项目 ID <Link state={state} to={projectPath(receipt.project.project_id)}>{receipt.project.project_id}</Link>
+              {' '}· 所有者 {receipt.project.owner_id}
+            </p>
+            <p className="hint">{receipt.count
+              ? '已随项目提交 ' + receipt.count + ' 位协作成员。请确认独立复核人具备规划权限。'
+              : '当前仅你一人。你的交付缺少独立复核人。'}</p>
+            <p className="hint">进入项目后，先绑定研究台，再发布工单。</p>
+            <Link ref={enterRef} className="button button-small button-primary" state={state} to={projectPath(receipt.project.project_id)}>进入项目</Link>
+          </section>
+        )}
+        <ResearchFinder kind="项目" list={list} path={projectPath} />
+        {query.error ? (
+          <Failure error={query.error} retry={query.refresh} busy={query.loading} />
+        ) : !query.data ? (
+          <p role="status">正在读取项目目录…</p>
+        ) : (
+          <>
+            {hasMirrors && (
+              <label className="cluster">
+                <input type="checkbox" checked={showMirrors} onChange={(event) => setShowMirrors(event.target.checked)} />
+                显示旧专题项目，查阅历史工单和在途交付
+              </label>
+            )}
+            {experiments.length === 0 && (
+              <section className="card">
+                <h2>{after || next || hasMirrors ? '本页无可见实验项目' : '当前没有可见的研究项目'}</h2>
                 <p className="hint">
-                  尚未出现在项目目录时，从这里进入启动与检查；初始化后会作为普通项目出现在列表中。
+                  {session.connected
+                    ? '公开项目与你所属的私有项目会在此列出。'
+                    : session.bootstrap.github_enabled
+                      ? '公开项目会在此列出；私有项目仅对项目成员显示。也可以登录 GitHub 并绑定成员身份后查看成员可见项目。'
+                      : '公开项目会在此列出；私有项目仅对项目成员显示。也可以在个人中心使用成员令牌登录后查看成员可见项目。'}
                 </p>
-              </article>
-            ) : null}
-            {query.data.items.map((project) => (
-              <article className="card member-project-card" key={project.project_id}>
-                <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                  <h2>
-                    <Link to={'/projects/' + encodeURIComponent(project.project_id)}>{project.title}</Link>
-                  </h2>
-                  <VisibilityBadge visibility={project.visibility} />
-                </div>
-                <p>
-                  项目 ID <code>{project.project_id}</code> · 所有者 {project.owner_id}
-                </p>
-                <p className="hint">
-                  {project.visibility === 'public'
-                    ? '公开项目：所有访客可只读浏览工单与交付。'
-                    : '私有项目：仅项目成员可见。'}
-                </p>
-              </article>
-            ))}
-          </div>
-          <div className="cluster">
+              </section>
+            )}
+            {list.text.trim() && experiments.length > 0 && (
+              <p role="status" className="hint">{projects.length ? '本页匹配 ' + projects.length + ' 个项目' : '本页没有匹配的项目。可清除筛选或翻页继续查找。'}</p>
+            )}
+            <div className="stack" data-gap="sm" {...list.listProps}>
+              {showParityLabEntry ? (
+                <article className="card" aria-label="LAMPAS 固定研究台入口">
+                  <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                    <h2>
+                      <Link state={state} to={projectPath(PARITY_LAB_PROJECT_ID)}>{PARITY_LAB_TITLE}</Link>
+                    </h2>
+                    <Badge tone="muted">固定研究台</Badge>
+                  </div>
+                  <p className="hint">
+                    查看专属研究台及当前身份能访问的项目。此入口不代表项目已公开或可创建。
+                  </p>
+                </article>
+              ) : null}
+              {projects.map((project) => (
+                <article className="card member-project-card" key={project.project_id}>
+                  <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                    <h2>
+                      <Link state={state} to={projectPath(project.project_id)}>{project.title}</Link>
+                    </h2>
+                    <VisibilityBadge visibility={project.visibility} />
+                  </div>
+                  <p>
+                    项目 ID <code>{project.project_id}</code> · 所有者 {project.owner_id}
+                  </p>
+                  <p className="hint">
+                    {project.visibility === 'public'
+                      ? '公开项目：所有访客可只读浏览工单与交付。'
+                      : '私有项目：仅项目成员可见。'}
+                  </p>
+                </article>
+              ))}
+            </div>
+          </>
+        )}
+        {(after || next) && (
+          <div className="cluster" aria-label="项目目录翻页">
+            <span className="hint" aria-live="polite">第 {history.length + 1} 页</span>
             {after && (
               <button
                 type="button"
@@ -227,7 +259,7 @@ function ProjectListDirectory() {
                 上一页
               </button>
             )}
-            {next && (
+            {next && !query.error && (
               <button
                 type="button"
                 className="button button-small"
@@ -238,13 +270,14 @@ function ProjectListDirectory() {
               </button>
             )}
           </div>
-        </>
-      )}
-      {canCreate ? (
+        )}
+      </div>
+      {(canCreate || createOpen) && (
         <CreateProjectModal
+          conceal={conceal}
           open={createOpen}
           onClose={() => setCreateOpen(false)}
-          onCreated={(created) => {
+          onCreated={(created, count) => {
             // A catalogue read started before creation can still return the old list.
             // Refresh it instead of patching a partial page that the response would replace.
             if (query.loading || !query.data || query.error || after || next) {
@@ -259,54 +292,34 @@ function ProjectListDirectory() {
                 next_after: current?.next_after ?? null,
               }));
             }
-            setNotice(`已创建项目 ${created.title}（${created.visibility === 'public' ? '公开' : '私有'}）。`);
+            setReceipt({ project: created, count });
           }}
         />
-      ) : null}
+      )}
     </div>
   );
 }
 
 function ProjectDetailDirectory({ projectId }: { projectId: string }) {
   const session = useSession();
+  const state = useResearchOrigin();
   const [refreshToken, setRefreshToken] = useState(0);
   const parityLab = isParityLabProject(projectId);
-  const query = useQuery<ProjectDetail | null>({
-    key: JSON.stringify(['project-detail', projectId, credentialKey(session)]),
+  const query = useResearchDetail<ProjectDetail>({
+    key: JSON.stringify(['project-detail', projectId, researchReaderKey(session)]),
     fetcher: (signal) => readProjectDetail(session.client, signal, projectId),
   });
   const project = query.data;
-  const identityUnverified = session.connected && (session.healthLoading || session.healthError !== null);
-  // Keep drafts mounted during a same-member retry. Only a tab return needs
-  // to conceal them while health is pending, not every foreground poll.
-  const [returning, setReturning] = useState(false);
-  useEffect(() => {
-    if (!session.connected) return;
-    const onVisible = () => { if (!document.hidden) setReturning(true); };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [session.connected]);
-  useEffect(() => {
-    if (!session.healthLoading) setReturning(false);
-  }, [session.healthLoading, returning]);
-  const conceal = Boolean(session.healthError) || (returning && session.healthLoading);
-  // Refresh in place, but discard the last good response on access loss.
-  // A later network error must never bring a denied project back on screen.
-  const denied = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
-  const stale = Boolean(project && query.error && !denied);
-  const { mutate } = query;
-  useEffect(() => {
-    if (denied && project) mutate(null);
-  }, [denied, project, mutate]);
+  const { conceal, unverified } = useResearchIdentity();
+  const stale = Boolean(project && query.error);
+  const blocked = stale || query.loading || unverified;
   const isParityNotFound = parityLab && query.error instanceof ApiError && query.error.status === 404;
   const hasParityBench = project?.benches.some((bench) => bench.bench_id === PARITY_LAB_BENCH_ID) ?? false;
 
   useEffect(() => {
     if (parityLab) {
       document.title = `${project?.title ?? PARITY_LAB_TITLE} · ProofMesh`;
-    } else if (project) {
-      document.title = `${project.title} · 研究项目 · ProofMesh`;
-    }
+    } else document.title = project ? `${project.title} · 研究项目 · ProofMesh` : '研究项目 · ProofMesh';
   }, [parityLab, project]);
 
   const reloadAll = () => {
@@ -316,21 +329,22 @@ function ProjectDetailDirectory({ projectId }: { projectId: string }) {
 
   return (
     <div className="section">
-      <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+      <div className="page-head">
         <h1>{parityLab ? PARITY_LAB_NAV_LABEL : '研究项目'}</h1>
-        <div className="cluster">
+        <div className="page-head-actions">
           <Link className="button button-small" to="/workbench">工作台</Link>
-          <Link className="button button-small" to="/projects">全部项目</Link>
+          <Link className="button button-small" state={state} to="/projects">全部项目</Link>
         </div>
       </div>
-      <ProjectAccessNotice />
+      <ProjectAccessNotice project={conceal ? null : project} />
       {session.healthError ? <HealthRecoveryCard /> : null}
       {isParityNotFound ? (
         <ParityLabLauncher
           mode="not-created"
+          resourceMissing={query.error instanceof ApiError && query.error.message === 'project_resource_not_found'}
           onLaunched={reloadAll}
           onRecheck={query.refresh}
-          rechecking={query.loading}
+          rechecking={query.loading || unverified}
         />
       ) : query.error && !stale ? (
         <Failure error={query.error} retry={query.refresh} busy={query.loading} />
@@ -350,6 +364,8 @@ function ProjectDetailDirectory({ projectId }: { projectId: string }) {
               mode="missing-bench"
               ownerId={project.owner_id}
               onLaunched={reloadAll}
+              onRecheck={query.refresh}
+              rechecking={query.loading || unverified}
             />
           ) : null}
           <article className="card member-summary">
@@ -375,12 +391,12 @@ function ProjectDetailDirectory({ projectId }: { projectId: string }) {
               </ul>
             )}
           </article>
-          <ProjectBenchAndWorkControls project={project} onMutated={reloadAll} stale={stale || identityUnverified} />
+          <ProjectBenchAndWorkControls project={project} onMutated={reloadAll} stale={blocked} />
           {canUseMemberControls(session) ? (
             <MemberQueues projectId={project.project_id} refreshToken={refreshToken} />
           ) : null}
           <ProjectBrowser projectId={project.project_id} refreshToken={refreshToken} />
-          {parityLab ? <ProjectKnowledgePanel projectId={project.project_id} stale={stale || identityUnverified} /> : null}
+          {parityLab ? <ProjectKnowledgePanel projectId={project.project_id} stale={blocked} /> : null}
           {parityLab || hasParityBench ? <ParityLabCliGuide projectId={project.project_id} /> : null}
         </div>
       )}
@@ -397,47 +413,58 @@ function ProjectResourceDetail({
   workId?: string;
   deliveryId?: string;
 }) {
-  const { state } = useLocation();
+  const state = useResearchOrigin();
   const session = useSession();
+  const source = useResearchBackLabel(projectId);
   const parityLab = isParityLabProject(projectId);
-  const projectQuery = useQuery<ProjectDetail>({
-    key: JSON.stringify(['project-detail', projectId, credentialKey(session)]),
+  const { conceal, unverified } = useResearchIdentity();
+  const projectQuery = useResearchDetail<ProjectDetail>({
+    key: JSON.stringify(['project-detail', projectId, researchReaderKey(session)]),
     fetcher: (signal) => readProjectDetail(session.client, signal, projectId),
   });
   const project = projectQuery.data;
+  const blocked = unverified || !project || projectQuery.loading || Boolean(projectQuery.error);
   useEffect(() => {
     if (parityLab) {
       document.title = `${project?.title ?? PARITY_LAB_TITLE} · ProofMesh`;
-    } else if (project) {
-      document.title = `${project.title} · 研究项目 · ProofMesh`;
-    }
+    } else document.title = project ? `${project.title} · 研究项目 · ProofMesh` : '研究项目 · ProofMesh';
   }, [parityLab, project]);
   return (
     <div className="section">
-      <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+      <div className="page-head">
         <div className="stack" data-gap="xs">
           <h1>{parityLab ? PARITY_LAB_NAV_LABEL : '研究项目'}</h1>
-          {project ? (
+          {project && !conceal ? (
             <p className="hint">
               <Link state={state} to={`/projects/${encodeURIComponent(project.project_id)}`}>{project.title}</Link>
               {' '}<VisibilityBadge visibility={project.visibility} />
             </p>
           ) : null}
         </div>
-        <div className="cluster">
-          <Link className="button button-small" to="/projects">全部项目</Link>
-          <Link className="button button-small" state={state} to={`/projects/${encodeURIComponent(projectId)}`}>
+        <div className="page-head-actions">
+          <Link className="button button-small" state={state} to="/projects">全部项目</Link>
+          {project && !conceal && source && <span className="hint" id="project-list-source">{source}</span>}
+          <Link className="button button-small" state={state} to={projectPath(projectId)}
+            aria-describedby={project && !conceal && source ? 'project-list-source' : undefined}>
             {parityLab ? `返回 ${PARITY_LAB_NAV_LABEL}` : '返回项目'}
           </Link>
         </div>
       </div>
-      <ProjectAccessNotice />
-      {projectQuery.error ? (
+      <ProjectAccessNotice project={conceal ? null : project} />
+      {session.healthError && <HealthRecoveryCard />}
+      {projectQuery.error && (
         <Failure error={projectQuery.error} retry={projectQuery.refresh} busy={projectQuery.loading} />
-      ) : workId ? (
-        <WorkDetailView projectId={projectId} workId={workId} />
-      ) : (
-        <DeliveryDetailView projectId={projectId} deliveryId={deliveryId ?? ''} />
+      )}
+      {!project && !projectQuery.error && <p role="status">正在读取项目目录…</p>}
+      {(project || !projectQuery.error) && (
+        <div style={conceal ? { visibility: 'hidden' } : undefined}>
+          {projectQuery.error && <p role="status">项目刷新失败。已保留当前输入，重新读取成功前暂停写入。</p>}
+          {workId ? (
+            <WorkDetailView projectId={projectId} workId={workId} stale={blocked} />
+          ) : (
+            <DeliveryDetailView projectId={projectId} deliveryId={deliveryId ?? ''} stale={blocked} />
+          )}
+        </div>
       )}
     </div>
   );
@@ -455,12 +482,12 @@ export function MemberProjects() {
     document.title = '研究项目 · ProofMesh';
   }, [projectId, workId, deliveryId]);
   const verifierOnly = session.connected && isVerifierOnlyRoles(session.roles);
-  const key = credentialKey(session);
+  const key = researchReaderKey(session);
 
   if (!session.bootstrapReady) {
     return (
       <div className="section">
-        <h1>研究项目</h1>
+        <div className="page-head"><h1>研究项目</h1></div>
         <p role="status">正在读取项目目录…</p>
       </div>
     );
@@ -468,7 +495,7 @@ export function MemberProjects() {
   if (projectApi(session.bootstrap) === 'disabled') {
     return (
       <div className="section">
-        <h1>研究项目</h1>
+        <div className="page-head"><h1>研究项目</h1></div>
         <p role="status">当前站点未启用研究项目。</p>
       </div>
     );
@@ -476,7 +503,7 @@ export function MemberProjects() {
   if (session.connected && !session.rolesReady) {
     return (
       <div className="section">
-        <h1>研究项目</h1>
+        <div className="page-head"><h1>研究项目</h1></div>
         {session.healthError ? <HealthRecoveryCard /> : <p role="status">正在校验身份…</p>}
       </div>
     );
@@ -484,7 +511,7 @@ export function MemberProjects() {
   if (verifierOnly) {
     return (
       <div className="section">
-        <h1>研究项目</h1>
+        <div className="page-head"><h1>研究项目</h1></div>
         <MemberAuthGate verifierOnly surfaceLabel="研究项目" />
       </div>
     );

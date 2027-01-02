@@ -7,28 +7,14 @@
 import { Suspense, lazy, useEffect, useId, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
-import { POLL_INTERVAL_MS } from '@/api/config';
 import { SubTabs, TabFallback, subTabPanelProps } from '@/components/ui';
-import { formatClock } from '@/core/format';
-import { useLiveSnapshot } from '@/core/live';
-import { useSession } from '@/core/session';
-import {
-  OverviewTab,
-  alertLabel,
-  hasExactTaskStatusCounts,
-  taskStatusCounts,
-} from '@/features/monitor/OverviewTab';
-import { readTime } from '@/features/monitor/QueryTime';
+import { useMonitorSources, type MonitorSources } from '@/features/monitor/useMonitorSources';
+import { OverviewTab, alertLabel, taskStatusCounts } from '@/features/monitor/OverviewTab';
+import { SyncStatus } from '@/features/monitor/SyncStatus';
 import { MONITOR_TABS, parseMonitorTab, type MonitorTab } from '@/features/monitor/types';
 import '@/styles/monitor-join.css';
 
 export { alertLabel, parseMonitorTab, taskStatusCounts, type MonitorTab };
-
-const liveViews = {
-  tasks: 'tasks',
-  models: 'summary',
-  leaderboard: 'rankings',
-} as const;
 
 const loadTasksTab = () => import('@/features/monitor/TasksTab');
 const loadModelsTab = () => import('@/features/monitor/ModelsTab');
@@ -52,36 +38,15 @@ function prefetchMonitorTab(tab: MonitorTab): void {
 }
 
 export function MonitorPage() {
+  const sources = useMonitorSources();
+  return <MonitorView {...sources} />;
+}
+
+export function MonitorView({ activeTab, overviewQuery, tasksQuery, summaryQuery, rankingsQuery }: MonitorSources) {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabsId = useId();
-  const { bootstrap, bootstrapReady } = useSession();
-
-  const activeTab = parseMonitorTab(searchParams.get('tab'));
   const visitedTabs = useRef(new Set<MonitorTab>());
   visitedTabs.current.add(activeTab);
-
-  // Keep one stable query per snapshot view. On v4.8+ Hosts advertising
-  // `live_task_status_counts: true`, the default overview tab reuses the compact
-  // `summary` view (`omit=tasks_summary,leaderboards`, ~38 KB) instead of
-  // downloading 13k+ `tasks_summary` rows (~13.5 MB) every 15s; `tasks_summary`
-  // is fetched only when the user actually opens the Tasks tab (or on legacy Hosts).
-  const compactOverview = bootstrap.live_task_status_counts === true;
-  const overviewReady = activeTab === 'overview' && bootstrapReady;
-  const summaryQuery = useLiveSnapshot(
-    liveViews.models,
-    activeTab === 'models' || (overviewReady && compactOverview),
-  );
-  const summaryCountsDegraded =
-    compactOverview && Boolean(summaryQuery.data) && !hasExactTaskStatusCounts(summaryQuery.data);
-  const tasksQuery = useLiveSnapshot(
-    liveViews.tasks,
-    activeTab === 'tasks' || (overviewReady && (!compactOverview || summaryCountsDegraded)),
-  );
-  const rankingsQuery = useLiveSnapshot(liveViews.leaderboard, activeTab === 'leaderboard');
-  const overviewQuery =
-    compactOverview && (!summaryCountsDegraded || (!tasksQuery.data && !tasksQuery.error))
-      ? summaryQuery
-      : tasksQuery;
   const activeQuery =
     activeTab === 'models'
       ? summaryQuery
@@ -103,9 +68,10 @@ export function MonitorPage() {
     setSearchParams(params, { replace });
   };
 
-  const countSnapshot = tasksQuery.data ?? summaryQuery.data ?? rankingsQuery.data;
-  const taskCount = data?.outcomes?.tasks_total ?? data?.tasks_summary?.length ??
-    countSnapshot?.outcomes?.tasks_total ?? countSnapshot?.tasks_summary?.length;
+  // tasks_summary can be a capped sample. Only show a count for an actual total.
+  const taskCount = [data, overviewQuery.data, tasksQuery.data, summaryQuery.data, rankingsQuery.data]
+    .map((snapshot) => snapshot?.outcomes?.tasks_total)
+    .find((total) => typeof total === 'number' && Number.isSafeInteger(total) && total >= 0);
   const tabs = useMemo(() => {
     return MONITOR_TABS.map((tab) =>
       tab.id === 'tasks' && typeof taskCount === 'number' ? { ...tab, count: taskCount } : tab,
@@ -171,6 +137,7 @@ export function MonitorPage() {
                     active={isActive}
                     snapshot={tasksQuery.data}
                     snapshotLoading={!tasksQuery.data && !tasksQuery.error}
+                    snapshotError={tasksQuery.error}
                   />
                 ) : tab.id === 'models' ? (
                   <ModelsTab active={isActive} snapshot={summaryQuery.data} />
@@ -188,29 +155,5 @@ export function MonitorPage() {
         );
       })}
     </div>
-  );
-}
-
-function SyncStatus({ query }: { query: ReturnType<typeof useLiveSnapshot> }) {
-  const { data: snapshot, error, loading, refresh, updatedAt } = query;
-  const serverTime = snapshot?.runtime?.server_time;
-  const state = snapshot ? (error ? 'stale' : 'live') : (error ? 'error' : 'loading');
-  return (
-    <p className="sync-status" data-state={state} role="status">
-      <span className="pulse" aria-hidden="true" />
-      {snapshot ? (
-        <>
-          {error ? '集群快照刷新失败，显示上次数据' : '集群快照'}
-          <span className="dot-sep" aria-hidden="true">·</span>
-          <span>{serverTime == null ? '读取于 ' + readTime(updatedAt) : '更新于 ' + formatClock(serverTime, true)}</span>
-          <span className="dot-sep" aria-hidden="true">·</span>每 {POLL_INTERVAL_MS / 1000} 秒刷新
-        </>
-      ) : error ? '集群快照读取失败' : '正在连接 Host…'}
-      {error ? (
-        <button type="button" className="text-button" disabled={loading} onClick={refresh}>
-          重试读取快照
-        </button>
-      ) : null}
-    </p>
   );
 }

@@ -216,8 +216,34 @@ const MODEL_TIERS = {
 const MODEL_OPTIONS = Object.values(MODEL_TIERS.tiers).flatMap((group) => group.models);
 let modelVersion = 0;
 const ADMIN_MODELS = Object.entries(MODEL_TIERS.tiers).flatMap(([tier, group]) =>
-  group.models.filter((model_id) => model_id !== 'unknown').map((model_id) => ({ model_id, tier, aliases: [], version: String(++modelVersion) })),
+  group.models
+    .filter((model_id) => model_id !== 'unknown')
+    .map((model_id, idx) => ({
+      model_id,
+      tier,
+      aliases: [],
+      source: tier === 'S' && idx === 0 ? 'catalog' : tier === 'B' && idx === 0 ? 'override' : 'catalog',
+      version: String(++modelVersion),
+    })),
 );
+const MODEL_AUDIT = [
+  {
+    id: 1,
+    actor: 'admin',
+    changed_at: now() - 1800,
+    action: 'put',
+    model_id: 'kimi-k3.1-pro',
+    tier: 'B',
+    aliases: [],
+  },
+];
+const MODEL_TIER_RELOAD = {
+  version: 1,
+  digest: 'a4f9c2e81b3d07c5e21098af',
+  global_rule_count: 2,
+  member_rule_count: 1,
+  member_count: 1,
+};
 
 function tierOf(modelId) {
   return ADMIN_MODELS.find((item) => item.model_id === modelId || item.aliases.includes(modelId))?.tier ?? 'U';
@@ -958,10 +984,13 @@ function adminOverview(me) {
   }));
   return {
     maintenance: { ...STATE.maintenance },
+    tier_reload: { ...MODEL_TIER_RELOAD },
     config: {
       metacognition: true,
       reload_supported: false,
       reload_status: 'unsupported',
+      tier_reload_supported: true,
+      tier_reload_status: 'ready',
       persistent: true,
       advanced_worker_authorization: true,
       controls: Object.values(STATE.settings),
@@ -1533,10 +1562,19 @@ function modelCatalog(raw = null) {
 
 function getAdminModelTiers(ctx) {
   requireAdmin(ctx);
-  return send(ctx, 200, { models: ADMIN_MODELS.map((model) => ({ ...model, aliases: [...model.aliases] })) });
+  return send(ctx, 200, {
+    models: ADMIN_MODELS.map((model) => ({ ...model, aliases: [...model.aliases] })),
+    audit: MODEL_AUDIT.map((entry) => ({ ...entry, aliases: [...entry.aliases] })),
+  });
+}
+function postAdminModelTiersReload(ctx) {
+  requireAdmin(ctx);
+  MODEL_TIER_RELOAD.version += 1;
+  MODEL_TIER_RELOAD.digest = `${MODEL_TIER_RELOAD.version.toString(16).padStart(4, '0')}c2e81b3d07c5e21098af`;
+  return send(ctx, 200, { ...MODEL_TIER_RELOAD });
 }
 function putAdminModelTier(ctx) {
-  requireAdmin(ctx);
+  const me = requireAdmin(ctx);
   const [modelId] = ctx.params;
   const body = ctx.body;
   rejectUnknown(body, ['tier', 'aliases']);
@@ -1552,17 +1590,35 @@ function putAdminModelTier(ctx) {
   const version = ctx.url.searchParams.get('version');
   if (!version) fail(400, 'missing version');
   if (version !== (ADMIN_MODELS[index]?.version ?? 'new')) fail(409, 'model version conflict');
-  const entry = { model_id: modelId, tier: body.tier, aliases: normalized, version: String(++modelVersion) };
+  const entry = { model_id: modelId, tier: body.tier, aliases: normalized, source: 'override', version: String(++modelVersion) };
   if (index < 0) ADMIN_MODELS.push(entry); else ADMIN_MODELS[index] = entry;
+  MODEL_AUDIT.unshift({
+    id: MODEL_AUDIT.length + 1,
+    actor: me.member_id || 'host',
+    changed_at: now(),
+    action: 'put',
+    model_id: modelId,
+    tier: body.tier,
+    aliases: [...normalized],
+  });
   return send(ctx, 200, entry);
 }
 function deleteAdminModelTier(ctx) {
-  requireAdmin(ctx);
+  const me = requireAdmin(ctx);
   const index = ADMIN_MODELS.findIndex((item) => item.model_id === ctx.params[0]);
   const version = ctx.url.searchParams.get('version');
   if (!version || version === 'new') fail(400, 'invalid version');
   if (index < 0 || ADMIN_MODELS[index].version !== version) fail(409, 'model version conflict');
-  ADMIN_MODELS.splice(index, 1);
+  const [removed] = ADMIN_MODELS.splice(index, 1);
+  MODEL_AUDIT.unshift({
+    id: MODEL_AUDIT.length + 1,
+    actor: me.member_id || 'host',
+    changed_at: now(),
+    action: 'delete',
+    model_id: removed.model_id,
+    tier: null,
+    aliases: [...removed.aliases],
+  });
   return send(ctx, 204);
 }
 
@@ -1654,7 +1710,7 @@ const SAMPLE_MANIFEST = {
   schema_version: 1,
   bench_id: 'parity-725',
   version: '0.1.0',
-  display_name: 'Parity 725',
+  display_name: 'LAMPAS',
   work_kinds: { hypothesis_probe: { label: '假设探针' }, theorem_node: {} },
   delivery_kinds: { probe_report: { auto_verify_capability: 'numerical_probe' }, theorem_node: {} },
 };
@@ -3916,6 +3972,7 @@ const ROUTES = [
 
   ['GET', /^\/api\/admin\/overview$/, getAdminOverview],
   ['GET', /^\/api\/admin\/model-tiers$/, getAdminModelTiers],
+  ['POST', /^\/api\/admin\/model-tiers\/reload$/, postAdminModelTiersReload],
   ['PUT', /^\/api\/admin\/model-tiers\/([^/]+)$/, putAdminModelTier],
   ['DELETE', /^\/api\/admin\/model-tiers\/([^/]+)$/, deleteAdminModelTier],
   ['GET', /^\/api\/admin\/nodes\/([^/]+)$/, getAdminNode],

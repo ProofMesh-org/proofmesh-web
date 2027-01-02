@@ -18,6 +18,10 @@ export interface BranchMemory {
   activePages: Map<string, string>;
 }
 
+// A revision or collapse can replace the pager during a Retry-After window.
+// Share cooldowns only among occurrences of this task's same logical page scope.
+const cooldowns = new WeakMap<BranchMemory['pages'], Map<string, ApiError>>();
+
 /** Only a mounted, expanded branch (or the active search) has a request.
  * Keep one successful page per occurrence, not all pages or a global node index.
  * A shared child can be open independently under two different parents. */
@@ -45,6 +49,13 @@ export function useTreePage(
 
   useEffect(() => {
     if (!pending) return;
+    const readScope = JSON.stringify([taskId, scope.parent_node_id, scope.q, scope.status]);
+    const blocked = cooldowns.get(pages)?.get(readScope);
+    if (blocked && (blocked.retryAfterAt ?? 0) > Date.now()) {
+      setError(blocked);
+      return;
+    }
+    if (blocked) cooldowns.get(pages)?.delete(readScope);
     const controller = new AbortController();
     const { signal } = controller;
     const history = requested?.history ?? view?.history ?? [];
@@ -89,6 +100,14 @@ export function useTreePage(
     void load().catch((caught) => {
       if (signal.aborted) return;
       setError(caught instanceof Error ? caught : new Error(String(caught)));
+      if (caught instanceof ApiError && caught.rateLimited && (caught.retryAfterAt ?? 0) > Date.now()) {
+        const limits = cooldowns.get(pages) ?? new Map<string, ApiError>();
+        for (const [key, prior] of limits) {
+          if ((prior.retryAfterAt ?? 0) <= Date.now()) limits.delete(key);
+        }
+        if ((limits.get(readScope)?.retryAfterAt ?? 0) < caught.retryAfterAt!) limits.set(readScope, caught);
+        cooldowns.set(pages, limits);
+      }
       if (caught instanceof ApiError && [401, 403, 404].includes(caught.status)) {
         // A permission failure is not a transient refresh. Do not restore
         // permission-dependent rows from memory on collapse/reopen or retry.

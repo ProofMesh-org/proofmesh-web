@@ -1,38 +1,21 @@
 /* Task directory landing view (/workbench): search, filters, progress & creation. */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { reads } from '@/api/endpoints';
 import type { TaskCatalogPage, TaskListItem } from '@/api/types';
-import { Badge, Pager, usePagination } from '@/components/ui';
+import { TaskScopeBar } from '@/components/TaskScopeBar';
+import { isInternalTask, matchesTaskScope, scoped } from '@/core/taskCatalogue';
+import { Badge, Pager } from '@/components/ui';
 import { formatInteger } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { useSessionAccess } from '@/core/session';
+import { useSlidingIndicator } from '@/core/useSlidingIndicator';
+import { STATUS_PILLS, type StatusFilter } from './directoryFilters';
+import { useDirectoryRestore, useDirectoryView } from './directoryNavigation';
 import { taskProgress, taskStatusMeta } from './utils';
-
-type StatusFilter =
-  | 'ALL'
-  | 'ACTIVE'
-  | 'NEEDS_REPLAN'
-  | 'PENDING_PROPOSALS'
-  | 'MERGED'
-  | 'MERGE_FAILED'
-  | 'ARCHIVED';
-
-const STATUS_PILLS: Array<{ id: StatusFilter; label: string }> = [
-  { id: 'ALL', label: '全部' },
-  { id: 'ACTIVE', label: '进行中' },
-  { id: 'NEEDS_REPLAN', label: '待重规划' },
-  { id: 'PENDING_PROPOSALS', label: '待审提案' },
-  { id: 'MERGED', label: '已合并' },
-  { id: 'MERGE_FAILED', label: '合并失败' },
-  { id: 'ARCHIVED', label: '已归档' },
-];
-
-function readStatus(raw: string | null): StatusFilter {
-  return STATUS_PILLS.some((pill) => pill.id === raw) ? raw as StatusFilter : 'ALL';
-}
+import './TaskDirectory.css';
 
 function needsAttention(task: TaskListItem): boolean {
   return (
@@ -130,21 +113,23 @@ export function TaskDirectory({
   onRefresh,
   onOpenCreate,
 }: TaskDirectoryProps) {
-  const { client, authEpoch, memberId } = useSessionAccess();
-  const catalogIdentity = JSON.stringify([authEpoch, memberId ?? null]);
-  const [searchParams, setSearchParams] = useSearchParams();
-  const query = searchParams.get('q') ?? '';
-  const status = readStatus(searchParams.get('status'));
-  const attentionOnly = searchParams.get('attention') === '1';
+  const { client, authEpoch, memberId, bootstrap } = useSessionAccess();
+  const directory = useDirectoryView();
+  const { filters, view: { query, anchor }, setFilter } = directory;
+  const { status, attention: attentionOnly, leased: leasedOnly, sort: order, pageSize } = filters;
+  const statusTabsRef = useSlidingIndicator<HTMLDivElement>(status);
+  const taskScope = useMemo(
+    () => ({
+      topic: filters.topic,
+      include_internal: filters.include_internal,
+      include_archived: filters.include_archived || status === 'ARCHIVED' || undefined,
+    }),
+    [filters.topic, filters.include_internal, filters.include_archived, status],
+  );
+  const catalogIdentity = JSON.stringify([authEpoch, memberId ?? null, taskScope]);
 
-  const leasedOnly = searchParams.get('leased') === '1';
-  const sort = searchParams.get('sort');
-  const order: 'recent' | 'leased-asc' | 'leased-desc' =
-    sort === 'leased-desc' || sort === 'leased-asc' ? sort : 'recent';
-  const isFiltered = query.trim().length > 0 || status !== 'ALL' || attentionOnly || leasedOnly;
-
-  const [catalogPageNum, setCatalogPageNum] = useState(1);
-  const [catalogPageSize, setCatalogPageSize] = useState(10);
+  const catalogPageNum = filters.page;
+  const catalogPageSize = Math.min(pageSize, CATALOG_MAX_PAGE_SIZE);
   const [debouncedQuery, setDebouncedQuery] = useState(() => query.trim());
   useEffect(() => {
     const trimmed = query.trim();
@@ -158,6 +143,7 @@ export function TaskDirectory({
 
   const catalogParams = useMemo(
     () => ({
+      ...taskScope,
       page: catalogPageNum,
       limit: catalogPageSize,
       q: debouncedQuery,
@@ -166,26 +152,32 @@ export function TaskDirectory({
       leased: leasedOnly,
       sort: order,
     }),
-    [catalogPageNum, catalogPageSize, debouncedQuery, status, attentionOnly, leasedOnly, order],
+    [taskScope, catalogPageNum, catalogPageSize, debouncedQuery, status, attentionOnly, leasedOnly, order],
   );
   const catalogParamsKey = useMemo(() => JSON.stringify(catalogParams), [catalogParams]);
 
   const catalogQuery = useQuery<TaskCatalogPage>({
     key: pagedCatalog ? JSON.stringify(['wb-catalog', catalogIdentity, catalogRevision, catalogParams]) : null,
     enabled: pagedCatalog,
-    clearDataOnUnauthorized: true,
+    clearOnAccessError: true,
     fetcher: async (signal) => {
       try {
         const payload: unknown = await reads.taskCatalog(client, catalogParams, signal);
         if (!isTaskCatalogPage(payload)) {
           throw new CatalogUnsupportedError('当前 Host 返回的任务目录不是分页结构');
         }
+        // Filtering one legacy page would hide later matches and leave incorrect totals.
+        if (!bootstrap.task_catalog_scope && payload.items.some((row) => !matchesTaskScope(row, taskScope))) {
+          throw new CatalogUnsupportedError('Host does not filter the catalogue before paging');
+        }
         return payload;
       } catch (caught) {
         if (
           caught instanceof ApiError
           && caught.status === 400
-          && isLegacyCatalogUnsupported400(caught.message)
+          && (isLegacyCatalogUnsupported400(caught.message)
+            || (scoped(taskScope) && /\binvalid task catalog query\b/i.test(caught.message)
+              && !debouncedQuery.includes('\0') && debouncedQuery === truncateCatalogQueryUtf8(debouncedQuery)))
         ) {
           throw new CatalogUnsupportedError(caught.message);
         }
@@ -203,7 +195,7 @@ export function TaskDirectory({
   const lastCatalogRef = useRef<RetainedCatalogSnapshot | null>(null);
   const lastUnfilteredTotalRef = useRef<{ identity: string; total: number } | null>(null);
   const isCatalogAuthError =
-    catalogQuery.error instanceof ApiError && catalogQuery.error.unauthorized;
+    catalogQuery.error instanceof ApiError && (catalogQuery.error.unauthorized || catalogQuery.error.status === 404);
   if (isCatalogAuthError || (lastCatalogRef.current && lastCatalogRef.current.identity !== catalogIdentity)) {
     lastCatalogRef.current = null;
   }
@@ -250,44 +242,17 @@ export function TaskDirectory({
       ? lastUnfilteredTotalRef.current.total
       : null;
 
-  useEffect(() => {
-    if (!pagedCatalog || !catalogQuery.data) return;
-    const maxPage = Math.max(1, Math.ceil(catalogQuery.data.total / catalogPageSize));
-    if (catalogPageNum > maxPage) {
-      setCatalogPageNum(maxPage);
-    }
-  }, [pagedCatalog, catalogQuery.data, catalogPageNum, catalogPageSize]);
-
-  const setFilter = (patch: { q?: string; status?: StatusFilter; attention?: boolean; leased?: boolean; sort?: string }) => {
-    const nextQuery = patch.q ?? query;
-    const nextStatus = patch.status ?? status;
-    const nextAttention = patch.attention ?? attentionOnly;
-    const next = new URLSearchParams(searchParams);
-    if (nextQuery) next.set('q', nextQuery);
-    else next.delete('q');
-    if (nextStatus === 'ALL') next.delete('status');
-    else next.set('status', nextStatus);
-    if (nextAttention) next.set('attention', '1');
-    else next.delete('attention');
-    if (patch.leased ?? leasedOnly) next.set('leased', '1');
-    else next.delete('leased');
-    if (patch.sort === 'recent') next.delete('sort');
-    else if (patch.sort) next.set('sort', patch.sort);
-    setSearchParams(next, { replace: true });
-  };
-
-  const statusCounts = useMemo<Partial<Record<StatusFilter, number>> | null>(() => {
+  const { filtered, statusCounts, attentionCount } = useMemo(() => {
     if (pagedCatalog) {
-      if (activeCatalog?.status_counts) {
-        return activeCatalog.status_counts as Partial<Record<StatusFilter, number>>;
-      }
-      if (typeof retainedUnfilteredTotal === 'number') {
-        return { ALL: retainedUnfilteredTotal };
-      }
-      return null;
+      return {
+        filtered: [],
+        statusCounts: activeCatalog?.status_counts ??
+          (retainedUnfilteredTotal == null ? null : { ALL: retainedUnfilteredTotal }),
+        attentionCount: activeCatalog?.attention_count,
+      };
     }
     const counts: Record<StatusFilter, number> = {
-      ALL: tasks.length,
+      ALL: 0,
       ACTIVE: 0,
       NEEDS_REPLAN: 0,
       PENDING_PROPOSALS: 0,
@@ -295,61 +260,41 @@ export function TaskDirectory({
       MERGE_FAILED: 0,
       ARCHIVED: 0,
     };
-    for (const task of tasks) {
+    const needle = query.trim().toLowerCase();
+    let attentionCount = 0;
+    const rows = tasks.filter((task) => {
+      if (leasedOnly && (task.leased_nodes ?? 0) <= 0) return false;
+      if (needle && ![
+        task.task_id,
+        task.module_name,
+        task.owner_planner ?? '',
+        ...(task.tags ?? []),
+        ...(task.solvability_tags ?? []),
+      ].join(' ').toLowerCase().includes(needle)) return false;
+
+      // Each count reflects what selecting that option would show while
+      // retaining the other filters, including a private in-memory search.
+      const matches = status === 'NEEDS_REPLAN' ? (task.needs_replan_nodes ?? 0) > 0
+        : status === 'PENDING_PROPOSALS' ? (task.pending_replan_proposals ?? 0) > 0
+        : status === 'ALL' || task.status === status;
+      const attention = needsAttention(task);
+      if (attention && matches) attentionCount += 1;
+      if (attentionOnly && !attention) return false;
+      counts.ALL += 1;
       if (task.status === 'ACTIVE') counts.ACTIVE += 1;
       else if (task.status === 'MERGED') counts.MERGED += 1;
       else if (task.status === 'MERGE_FAILED') counts.MERGE_FAILED += 1;
       else if (task.status === 'ARCHIVED') counts.ARCHIVED += 1;
       if ((task.needs_replan_nodes ?? 0) > 0) counts.NEEDS_REPLAN += 1;
       if ((task.pending_replan_proposals ?? 0) > 0) counts.PENDING_PROPOSALS += 1;
-    }
-    return counts;
-  }, [pagedCatalog, activeCatalog, retainedUnfilteredTotal, tasks]);
-
-  const attentionCount = useMemo<number | null>(() => {
-    if (pagedCatalog) {
-      return typeof activeCatalog?.attention_count === 'number' ? activeCatalog.attention_count : null;
-    }
-    return tasks.filter(needsAttention).length;
-  }, [pagedCatalog, activeCatalog, tasks]);
-
-  const filtered = useMemo(() => {
-    if (pagedCatalog) return [];
-    const needle = query.trim().toLowerCase();
-    const rows = tasks.filter((task) => {
-      if (leasedOnly && (task.leased_nodes ?? 0) <= 0) return false;
-      if (attentionOnly && !needsAttention(task)) return false;
-      if (status === 'NEEDS_REPLAN') {
-        if ((task.needs_replan_nodes ?? 0) <= 0) return false;
-      } else if (status === 'PENDING_PROPOSALS') {
-        if ((task.pending_replan_proposals ?? 0) <= 0) return false;
-      } else if (status !== 'ALL' && task.status !== status) {
-        return false;
-      }
-      if (!needle) return true;
-      const hay = [
-        task.task_id,
-        task.module_name,
-        task.owner_planner ?? '',
-        ...(task.tags ?? []),
-        ...(task.solvability_tags ?? []),
-      ]
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(needle);
+      return matches;
     });
-    if (order === 'recent') return rows;
-    return rows.sort((a, b) => {
+    if (order !== 'recent') rows.sort((a, b) => {
       const difference = (a.leased_nodes ?? 0) - (b.leased_nodes ?? 0);
       return (order === 'leased-desc' ? -difference : difference) || a.task_id.localeCompare(b.task_id);
     });
-  }, [pagedCatalog, tasks, query, status, attentionOnly, leasedOnly, order]);
-
-  const localPager = usePagination(filtered.length, 10);
-  const resetPage = () => {
-    if (pagedCatalog) setCatalogPageNum(1);
-    else localPager.setPage(1);
-  };
+    return { filtered: rows, statusCounts: counts, attentionCount };
+  }, [pagedCatalog, activeCatalog, retainedUnfilteredTotal, tasks, query, status, attentionOnly, leasedOnly, order]);
 
   const isFallingBackToLegacy =
     pagedCatalog && Boolean(onCatalogUnsupported) && catalogQuery.error instanceof CatalogUnsupportedError;
@@ -367,29 +312,36 @@ export function TaskDirectory({
     && activeSnapshot !== null
     && (isDebouncePending || currentSnapshot === null || activeSnapshot.paramsKey !== catalogParamsKey);
   const totalMatched = pagedCatalog ? (activeCatalog?.total ?? 0) : filtered.length;
-  const displayedPage = pagedCatalog ? (activeSnapshot?.page ?? catalogPageNum) : localPager.page;
-  const displayedPageSize = pagedCatalog ? (activeSnapshot?.limit ?? catalogPageSize) : localPager.pageSize;
-  const currentPage = pagedCatalog ? catalogPageNum : localPager.page;
-  const currentPageSize = pagedCatalog ? catalogPageSize : localPager.pageSize;
-  const currentPageCount = pagedCatalog
-    ? Math.max(1, Math.ceil(totalMatched / currentPageSize))
-    : localPager.pageCount;
-  const rangeStart = pagedCatalog ? (displayedPage - 1) * displayedPageSize : localPager.start;
-  const visible = pagedCatalog
-    ? (activeCatalog?.items ?? [])
-    : filtered.slice(localPager.start, localPager.end);
-  const rangeEnd = pagedCatalog ? rangeStart + visible.length : Math.min(localPager.end, filtered.length);
+  const currentPageSize = pagedCatalog ? catalogPageSize : pageSize;
+  const pageCount = Math.max(1, Math.ceil(totalMatched / currentPageSize));
+  const anchorIndex = anchor ? filtered.findIndex((task) => task.task_id === anchor.taskId) : -1;
+  const waiting = effectiveLoading || (pagedCatalog && !currentSnapshot && !effectiveError);
+  const page = waiting || (effectiveError && !hasLoadedRows) ? filters.page
+    : anchorIndex >= 0 ? Math.floor(anchorIndex / currentPageSize) + 1 : Math.min(filters.page, pageCount);
+  const displayedPage = activeSnapshot?.page ?? page;
+  const rangeStart = (displayedPage - 1) * (activeSnapshot?.limit ?? currentPageSize);
+  const visible = activeCatalog?.items ?? filtered.slice(rangeStart, rangeStart + currentPageSize);
+  const rangeEnd = rangeStart + visible.length;
+  const { heading, link } = useDirectoryRestore(directory, page, waiting, currentPageSize);
+  const isFiltered = scoped(taskScope) || query.trim().length > 0 || status !== 'ALL' || attentionOnly || leasedOnly;
 
   const clearFilters = () => {
-    setFilter({ q: '', status: 'ALL', attention: false, leased: false });
-    resetPage();
+    setFilter({
+      topic: undefined,
+      include_internal: undefined,
+      include_archived: undefined,
+      q: '',
+      status: 'ALL',
+      attention: false,
+      leased: false,
+    });
   };
 
   return (
-    <div className="stack">
+    <div className="stack wb-directory">
       <div className="page-head wb-head">
         <div>
-          <h1>证明工作台</h1>
+          <h1 ref={heading} tabIndex={-1}>证明工作台</h1>
           <p className="hint">浏览证明任务、排查证明树与节点状态，或开展协同验证。</p>
         </div>
         <div className="cluster">
@@ -405,6 +357,17 @@ export function TaskDirectory({
       </div>
 
       <section className="card wb-toolbar-card" aria-label="任务筛选">
+        <TaskScopeBar
+          onScopeChange={(nextScope) => {
+            const clearedArchivedStatus = !nextScope.include_archived && status === 'ARCHIVED';
+            setFilter({
+              topic: nextScope.topic,
+              include_internal: nextScope.include_internal,
+              include_archived: nextScope.include_archived,
+              ...(clearedArchivedStatus ? { status: 'ALL' } : {}),
+            });
+          }}
+        />
         <div className="wb-filter-bar">
           <input
             type="search"
@@ -412,10 +375,8 @@ export function TaskDirectory({
             placeholder="搜索任务 ID、模块名、负责人或标签…"
             aria-label="搜索任务"
             value={query}
-            onChange={(event) => {
-              setFilter({ q: truncateCatalogQueryUtf8(event.target.value) });
-              resetPage();
-            }}
+            autoComplete="off"
+            onChange={(event) => setFilter({ q: pagedCatalog ? truncateCatalogQueryUtf8(event.target.value) : event.target.value })}
           />
           <label className="field" style={{ margin: 0 }}>
             <span className="sr-only">任务排序</span>
@@ -424,8 +385,8 @@ export function TaskDirectory({
               aria-label="任务排序"
               value={order}
               onChange={(event) => {
-                setFilter({ sort: event.target.value });
-                resetPage();
+                const sort = event.target.value;
+                setFilter({ sort: sort === 'leased-desc' || sort === 'leased-asc' ? sort : 'recent' });
               }}
             >
               <option value="recent">默认顺序</option>
@@ -434,7 +395,8 @@ export function TaskDirectory({
             </select>
           </label>
           <div className="wb-filter-groups">
-            <div className="wb-pills" role="group" aria-label="按任务状态筛选">
+            <div ref={statusTabsRef} className="wb-pills sliding-tabs" role="group" aria-label="按任务状态筛选">
+              <span className="sliding-indicator" aria-hidden="true" />
               {STATUS_PILLS.map((pill) => {
                 const count = statusCounts?.[pill.id];
                 const active = status === pill.id;
@@ -447,10 +409,7 @@ export function TaskDirectory({
                     data-empty={isEmpty ? 'true' : undefined}
                     title={isEmpty ? `当前暂无「${pill.label}」任务` : undefined}
                     aria-pressed={active}
-                    onClick={() => {
-                      setFilter({ status: pill.id });
-                      resetPage();
-                    }}
+                    onClick={() => setFilter({ status: pill.id })}
                   >
                     <span>{pill.label}</span>
                     {typeof count === 'number' ? (
@@ -464,12 +423,9 @@ export function TaskDirectory({
               type="button"
               className="wb-pill wb-pill-attention"
               data-empty={attentionCount === 0 && !attentionOnly ? 'true' : undefined}
-              title={attentionCount === 0 ? '当前暂无需要关注的任务（待重规划、待审提案或已暂停）' : undefined}
+              title="待重规划、有暂停节点、目录暂停或已停派"
               aria-pressed={attentionOnly}
-              onClick={() => {
-                setFilter({ attention: !attentionOnly });
-                resetPage();
-              }}
+              onClick={() => setFilter({ attention: !attentionOnly })}
             >
               <span>需关注</span>
               {typeof attentionCount === 'number' ? (
@@ -481,10 +437,7 @@ export function TaskDirectory({
             <input
               type="checkbox"
               checked={leasedOnly}
-              onChange={(event) => {
-                setFilter({ leased: event.target.checked });
-                resetPage();
-              }}
+              onChange={(event) => setFilter({ leased: event.target.checked })}
             />
             仅显示证明中的任务
           </label>
@@ -565,12 +518,19 @@ export function TaskDirectory({
                   <article className={`card wb-task-card${attention ? ' is-attention' : ''}`}>
                     <div className="wb-task-top">
                       <h2 className="wb-task-title">
-                        <Link className="wb-task-link" to={`/workbench/${encodeURIComponent(task.task_id)}`}>
+                        <Link
+                          className="wb-task-link"
+                          ref={anchor?.taskId === task.task_id ? link : undefined}
+                          to={`/workbench/${encodeURIComponent(task.task_id)}`}
+                          state={directory.directoryState}
+                          onClick={(event) => directory.openTask(event, task.task_id)}
+                        >
                           {task.module_name || task.task_id}
                         </Link>
                       </h2>
                       <div className="wb-task-badges">
                         <Badge tone={meta.tone}>{meta.label}</Badge>
+                        {isInternalTask(task) ? <Badge tone="muted">内部子题</Badge> : null}
                         {task.catalogue_paused ? <Badge tone="pit">目录暂停</Badge> : null}
                         {dispatchOff ? <Badge tone="muted">已停派</Badge> : null}
                       </div>
@@ -629,21 +589,13 @@ export function TaskDirectory({
           </ul>
           {totalMatched > 0 ? (
             <Pager
-              page={currentPage}
-              pageCount={currentPageCount}
+              page={page}
+              pageCount={pageCount}
               total={totalMatched}
               pageSize={currentPageSize}
               maxPageSize={pagedCatalog ? CATALOG_MAX_PAGE_SIZE : undefined}
-              onPage={pagedCatalog ? setCatalogPageNum : localPager.setPage}
-              onPageSize={
-                pagedCatalog
-                  ? (size) => {
-                      const clamped = Math.min(CATALOG_MAX_PAGE_SIZE, Math.max(1, size));
-                      setCatalogPageSize(clamped);
-                      setCatalogPageNum(1);
-                    }
-                  : localPager.setPageSize
-              }
+              onPage={(page) => setFilter({ page })}
+              onPageSize={(pageSize) => setFilter({ pageSize })}
             />
           ) : null}
         </>

@@ -45,6 +45,8 @@ function normalizeUpper(value: string | null | undefined): string | null {
 
 export function normalizeCapacityReason(reason: string | null | undefined): string | null {
   const trimmed = reason?.trim();
+  // PMEV uses "ok" for a healthy report, older Hosts use "ready".
+  if (trimmed?.toLowerCase() === 'ok') return 'ready';
   return trimmed ? trimmed : null;
 }
 
@@ -118,10 +120,28 @@ export function formatDegradedReason(reason: string | null | undefined): string 
   return `降级原因：${trimmed}`;
 }
 
+// PMEV reports both worker admission decisions and restrictions applied by the
+// center. A formal limit can leave draft capacity available on the same worker.
+const PMEV_CAPACITY_BADGES = new Map<string, VerifierStatusBadge>([
+  ['paused', { label: '暂停接单', tone: 'muted' }],
+  ['trust_root', { label: '信任文件待更新', tone: 'pit' }],
+  // A successful heartbeat can carry the failure state of the previous attempt.
+  ['heartbeat_failed', { label: '此前心跳上报失败', tone: 'pit' }],
+  ['no_capability', { label: '验证能力未就绪', tone: 'pit' }],
+  ['host_busy', { label: '主机忙碌', tone: 'muted' }],
+  ['slots_busy', { label: '槽位已满或任务独占', tone: 'muted' }],
+  ['insufficient_memory', { label: '可用内存不足或未知', tone: 'pit' }],
+  ['heartbeat_expired', { label: '容量心跳已过期', tone: 'muted' }],
+  ['formal_limited', { label: '正式接单受限', tone: 'muted' }],
+  ['no_effective_kind', { label: '无匹配的任务类型', tone: 'muted' }],
+]);
+
 export function formatCapacityReason(reason: string | null | undefined, activeJobs?: number | null): string | null {
   const trimmed = normalizeCapacityReason(reason);
   if (!trimmed) return null;
   const lower = trimmed.toLowerCase();
+  const pmev = PMEV_CAPACITY_BADGES.get(lower);
+  if (pmev) return pmev.label;
   if (lower === 'ready') return null;
   if (lower === 'draining') return '节点排空中';
   if (lower === 'capacity_expired') {
@@ -161,7 +181,11 @@ export function resolveTrustedDispatchBadge(
   if (isWorkerQuarantined(worker) || !worker.trusted || worker.trusted_dispatch == null) {
     return null;
   }
-  if (worker.trusted_dispatch === true) {
+  const reason = normalizeCapacityReason(worker.capacity_reason);
+  const lowerReason = reason?.toLowerCase() ?? '';
+  const pmev = PMEV_CAPACITY_BADGES.get(lowerReason);
+  // A positive overview flag may predate a restriction in the pool response.
+  if (worker.trusted_dispatch === true && !pmev) {
     return { label: '可接正式 L1', tone: 'flesh' };
   }
   if (isWorkerOffline(worker)) {
@@ -180,8 +204,7 @@ export function resolveTrustedDispatchBadge(
   if (isWorkerCooling(worker, nowMs)) {
     return { label: '冷静期暂停', tone: 'pit' };
   }
-  const reason = normalizeCapacityReason(worker.capacity_reason);
-  const lowerReason = reason?.toLowerCase() ?? '';
+  if (pmev) return { ...pmev };
   if (lowerReason === 'draining') {
     return { label: '排空停止接单', tone: 'muted' };
   }
@@ -293,6 +316,8 @@ export function resolveMonitorWorkerStatusBadges(
   }
   const reason = normalizeCapacityReason(worker.capacity_reason);
   const lowerReason = reason?.toLowerCase() ?? '';
+  const pmev = PMEV_CAPACITY_BADGES.get(lowerReason);
+  if (pmev) return [{ label: '在线', tone: 'muted' }, { ...pmev }];
   if (lowerReason === 'draining') {
     return [
       { label: '在线', tone: 'muted' },

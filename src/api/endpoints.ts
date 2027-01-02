@@ -6,10 +6,10 @@
  * (`rust/crates/pm-router` v4.2+); payload shapes live in ./types and ./live.
  */
 
-import type { RequestOptions } from './client';
+import { ApiError, type RequestOptions } from './client';
 import { apiBase } from './config';
 import type { LiveSnapshot } from './live';
-import type { TreeOverview, TreePage, TreePath, TreeScope } from './taskTree';
+import type { EditorIndex, TreeOverview, TreePage, TreePath, TreeScope } from './taskTree';
 import type {
   AdminNodeDetail,
   AdminFeedbackPage,
@@ -32,6 +32,8 @@ import type {
   ClaimProjectWorkBody,
   ClaimProjectWorkResult,
   CommandResult,
+  ContributorProfileSettings,
+  ContributorProfileUpdateBody,
   ContributorCorrectionBody,
   ContributorCorrectionResult,
   CreateMemberPatBody,
@@ -63,11 +65,13 @@ import type {
   AdminModelTiersResponse,
   AdminModelTier,
   AdminModelTierBody,
+  TierReloadSummary,
   NodeAction,
   NodeActionBodies,
   NodeActionResults,
   ProposalReviewBody,
   ProposalReviewResult,
+  PublicContributorProfile,
   PublishedNotice,
   PublishNoticeBody,
   ReviewProjectDeliveryBody,
@@ -82,6 +86,7 @@ import type {
   NodeDetail,
   TaskDetail,
   TaskListItem,
+  TaskScope,
   TaskSwitcherChoice,
   TaskNotesResponse,
   TaskPolicyBody,
@@ -119,11 +124,12 @@ export const paths = {
   health: () => '/api/health',
 
   /* public & observability */
-  clusterLive: (publicView = false, view: LiveView = 'full') =>
+  clusterLive: (publicView = false, view: LiveView = 'full', scope?: TaskScope) =>
     withQuery('/api/cluster/live', {
       public: publicView ? 1 : undefined,
       view: view === 'online' ? 'online' : undefined,
       omit: view === 'full' || view === 'online' ? undefined : omittedSections[view],
+      ...scope,
     }),
   siteNotices: () => '/api/site-notices',
   agentNotices: () => '/api/notices',
@@ -151,6 +157,8 @@ export const paths = {
   githubAccount: () => '/auth/github/account',
   githubLogout: () => '/auth/github/logout',
   mePoints: () => '/api/me/points',
+  meProfile: () => '/api/me/profile',
+  contributorProfile: (memberId: string) => `/api/profiles/${enc(memberId)}`,
   meAgents: () => '/api/me/agents',
   plannerStatus: () => '/api/me/planner/status',
   applyPlanner: () => '/api/me/planner/apply',
@@ -165,10 +173,13 @@ export const paths = {
   meTokenRevoke: (tokenId: string) => `/api/me/tokens/${enc(tokenId)}/revoke`,
 
   /* tasks & workbench */
-  tasks: () => '/api/tasks',
+  tasks: (scope?: TaskScope) => withQuery('/api/tasks', { ...scope }),
   taskCatalog: (params: TaskCatalogQuery = {}) =>
     withQuery('/api/tasks', {
       view: 'catalog',
+      topic: params.topic,
+      include_internal: params.include_internal,
+      include_archived: params.include_archived,
       page: params.page,
       limit: params.limit,
       q: params.q?.trim() || undefined,
@@ -230,6 +241,7 @@ export const paths = {
   /* admin console */
   adminOverview: () => '/api/admin/overview',
   adminModelTiers: () => '/api/admin/model-tiers',
+  adminModelTiersReload: () => '/api/admin/model-tiers/reload',
   adminModelTier: (modelId: string, version: string) => `/api/admin/model-tiers/${enc(modelId)}?version=${enc(version)}`,
   adminNode: (nodeId: string) => `/api/admin/nodes/${enc(nodeId)}`,
   adminNodeContributor: (nodeId: string) => `/api/admin/nodes/${enc(nodeId)}/contributor`,
@@ -279,14 +291,20 @@ export const reads = {
   githubSession: (api: Reader) => api.get<GithubSession>(paths.githubSession(), { omitAuth: true }),
   plannerStatus: (api: Reader, signal?: Signal) =>
     api.get<PlannerStatus>(paths.plannerStatus(), { signal, noCache: true }),
-  myFeedback: (api: Reader, signal?: Signal) =>
-    api.get<{ tickets: FeedbackTicket[] }>(paths.myFeedback(), { signal, noCache: true }),
+  myFeedback: (api: Reader, params: { limit: number; offset: number }, signal?: Signal) =>
+    api.get<{ tickets: FeedbackTicket[]; total?: number; limit?: number; offset?: number }>(
+      withQuery(paths.myFeedback(), params), { signal, noCache: true },
+    ),
+  myProfile: (api: Reader, signal?: Signal) =>
+    api.get<ContributorProfileSettings>(paths.meProfile(), optionalAccountRead(signal)),
+  contributorProfile: (api: Reader, memberId: string, signal?: Signal) =>
+    api.get<PublicContributorProfile>(paths.contributorProfile(memberId), { signal, noCache: true, localAuthError: true }),
   adminFeedback: (api: Reader, params: FeedbackQuery, signal?: Signal) =>
     api.get<AdminFeedbackPage>(paths.adminFeedback(params), { signal, noCache: true }),
 
   /* public & observability */
-  clusterLive: (api: Reader, publicView: boolean, signal?: Signal, view: LiveView = 'full') =>
-    api.get<LiveSnapshot>(paths.clusterLive(publicView, view), { signal }),
+  clusterLive: (api: Reader, publicView: boolean, signal?: Signal, view: LiveView = 'full', scope?: TaskScope) =>
+    api.get<LiveSnapshot>(paths.clusterLive(publicView, view, scope), { signal }),
   siteNotices: (api: Reader, signal?: Signal) => api.get<SiteNoticesResponse>(paths.siteNotices(), { signal }),
   agentNotices: (api: Reader, signal?: Signal) => api.get<AgentNoticesResponse>(paths.agentNotices(), { signal }),
   leaderboard: (api: Reader, signal?: Signal) => api.get<Leaderboard>(paths.leaderboard(), { signal }),
@@ -337,13 +355,23 @@ export const reads = {
     api.get<unknown>(paths.pendingDeliveries(id, after), options),
 
   /* tasks & workbench */
-  tasks: (api: Reader, signal?: Signal) => api.get<TaskListItem[]>(paths.tasks(), { signal }),
+  tasks: async (api: Reader, signal?: Signal, scope?: TaskScope) => {
+    const path = paths.tasks(scope);
+    try {
+      return await api.get<TaskListItem[]>(path, { signal });
+    } catch (error) {
+      // Older Hosts reject new catalogue flags. Never retry authorization or rate-limit errors.
+      if (path === paths.tasks() || !(error instanceof ApiError) || error.status !== 400 ||
+          !/\binvalid task catalog(?:ue)? query\b/i.test(error.message)) throw error;
+      return api.get<TaskListItem[]>(paths.tasks(), { signal });
+    }
+  },
   taskCatalog: (api: Reader, params: TaskCatalogQuery, signal?: Signal) =>
     api.get<TaskCatalogPage>(paths.taskCatalog(params), { signal }),
   taskSwitcher: (api: Reader, signal?: Signal) =>
-    api.get<TaskSwitcherChoice[]>(paths.taskSwitcher(), { signal }),
+    api.get<TaskSwitcherChoice[]>(paths.taskSwitcher(), { signal, noCache: true }),
   taskEditor: (api: Reader, taskId: string, signal?: Signal) =>
-    api.get<TaskDetail>(paths.taskEditor(taskId), { signal }),
+    api.get<EditorIndex>(paths.taskEditor(taskId), { signal, noCache: true }),
   task: (api: Reader, taskId: string, signal?: Signal) =>
     api.get<TaskDetail>(withQuery(paths.task(taskId), { include_proofs: 1 }), { signal }),
   taskNode: (api: Reader, taskId: string, nodeId: string, signal?: Signal) =>
@@ -387,6 +415,8 @@ export const reads = {
 let mcpRequestId = 0;
 
 export const commands = {
+  saveMyProfile: (api: PutWriter, body: ContributorProfileUpdateBody) =>
+    api.put<ContributorProfileSettings>(paths.meProfile(), body),
   applyPlanner: (api: Writer) => api.post<PlannerStatus>(paths.applyPlanner(), {}),
   submitFeedback: (api: Writer, body: FeedbackSubmission) =>
     api.post<unknown>(paths.myFeedback(), body),
@@ -441,6 +471,7 @@ export const commands = {
   saveAdminModelTier: (api: PutWriter, modelId: string, version: string, body: AdminModelTierBody) =>
     api.put<AdminModelTier>(paths.adminModelTier(modelId, version), body),
   deleteAdminModelTier: (api: DeleteWriter, modelId: string, version: string) => api.delete<void>(paths.adminModelTier(modelId, version)),
+  reloadAdminModelTiers: (api: Writer) => api.post<TierReloadSummary>(paths.adminModelTiersReload(), {}),
   correctContributor: (api: Writer, nodeId: string, body: ContributorCorrectionBody) =>
     api.post<ContributorCorrectionResult>(paths.adminNodeContributor(nodeId), body),
   revokeToken: (api: Writer, tokenId: string) => api.post<TokenRecord>(paths.adminTokenRevoke(tokenId), {}),

@@ -144,6 +144,35 @@ describe('admin model tier catalog contract', () => {
     assert.equal((await put(id, 'B', updated.version)).status, 409);
     assert.equal((await get('/api/models/tiers?model_id=web-contract-alias', null)).body.classification.tier, 'U');
   });
+
+  it('reloads model tier file overrides and exposes tier_reload summary in admin overview', async () => {
+    const overviewBefore = await get('/api/admin/overview');
+    assert.equal(overviewBefore.status, 200);
+    assert.equal(overviewBefore.body.config.tier_reload_supported, true);
+    assert.ok(overviewBefore.body.tier_reload);
+    const prevVersion = overviewBefore.body.tier_reload.version;
+
+    assert.equal(
+      (await fetch(`${base}${path}/reload`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer dev-prover', 'Content-Type': 'application/json' },
+        body: '{}',
+      })).status,
+      403,
+    );
+
+    const reloaded = await fetch(`${base}${path}/reload`, {
+      method: 'POST',
+      headers,
+      body: '{}',
+    });
+    assert.equal(reloaded.status, 200);
+    const nextSummary = await reloaded.json();
+    assert.equal(nextSummary.version, prevVersion + 1);
+    assert.equal(typeof nextSummary.digest, 'string');
+    assert.equal(typeof nextSummary.global_rule_count, 'number');
+    assert.equal(typeof nextSummary.member_rule_count, 'number');
+  });
 });
 
 describe('bootstrap & public reads', () => {
@@ -2070,7 +2099,7 @@ describe('v2 · v4 project writes (/api/v4/projects/{p}/...)', () => {
     schema_version: 1,
     bench_id: 'parity-725',
     version: '0.3.0',
-    display_name: 'Parity 725',
+    display_name: 'LAMPAS',
     work_kinds: { hypothesis_probe: { label: '假设探针' } },
     delivery_kinds: { probe_report: { capabilities: ['numerical_probe'] } },
   };

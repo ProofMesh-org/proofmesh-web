@@ -77,9 +77,51 @@ export interface ModelCatalog {
   classification?: { model_id: string; canonical_model?: string; tier: string; source?: string; matched_by?: string };
 }
 
-export interface AdminModelTier { version: string; model_id: string; tier: string; aliases: string[] }
-export interface AdminModelTiersResponse { models: AdminModelTier[] }
-export interface AdminModelTierBody { tier: string; aliases: string[] }
+export type ModelTierSource =
+  | 'catalog'
+  | 'routing_default'
+  | 'override'
+  | 'routing_override'
+  | 'pattern'
+  | 'reserved'
+  | 'unknown'
+  | (string & {});
+
+export interface AdminModelTier {
+  version: string;
+  model_id: string;
+  tier: string;
+  aliases: string[];
+  source?: ModelTierSource;
+}
+
+export interface AdminModelTierAuditEntry {
+  id?: number | string;
+  actor: string;
+  changed_at: string | number;
+  action: 'put' | 'delete' | (string & {});
+  model_id: string;
+  tier?: string | null;
+  aliases: string[];
+}
+
+export interface AdminModelTiersResponse {
+  models: AdminModelTier[];
+  audit?: AdminModelTierAuditEntry[];
+}
+
+export interface AdminModelTierBody {
+  tier: string;
+  aliases: string[];
+}
+
+export interface TierReloadSummary {
+  version: number;
+  digest: string;
+  global_rule_count: number;
+  member_rule_count: number;
+  member_count: number;
+}
 
 /** Deployment facts, from `GET /api/web/bootstrap` or derived by `resolveBootstrap()`. */
 export interface BootstrapResponse {
@@ -102,6 +144,8 @@ export interface BootstrapResponse {
   task_tree_pages?: boolean;
   /** Server-paged `/api/tasks?view=catalog` directory reads on `/workbench`. */
   task_catalog_pages?: boolean;
+  /** Server applies topic, internal and archived filters before counting and paging. */
+  task_catalog_scope?: boolean;
   /** True when `/api/cluster/live?omit=tasks_summary` embeds exact `outcomes.task_status_counts`. */
   live_task_status_counts?: boolean;
   /** Compact `/api/tasks/{id}/tree?view=editor` node selector index without Lean statements. */
@@ -116,7 +160,7 @@ export interface BootstrapResponse {
   model_catalog?: ModelCatalog | null;
 }
 
-export interface TaskCatalogQuery {
+export interface TaskCatalogQuery extends TaskScope {
   page?: number;
   limit?: number;
   q?: string;
@@ -286,7 +330,23 @@ export interface AgentVerifyingEntry {
   task_id?: string | null;
 }
 
+export interface MemberWork {
+  task_ref: string;
+  node_ref: string;
+  agent_ref: string | null;
+  /** Internal join key only. A claim does not identify subsequent submitters. */
+  claim_token_id: string | null;
+  phase: 'solving' | 'verifying' | 'verified';
+  quota_occupied: boolean;
+  expires_at: UnixSeconds | null;
+  last_activity_at: UnixSeconds | null;
+}
+
 export interface AgentsReport {
+  /** Current nodes and distinct nodes verified in the past hour. Absent on older Hosts. */
+  work?: MemberWork[];
+  /** Last observed MCP ping per PAT. No process or Agent identity is implied. */
+  pat_pings?: Record<string, UnixSeconds>;
   desired_count: number;
   max_instances: number;
   active_leases: number;
@@ -390,8 +450,21 @@ export interface Solvability {
   failure_history?: FailureHistory | null;
 }
 
+export interface TaskScope {
+  topic?: string;
+  include_internal?: boolean;
+  include_archived?: boolean;
+}
+
+export interface TaskCatalogueFields {
+  topic?: string;
+  is_internal?: boolean;
+  parent_task_id?: string | null;
+  catalogue_archived?: boolean;
+}
+
 /** `GET /api/tasks` row (also the shape of live `tasks_summary`, computed from nodes). */
-export interface TaskListItem {
+export interface TaskListItem extends TaskCatalogueFields {
   task_id: string;
   module_name: string;
   owner_planner: string | null;
@@ -612,6 +685,8 @@ export interface TaskDetail extends TaskListItem {
 export interface CreditMember {
   member: string;
   online?: boolean;
+  /** True only when the member has opted into a public contributor profile (#347). */
+  profile_public?: boolean;
   solve_score?: number;
   compute_score?: number;
   total_score: number;
@@ -864,6 +939,62 @@ export interface HistoricalMemberResponse {
   member_summary: HistoricalMemberSummary | null;
 }
 
+/** Public-safe contribution achievement item for contributor profiles (#347 / #348). */
+export interface ContributorProfileAchievement {
+  task_id: string;
+  node_id: string;
+  task_title?: string | null;
+  source?: PointSource | string | null;
+  score?: number | null;
+  completed_at?: UnixSeconds | null;
+}
+
+/** Editable member profile settings (`GET/PUT /api/me/profile`). */
+export interface ContributorProfileSettings {
+  member_id: string;
+  display_name?: string | null;
+  bio?: string | null;
+  public: boolean;
+  show_rank?: boolean;
+  show_trend?: boolean;
+  featured_nodes?: Array<{ task_id: string; node_id: string }>;
+  updated_at?: UnixSeconds | null;
+}
+
+export interface ContributorProfileUpdateBody {
+  display_name?: string | null;
+  bio?: string | null;
+  public: boolean;
+  show_rank?: boolean;
+  show_trend?: boolean;
+  featured_nodes?: Array<{ task_id: string; node_id: string }>;
+}
+
+/** Visitor-scoped contributor profile response (`GET /api/profiles/{member_id}`).
+ *  Server filters all fields by caller permission and never returns tokens,
+ *  devices, private tasks, or unauthorized rankings. */
+export interface PublicContributorProfile {
+  member_id: string;
+  github_login?: string | null;
+  display_name?: string | null;
+  bio?: string | null;
+  public: boolean;
+  roles?: string[];
+  online?: boolean;
+  updated_at?: UnixSeconds | null;
+  metrics?: {
+    total_score?: number | null;
+    completed_proofs?: number | null;
+    active_days?: number | null;
+    rank?: number | null;
+    share_pct?: number | null;
+    board_label?: string | null;
+  } | null;
+  daily?: Array<{ day: string; score: number }>;
+  featured?: ContributorProfileAchievement[];
+  recent_achievements?: ContributorProfileAchievement[];
+}
+
 /** `GET /api/leaderboard` */
 export interface Leaderboard {
   scoring_source?: string;
@@ -949,6 +1080,8 @@ export interface AdminConfig {
   metacognition?: boolean;
   reload_supported?: boolean;
   reload_status?: 'applied' | 'pending' | 'rejected' | 'unsupported' | string;
+  tier_reload_supported?: boolean;
+  tier_reload_status?: 'ready' | 'unconfigured' | string;
   persistent?: boolean;
   goldbach_focus: GoldbachFocusState;
   controls: SettingControl[];
@@ -1192,6 +1325,7 @@ export interface ContributorCorrectionResult extends NodeAttribution {
 /** `GET /api/admin/overview` */
 export interface AdminOverview {
   config: AdminConfig;
+  tier_reload?: TierReloadSummary | null;
   live: {
     runtime: LiveRuntime;
     online: AdminLiveOnline;

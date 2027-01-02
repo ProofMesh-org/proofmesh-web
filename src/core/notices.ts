@@ -1,36 +1,22 @@
-/* Site notices (`GET /api/site-notices`).
- *
- * The notice feed is identity-dependent (anonymous visitors only receive public
- * notices), so the request identity follows the credential scope: an identity
- * flip revalidates with the new scope instead of keeping the previous scope's
- * notices. Any failure degrades to "no notices" — the bar is optional chrome.
- *
- * The bar shows every notice as a single-line row, so the full text lives on
- * the `/notices/:noticeId` detail page; both read this same feed.
- */
-
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { POLL_INTERVAL_MS } from '@/api/config';
-import { reads } from '@/api/endpoints';
+/* Site notices have one owner in the app shell. Queries mounted independently
+ * (e.g. an embedded admin panel) still work without a shell provider. */
+import { createContext, createElement, useContext, useMemo, type ReactNode } from 'react';
+import { apiBase, POLL_INTERVAL_MS } from '@/api/config';
+import { paths } from '@/api/endpoints';
 import type { SiteNotice, SiteNoticesResponse } from '@/api/types';
-import { useQuery } from './hooks';
-import { useSessionAccess } from './session';
+import { basePath } from './base';
+import { useQuery, type QueryResult } from './hooks';
+import { attachLocalNoticeIds, noticeKey } from './noticeIds';
+import { NoticeReaderContext, useNoticeReader, type NoticeReadState } from './noticeState';
+import { useSession } from './session';
+
+export { noticeDetailId, noticeKey, noticePath, sanitizeLegacyNoticeLocation, stableNoticeId } from './noticeIds';
+export {
+  READ_NOTICES_STORAGE_KEY, DISMISSED_NOTICES_STORAGE_KEY, readNoticeState, useNoticeState, type NoticeReadState,
+} from './noticeState';
 
 export type NoticeLevel = 'info' | 'warning' | 'critical';
-
-export const READ_NOTICES_STORAGE_KEY = 'proofmesh_read_notices_v1';
-export const DISMISSED_NOTICES_STORAGE_KEY = 'proofmesh_dismissed_notices_v2';
-const LEGACY_DISMISSED_STORAGE_KEY = 'proofmesh_dismissed_notices';
-const NOTICE_STATE_EVENT = 'proofmesh:notice-state-change';
 const NOTICE_LEVEL_WEIGHT: Record<NoticeLevel, number> = { critical: 3, warning: 2, info: 1 };
-
-export interface NoticeReadState {
-  read: string[];
-  dismissed: string[];
-}
-
-const memoryRead = new Set<string>();
-const memoryDismissed = new Set<string>();
 
 /** Short level label shared by the bar pill and the detail page. */
 export const NOTICE_LEVEL_LABEL: Record<NoticeLevel, string> = {
@@ -41,7 +27,7 @@ export const NOTICE_LEVEL_LABEL: Record<NoticeLevel, string> = {
 
 /** Bucket a notice level; legacy spellings and unknown values fall back to `info`. */
 export function noticeLevel(level: string | undefined): NoticeLevel {
-  switch ((level ?? '').toLowerCase()) {
+  switch (typeof level === 'string' ? level.toLowerCase() : '') {
     case 'warning':
     case 'warn':
       return 'warning';
@@ -52,106 +38,6 @@ export function noticeLevel(level: string | undefined): NoticeLevel {
     default:
       return 'info';
   }
-}
-
-/** Session dismissal key: the id when the feed carries one, the body otherwise. */
-export function noticeKey(notice: { id?: number | string; body: string }): string {
-  return notice.id !== undefined ? `id:${notice.id}` : `body:${notice.body}`;
-}
-
-/** Route parameter for `/notices/:noticeId`; numeric ids stay readable. */
-export function noticeDetailId(notice: { id?: number | string; body: string }): string {
-  return notice.id !== undefined ? String(notice.id) : `body-${notice.body}`;
-}
-
-export function noticePath(notice: { id?: number | string; body: string }): string {
-  return `/notices/${encodeURIComponent(noticeDetailId(notice))}`;
-}
-
-function readStoredKeys(kind: 'read' | 'dismissed'): string[] {
-  const memory = kind === 'read' ? memoryRead : memoryDismissed;
-  try {
-    const key = kind === 'read' ? READ_NOTICES_STORAGE_KEY : DISMISSED_NOTICES_STORAGE_KEY;
-    const parsed: unknown = JSON.parse(window.localStorage.getItem(key) ?? '[]');
-    const stored = Array.isArray(parsed)
-      ? parsed.filter((value): value is string => typeof value === 'string')
-      : [];
-    // Reads succeed even when `setItem` throws (quota exceeded / private mode),
-    // so always merge the in-memory fallback set to keep dismissals effective.
-    return [...new Set([...stored, ...memory])];
-  } catch {
-    return [...memory];
-  }
-}
-
-function readLegacyDismissed(): string[] {
-  try {
-    const parsed: unknown = JSON.parse(window.sessionStorage.getItem(LEGACY_DISMISSED_STORAGE_KEY) ?? '[]');
-    return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-/** Read/dismissed ids live in localStorage, so a refresh or a new tab keeps
- *  the same unread count. Closing a notice also counts as handling it. */
-export function readNoticeState(): NoticeReadState {
-  return {
-    read: readStoredKeys('read'),
-    dismissed: [...new Set([...readStoredKeys('dismissed'), ...readLegacyDismissed()])],
-  };
-}
-
-function persistKey(kind: 'read' | 'dismissed', key: string) {
-  const memory = kind === 'read' ? memoryRead : memoryDismissed;
-  const storageKey = kind === 'read' ? READ_NOTICES_STORAGE_KEY : DISMISSED_NOTICES_STORAGE_KEY;
-  const next = [...new Set([...readStoredKeys(kind), key])];
-  try {
-    window.localStorage.setItem(storageKey, JSON.stringify(next));
-    memory.delete(key);
-  } catch {
-    /* Storage disabled: the in-memory set still carries this visit. */
-    memory.add(key);
-  }
-}
-
-function notifyNoticeStateChanged() {
-  window.dispatchEvent(new Event(NOTICE_STATE_EVENT));
-}
-
-/** Shared persisted read state. Same-tab updates use a custom event; other
- *  tabs arrive through the browser `storage` event. */
-export function useNoticeState(): NoticeReadState & {
-  markRead: (notice: { id?: number | string; body: string }) => void;
-  dismiss: (notice: { id?: number | string; body: string }) => void;
-} {
-  const [state, setState] = useState<NoticeReadState>(readNoticeState);
-
-  useEffect(() => {
-    const sync = () => setState(readNoticeState());
-    window.addEventListener('storage', sync);
-    window.addEventListener(NOTICE_STATE_EVENT, sync);
-    return () => {
-      window.removeEventListener('storage', sync);
-      window.removeEventListener(NOTICE_STATE_EVENT, sync);
-    };
-  }, []);
-
-  const markRead = useCallback((notice: { id?: number | string; body: string }) => {
-    persistKey('read', noticeKey(notice));
-    notifyNoticeStateChanged();
-    setState(readNoticeState());
-  }, []);
-
-  const dismiss = useCallback((notice: { id?: number | string; body: string }) => {
-    const key = noticeKey(notice);
-    persistKey('read', key);
-    persistKey('dismissed', key);
-    notifyNoticeStateChanged();
-    setState(readNoticeState());
-  }, []);
-
-  return useMemo(() => ({ ...state, markRead, dismiss }), [state, markRead, dismiss]);
 }
 
 const seenNoticeKeysCache = new WeakMap<NoticeReadState, ReadonlySet<string>>();
@@ -196,20 +82,82 @@ export function sortNoticesByTime<T extends { id?: number | string; created_at?:
   });
 }
 
-/** Feed state for the bar and the detail page (same query key → one request). */
-export function useSiteNoticesFeed() {
-  const { client, connected, authEpoch } = useSessionAccess();
-  const query = useQuery<SiteNoticesResponse>({
-    key: `site-notices:${connected ? 'auth' : 'anon'}:${authEpoch}`,
+type NoticesQuery = QueryResult<SiteNoticesResponse> & { scope: string | null };
+const FeedContext = createContext<NoticesQuery | null>(null);
+
+function useNoticeScope() {
+  const session = useSession();
+  const { bootstrapReady, bootstrap, authEpoch, connected, rolesReady, roles, memberId, hostCredential } = session;
+  const named = typeof memberId === 'string' && Boolean(memberId.trim());
+  const ready = bootstrapReady && (!connected || (rolesReady && (named || hostCredential)));
+  const reader = ready ? JSON.stringify([
+    apiBase(), basePath(), connected, memberId, [...new Set(roles)].sort(), session.isAdmin,
+    hostCredential ? authEpoch : null,
+  ]) : null;
+  const scope = reader && JSON.stringify(['site-notices', reader, authEpoch, bootstrap.github_bound, Boolean(session.token)]);
+  return { session, reader, scope };
+}
+
+function useOwnedNotices({ session, scope }: ReturnType<typeof useNoticeScope>, enabled: boolean): NoticesQuery {
+  const { client, healthError, refreshHealth } = session;
+  const query: QueryResult<SiteNoticesResponse> = useQuery<SiteNoticesResponse>({
+    key: enabled ? scope : null,
     interval: POLL_INTERVAL_MS * 4,
-    fetcher: (signal) => reads.siteNotices(client, signal),
+    clearOnAccessError: true,
+    fetcher: async (signal) => {
+      // React StrictMode may tear down a just-mounted subscription immediately.
+      await Promise.resolve();
+      signal.throwIfAborted();
+      // A path-only ETag cannot distinguish two roles of the same member.
+      const data = await client.get<SiteNoticesResponse>(paths.siteNotices(), { signal, noCache: true });
+      if (Array.isArray(data?.notices) && !signal.aborted) {
+        // Respect an explicit private flag even if a proxy handed a guest an
+        // incorrect response. Older Hosts may omit this field on public rows.
+        const notices = session.connected ? data.notices : data.notices.filter(item => item?.public !== false);
+        await attachLocalNoticeIds(notices, query.data?.notices, signal);
+        return { ...data, notices };
+      }
+      return data;
+    },
   });
-  const notices = query.data?.notices;
+  if (!enabled) return { ...query, scope: null };
+  if (!scope) {
+    const error = healthError ?? (session.bootstrapReady && session.rolesReady
+      ? new Error('未能确认当前身份，请重新核实身份。') : null);
+    return { ...query, scope, loading: !error, error, refresh: refreshHealth };
+  }
+  return { ...query, scope, loading: query.loading || (!query.error && !query.updatedAt && !query.data) };
+}
+
+/** The layout owns a single timer and in-flight read until the last shell
+ * subscriber leaves. Switching between child routes cannot abort the feed. */
+export function SiteNoticesProvider({ children }: { children: ReactNode }) {
+  const identity = useNoticeScope();
+  const query = useOwnedNotices(identity, true);
+  const reader = useNoticeReader(identity.reader, !identity.session.connected, Boolean(identity.session.memberId));
+  return createElement(NoticeReaderContext.Provider, { value: reader },
+    createElement(FeedContext.Provider, { value: query }, children));
+}
+
+export function useSiteNoticesQuery(enabled = true): NoticesQuery {
+  const shared = useContext(FeedContext);
+  const identity = useNoticeScope();
+  const own = useOwnedNotices(identity, enabled && !shared);
+  return enabled && shared && shared.scope === identity.scope ? shared : own;
+}
+
+export function useSiteNoticesFeed() {
+  const query = useSiteNoticesQuery();
+  const reader = useContext(NoticeReaderContext);
+  const notices = reader === null ? undefined : query.data?.notices;
   const list = useMemo(
     () => (Array.isArray(notices) ? notices.filter((notice) => typeof notice?.body === 'string' && notice.body.trim()) : []),
     [notices],
   );
-  return { notices: list, loading: query.loading, error: query.error, refresh: query.refresh };
+  return {
+    notices: list, loading: query.loading || (!query.error && reader === null),
+    error: query.error, refresh: query.refresh, hasCursor: Boolean(query.data?.next_cursor),
+  };
 }
 
 export function useSiteNotices(): SiteNotice[] {

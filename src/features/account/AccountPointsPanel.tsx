@@ -1,13 +1,14 @@
 import { Link } from 'react-router-dom';
 import { useMemo } from 'react';
 import { ApiError, errorMessage, type ApiClient } from '@/api/client';
-import type { GithubAccount, WorkNodeRef } from '@/api/types';
+import type { GithubAccount, Leaderboard, WorkNodeRef } from '@/api/types';
 import { Badge } from '@/components/ui';
 import { formatInteger, formatPercent } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { formatScore, formatTimestamp, isFiniteNumber } from './format';
 import {
-  contributionBreakdown, createPointsReader, findRankedMember, leaseProgress, pointsTimeline, type Contribution, type PointsSnapshot,
+  contributionBreakdown, createPointsReader, findRankedMember, leaseProgress, pointsAccessDenied, pointsTimeline,
+  type Contribution, type PointsSnapshot,
 } from './points';
 import './AccountPointsPanel.css';
 
@@ -34,13 +35,15 @@ export function AccountPointsPanel({ memberId, client, capabilities, credits, so
     interval: pollIntervalMs,
     clearDataOnUnauthorized: true,
   });
-  const denied = query.error instanceof ApiError && query.error.unauthorized;
+  const denied = memberId && pointsAccessDenied(client, memberId);
+  const rateLimit = query.error instanceof ApiError && query.error.rateLimited ? query.error : null;
   return (
     <section className="card account-points" aria-label="个人积分">
       <header className="account-points-header">
         <h2>个人积分</h2>
         {memberId && <Link to="/monitor?tab=leaderboard">查看全站排行榜</Link>}
       </header>
+      {rateLimit && <p role="status">{pointsRateLimitMessage(rateLimit)}</p>}
       {!memberId ? <p>绑定具名成员身份后即可查看个人积分。</p>
         : denied ? <p role="status">当前会话无法读取个人积分。请检查成员凭据。</p>
         : <PointsContent
@@ -68,43 +71,45 @@ function PointsContent({
   const member = ranked?.member;
   const internal = credits?.internal;
   const mainSite = credits?.main_site;
-  const isPointsSeason = boardData?.historical_available === true;
-  const historicalSummary = isPointsSeason
-    ? isFiniteNumber(internal?.score)
-      ? {
-          total_score: internal!.score,
-          rank: internal?.rank,
-          verified_leaves: undefined as number | undefined,
-        }
-      : data?.historicalMember
-        ? {
-            total_score: data.historicalMember.total_score,
-            rank: data.historicalMember.rank,
-            verified_leaves: data.historicalMember.verified_leaves,
-          }
-        : null
-    : null;
-  const hasHistoricalRecord =
-    historicalSummary !== null && isFiniteNumber(historicalSummary.total_score) && historicalSummary.total_score > 0;
+  // Older Hosts inline the historical board. Never fetch the full history or
+  // let that legacy field override a modern Host's explicit capability flag.
+  const legacyHistory = boardData && boardData.historical_available === undefined
+    ? (boardData as Leaderboard & { historical_leaderboard?: Leaderboard }).historical_leaderboard
+    : undefined;
+  const historicalRanked = findRankedMember(legacyHistory, memberId);
+  const displayMember = member ?? historicalRanked?.member;
+  const isPointsSeason = boardData?.historical_available === true || Boolean(legacyHistory);
+  const historicalSummary = !isPointsSeason ? null
+    : internal && isFiniteNumber(internal.score)
+      ? { total_score: internal.score, rank: internal.rank, verified_leaves: undefined }
+      : historicalRanked
+        ? { ...historicalRanked.member, rank: historicalRanked.rank }
+        : data?.historicalMember ?? null;
+  const hasHistoricalRecord = historicalSummary !== null && isFiniteNumber(historicalSummary.total_score);
   const legacyFallback = boardError instanceof ApiError && boardError.status === 404;
   const score = boardData ? (member ? member.total_score : 0) : legacyFallback ? internal?.score : undefined;
   const share = boardData ? member?.share_pct : legacyFallback ? internal?.share_pct : undefined;
   const rank = boardData ? ranked?.rank : legacyFallback ? internal?.rank : undefined;
-  const breakdown = contributionBreakdown(member, detailData);
   const trend = pointsTimeline(detailData, solved);
+  const recentTitle = trend.chronological ? '最近贡献' : '贡献记录（节选）';
+  // The current points adapter supplies compatibility zeroes, not measurements.
+  const activitySource = member ? boardData?.scoring_source : legacyHistory?.scoring_source;
+  const placeholderActivity = activitySource === 'proofmesh-points'
+    && displayMember?.active_minutes === 0 && displayMember.self_reported_tokens === 0
+    && displayMember.assisted_handoffs === 0;
+  const breakdown = contributionBreakdown(displayMember, detailData, !placeholderActivity);
   const quota = leaseProgress(detailData);
   const rateLimit = error instanceof ApiError && error.rateLimited ? error : null;
   const zero = score === 0;
   return (
     <>
-      {rateLimit && <p role="status">{pointsRateLimitMessage(rateLimit)}</p>}
       {boardError && !legacyFallback && !rateLimit ? <p role="status">暂时无法读取积分榜，请稍后再试。</p> : null}
       {!data && !error && <p role="status">正在读取积分榜…</p>}
       <dl className="account-points-totals" aria-label="积分来源">
         <div>
           <dt>内部贡献分</dt>
           <dd className="account-points-score">
-            {isFiniteNumber(score) ? formatScore(score) : '—'}
+            {formatScore(score)}
           </dd>
           {isPointsSeason && <dd className="hint">S1 动态奖池赛季</dd>}
         </div>
@@ -150,11 +155,17 @@ function PointsContent({
         <div className="account-points-grid">
           <section aria-label="贡献来源">
             <h3>{isPointsSeason ? '本赛季贡献来源' : '贡献来源'}</h3>
-            <ContributionChart parts={breakdown.parts} unit={breakdown.unit} />
+            {!member && historicalRanked && (breakdown.unit === '次' || breakdown.counts) && (
+              <p className="hint">本赛季暂无个人记录，以下分项来自历史榜。</p>
+            )}
+            {breakdown.parts.length ? <ContributionChart parts={breakdown.parts} unit={breakdown.unit} />
+              : <p className="hint">当前积分榜尚未提供个人贡献分项。</p>}
             {breakdown.counts && <ContributionChart parts={breakdown.counts} unit="次" />}
-            {member && (
+            {placeholderActivity ? (
+              <p className="hint">当前积分榜尚未提供协助交接次数、活跃时长和自报 Token 的实测数据。</p>
+            ) : displayMember && (
               <p className="hint">
-                活跃 {formatInteger(member.active_minutes)} 分钟 · 自报 Token {formatInteger(member.self_reported_tokens)}
+                活跃 {formatInteger(displayMember.active_minutes)} 分钟 · 自报 Token {formatInteger(displayMember.self_reported_tokens)}
               </p>
             )}
           </section>
@@ -165,8 +176,11 @@ function PointsContent({
           </section>
         </div>
       )}
-      <section aria-label="最近贡献">
-        <h3>最近贡献</h3>
+      <section aria-label={recentTitle}>
+        <h3>{recentTitle}</h3>
+        {trend.recent.length > 0 && !trend.chronological && (
+          <p className="hint">部分记录缺少时间，无法确定先后顺序。这里只展示接口返回的部分记录。</p>
+        )}
         {trend.recent.length > 0 ? (
           <ul className="account-points-events">
             {trend.recent.map((entry, index) => (
@@ -180,7 +194,7 @@ function PointsContent({
               </li>
             ))}
           </ul>
-        ) : <p className="hint">暂无最近贡献明细。</p>}
+        ) : <p className="hint">暂无贡献明细。</p>}
       </section>
       {quota && (
         <section aria-label="并发租约积分权益">

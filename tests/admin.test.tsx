@@ -711,6 +711,7 @@ describe('Tab 2: Member tokens (web#78, invites retired in v4)', () => {
     expect(within(tokensRegion).getByText('参与者 ID draft-test-02')).toBeVisible();
     const eliRow = within(tokensRegion).getByText('eli').closest('tr')!;
     fireEvent.click(within(eliRow).getByRole('button', { name: '设为可信算力' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认设为可信' }));
     await waitFor(() => {
       const trustCall = calls.find((c) => c.path === '/api/admin/tokens/tok_dyn2/trust');
       expect(trustCall?.body).toEqual({ trusted: true });
@@ -899,6 +900,7 @@ describe('Tab 3: Notices & settings (409 conflict, contract-only payloads)', () 
     /* Publish notice */
     fireEvent.change(screen.getByLabelText('公告正文'), { target: { value: '新版验证节点已上线' } });
     fireEvent.click(screen.getByRole('button', { name: '发布公告' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认发布' }));
     await waitFor(() => {
       const pub = calls.find((c) => c.method === 'POST' && c.path === '/api/admin/notices');
       expect(pub?.body).toMatchObject({ audience: 'human', level: 'info', action: 'inform', body: '新版验证节点已上线' });
@@ -926,6 +928,7 @@ describe('Tab 3: Notices & settings (409 conflict, contract-only payloads)', () 
     expect(screen.getByLabelText('公告正文')).toHaveValue('未发布的通知');
     expect(toggle).not.toBeChecked();
     fireEvent.click(within(settingCard).getByRole('button', { name: '保存设置' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
 
     await waitFor(() => {
       const req = calls.find(
@@ -942,6 +945,7 @@ describe('Tab 3: Notices & settings (409 conflict, contract-only payloads)', () 
 
     fireEvent.click(within(settingCard).getByRole('switch'));
     fireEvent.click(within(settingCard).getByRole('button', { name: '保存设置' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
     await waitFor(() => {
       const retryReq = calls
         .filter((c) => c.method === 'POST' && c.path === '/api/admin/settings')
@@ -1016,6 +1020,7 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
     expect(card.getByRole('alert')).toHaveTextContent(/编辑时.*v0.*开启.*当前.*v2.*开启.*草稿.*关闭/);
     expect(writes()).toEqual([]);
     fireEvent.click(card.getByRole('button', { name: '保存设置' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
     expect(await card.findByText(/409 冲突/)).toBeVisible();
     expect(writes()).toEqual([{ key, expected: 0, value: false }]);
     fireEvent.click(card.getByRole('button', { name: '重新应用草稿' }));
@@ -1023,6 +1028,7 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
     expect(toggle).not.toBeChecked();
     expect(writes()).toHaveLength(1);
     fireEvent.click(card.getByRole('button', { name: '保存设置' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
     expect(await card.findByText('v3')).toBeVisible();
     expect(writes()[1]).toEqual({ key, expected: 2, value: false });
   });
@@ -1073,6 +1079,7 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
     fireEvent.click(toggle);
     failRead = true;
     fireEvent.click(card.getByRole('button', { name: '保存设置' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
     expect(await screen.findByText(/读取运行时设置失败/)).toBeVisible();
     expect(toggle).not.toBeChecked();
     expect(card.queryByRole('button', { name: '重新应用草稿' })).toBeNull();
@@ -1085,6 +1092,7 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
     expect(await card.findByText('v4')).toBeVisible();
     expect(card.getByRole('alert')).toHaveTextContent(/编辑时.*v2.*当前.*v4/);
     fireEvent.click(card.getByRole('button', { name: '保存设置' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认保存设置' }));
     expect(await card.findByText(/409 冲突/)).toBeVisible();
     expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([
       { key, expected: 0, value: false },
@@ -1388,6 +1396,7 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
     /* While B is still pending, A must already be gone (not just after settle). */
     expect(screen.queryByText('身份A公告')).toBeNull();
     expect(screen.queryByText('身份B公告')).toBeNull();
+    await waitFor(() => expect(resolveB).toBeDefined());
     await act(async () => {
       resolveB?.(
         new Response(
@@ -1563,6 +1572,7 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
     expect(await screen.findByText('同身份公告')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('公告正文'), { target: { value: '触发同一身份刷新' } });
     fireEvent.click(screen.getByRole('button', { name: '发布公告' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认发布' }));
     expect(await screen.findByText(/显示上次成功加载的站点公告（可能不是最新）/)).toBeInTheDocument();
     expect(screen.getByText('同身份公告')).toBeInTheDocument();
     expect(screen.queryByText(/仅显示管理员概览/)).toBeNull();
@@ -1583,6 +1593,7 @@ describe('Tab 3 hardening: settings shapes & notices resilience', () => {
     expect(await screen.findByText('同身份公告')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('公告正文'), { target: { value: '触发格式异常' } });
     fireEvent.click(screen.getByRole('button', { name: '发布公告' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认发布' }));
     expect(await screen.findByText(/站点公告响应格式异常，显示上次成功加载的站点公告/)).toBeInTheDocument();
     expect(screen.getByText('同身份公告')).toBeInTheDocument();
   });
@@ -3078,5 +3089,243 @@ describe('Model directory management', () => {
     fireEvent.click(screen.getByRole('button', { name: '删除' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认删除' }));
     expect(await screen.findByText('模型目录为空。')).toBeInTheDocument();
+  });
+
+  it('renders source badges, override-only filter, and audit history when provided by Host', async () => {
+    const models = [
+      { version: 'v1', model_id: 'gpt-6.2-astra', tier: 'S', aliases: [], source: 'catalog' },
+      { version: 'v2', model_id: 'custom-model', tier: 'A', aliases: ['custom-a'], source: 'override' },
+      { version: 'v3', model_id: 'chatgpt-dot', tier: 'S', aliases: [], source: 'routing_default' },
+    ];
+    const audit = [
+      {
+        id: 11,
+        actor: 'alice',
+        changed_at: '2026-12-31T10:15:00Z',
+        action: 'put',
+        model_id: 'custom-model',
+        tier: 'A',
+        aliases: ['custom-a'],
+      },
+      {
+        id: 10,
+        actor: 'bob',
+        changed_at: NOW - 600,
+        action: 'delete',
+        model_id: 'retired-model',
+        tier: null,
+        aliases: [],
+      },
+    ];
+    mockHost(routes({ 'GET /api/admin/model-tiers': { body: { models, audit } } }));
+    renderAdmin('/admin?tab=models');
+
+    expect(await screen.findByText('gpt-6.2-astra')).toBeInTheDocument();
+    expect(screen.getByText('评测基准')).toBeInTheDocument();
+    expect(screen.getByText('人工覆盖')).toBeInTheDocument();
+    expect(screen.getByText('路由默认')).toBeInTheDocument();
+
+    const [catalogTable, auditTable] = screen.getAllByRole('table');
+    const overrideCheckbox = screen.getByLabelText('仅看人工覆盖 (override)');
+    fireEvent.click(overrideCheckbox);
+    expect(within(catalogTable).getByText('custom-model')).toBeInTheDocument();
+    expect(within(catalogTable).queryByText('gpt-6.2-astra')).toBeNull();
+    expect(within(catalogTable).queryByText('chatgpt-dot')).toBeNull();
+
+    fireEvent.click(overrideCheckbox);
+    expect(within(catalogTable).getByText('gpt-6.2-astra')).toBeInTheDocument();
+
+    expect(screen.getByText('最近变更审计')).toBeInTheDocument();
+    expect(screen.getByText('2 条')).toBeInTheDocument();
+    expect(within(auditTable).getByText('retired-model')).toBeInTheDocument();
+    expect(within(auditTable).getByText('alice')).toBeInTheDocument();
+  });
+
+  it('omits source column and audit section cleanly when Host does not expose them', async () => {
+    mockHost(routes());
+    renderAdmin('/admin?tab=models');
+    expect(await screen.findByText('example-model')).toBeInTheDocument();
+    expect(screen.queryByLabelText('仅看人工覆盖 (override)')).toBeNull();
+    expect(screen.queryByText('最近变更审计')).toBeNull();
+  });
+
+  it('displays tier_reload metadata, override priority notice, and updates summary across reload and Host cutover v4->v1', async () => {
+    const sent = vi.fn();
+    vi.stubGlobal('BroadcastChannel', class {
+      postMessage(value: string) { sent(value); }
+      close() {}
+    });
+    let currentTierReload = {
+      version: 3,
+      digest: 'abcdef1234567890',
+      global_rule_count: 2,
+      member_rule_count: 1,
+      member_count: 1,
+    };
+    const buildOverview = () => sampleOverview({
+      config: {
+        ...sampleOverview().config,
+        tier_reload_supported: true,
+        tier_reload_status: 'ready',
+      },
+      tier_reload: { ...currentTierReload },
+    });
+    const { calls } = mockHost(routes({
+      'GET /api/admin/overview': () => ({ body: buildOverview() }),
+      'POST /api/admin/model-tiers/reload': () => {
+        currentTierReload = {
+          version: 4,
+          digest: '9988776655443322',
+          global_rule_count: 3,
+          member_rule_count: 2,
+          member_count: 2,
+        };
+        return { body: { ...currentTierReload } };
+      },
+    }));
+    renderAdmin('/admin?tab=models');
+
+    expect(await screen.findByText('v3')).toBeInTheDocument();
+    expect(screen.getByText('abcdef123456')).toBeInTheDocument();
+    expect(screen.getByText(/生效中的覆盖规则：成员精确规则 1 条（1 名成员） · 全局覆盖规则 2 条/)).toBeInTheDocument();
+    expect(screen.getByText(/成员精确 > 全局精确 > 全局通配符 > 基础目录 > U/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '按身份试查' })).toHaveAttribute('href', '/monitor?tab=models');
+
+    fireEvent.click(screen.getByRole('button', { name: '重载文件覆盖层' }));
+    expect(await screen.findByText('v4')).toBeInTheDocument();
+    expect(screen.getByText('998877665544')).toBeInTheDocument();
+    expect(calls.some((call) => call.method === 'POST' && call.path === '/api/admin/model-tiers/reload')).toBe(true);
+    expect(sent).toHaveBeenCalledWith('refresh');
+
+    // Simulate blue/green cutover or Host restart where per-process version resets from v4 to v1
+    // with a different digest and rule counts; subsequent successful overview must win.
+    currentTierReload = {
+      version: 1,
+      digest: '0011223344556677',
+      global_rule_count: 0,
+      member_rule_count: 0,
+      member_count: 0,
+    };
+    const modelsSection = screen.getByRole('region', { name: '模型目录管理' });
+    fireEvent.click(within(modelsSection).getByRole('button', { name: '刷新' }));
+    expect(await screen.findByText('v1')).toBeInTheDocument();
+    expect(screen.getByText('001122334455')).toBeInTheDocument();
+    expect(screen.queryByText('v4')).toBeNull();
+    expect(screen.queryByText(/生效中的覆盖规则/)).toBeNull();
+  });
+
+  it('replaces a cached POST reload summary when subsequent overview arrives with lower version or new digest without manual refresh', async () => {
+    let overviewStep = 0;
+    const overviewSnapshots = [
+      { version: 3, digest: 'aaaa111122223333', global_rule_count: 1, member_rule_count: 0, member_count: 0 },
+      // Immediately after POST returns v4, overview comes back from a new Host slot at v1
+      { version: 1, digest: 'bbbb444455556666', global_rule_count: 0, member_rule_count: 1, member_count: 1 },
+      // Same version v1 but digest changed
+      { version: 1, digest: 'cccc777788889999', global_rule_count: 2, member_rule_count: 1, member_count: 1 },
+    ];
+    mockHost(routes({
+      'GET /api/admin/overview': () => {
+        const snap = overviewSnapshots[Math.min(overviewStep, overviewSnapshots.length - 1)];
+        overviewStep += 1;
+        return {
+          body: sampleOverview({
+            config: { ...sampleOverview().config, tier_reload_supported: true, tier_reload_status: 'ready' },
+            tier_reload: snap,
+          }),
+        };
+      },
+      'POST /api/admin/model-tiers/reload': {
+        body: { version: 4, digest: '9999000011112222', global_rule_count: 4, member_rule_count: 0, member_count: 0 },
+      },
+    }));
+    renderAdmin('/admin?tab=models');
+    expect(await screen.findByText('v3')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '重载文件覆盖层' }));
+    expect(await screen.findByText('v1')).toBeInTheDocument();
+    expect(screen.getByText('bbbb44445555')).toBeInTheDocument();
+    expect(screen.queryByText('v4')).toBeNull();
+
+    const modelsSection = screen.getByRole('region', { name: '模型目录管理' });
+    fireEvent.click(within(modelsSection).getByRole('button', { name: '刷新' }));
+    expect(await screen.findByText('cccc77778888')).toBeInTheDocument();
+  });
+
+  it('matches only exact cutover 503, blocks writes including DELETE while read-only, and distinguishes generic 503', async () => {
+    const overviewWithReload = sampleOverview({
+      config: {
+        ...sampleOverview().config,
+        tier_reload_supported: true,
+        tier_reload_status: 'ready',
+      },
+      tier_reload: {
+        version: 2,
+        digest: '1122334455667788',
+        global_rule_count: 0,
+        member_rule_count: 0,
+        member_count: 0,
+      },
+    });
+    let putStatus = 'generic-503';
+    const { calls } = mockHost(routes({
+      'GET /api/admin/overview': { body: overviewWithReload },
+      'PUT /api/admin/model-tiers/example-model?version=v1': () => (
+        putStatus === 'generic-503'
+          ? { status: 503, body: { error: 'service_unavailable' } }
+          : { status: 503, body: { error: 'model catalog writes paused during host cutover' } }
+      ),
+      'DELETE /api/admin/model-tiers/example-model?version=v1': {
+        status: 503,
+        body: { error: 'model catalog writes paused during host cutover' },
+      },
+      'POST /api/admin/model-tiers/reload': {
+        status: 503,
+        body: { error: 'model catalog writes paused during host cutover' },
+      },
+    }));
+    renderAdmin('/admin?tab=models');
+
+    // 1. Generic 503 must NOT show cutover banner and must keep write controls enabled.
+    fireEvent.click(await screen.findByRole('button', { name: '编辑' }));
+    const aliases = screen.getByLabelText('别名（逗号或换行分隔）');
+    fireEvent.change(aliases, { target: { value: 'draft-during-cutover' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    expect(await screen.findByText('service_unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('Host 正在发版切流，模型目录暂时只读')).toBeNull();
+    expect(screen.getByRole('button', { name: '保存修改' })).toBeEnabled();
+    expect(aliases).toHaveValue('draft-during-cutover');
+
+    // 2. Exact cutover 503 on PUT preserves draft and disables Save/Edit/Delete/Reload.
+    putStatus = 'cutover-503';
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    expect(await screen.findByText('Host 正在发版切流，模型目录暂时只读')).toBeInTheDocument();
+    expect(aliases).toHaveValue('draft-during-cutover');
+    expect(screen.getByRole('button', { name: '保存修改' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '编辑' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '删除' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '重载文件覆盖层' })).toBeDisabled();
+
+    // 3. Refresh clears read-only pause while keeping draft intact.
+    fireEvent.click(screen.getByRole('button', { name: '刷新重试' }));
+    await waitFor(() => expect(screen.queryByText('Host 正在发版切流，模型目录暂时只读')).toBeNull());
+    expect(aliases).toHaveValue('draft-during-cutover');
+    expect(screen.getByRole('button', { name: '删除' })).toBeEnabled();
+
+    // 4. Exact cutover 503 on DELETE blocks any subsequent DELETE confirm/request until refreshed.
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认删除' }));
+    expect(await screen.findByText('Host 正在发版切流，模型目录暂时只读')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '删除' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
+
+    // 5. After refresh, reload cutover 503 also locks writes and keeps draft.
+    fireEvent.click(screen.getByRole('button', { name: '刷新重试' }));
+    await waitFor(() => expect(screen.queryByText('Host 正在发版切流，模型目录暂时只读')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '重载文件覆盖层' }));
+    expect(await screen.findByText('Host 正在发版切流，模型目录暂时只读')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重载文件覆盖层' })).toBeDisabled();
+    expect(aliases).toHaveValue('draft-during-cutover');
   });
 });

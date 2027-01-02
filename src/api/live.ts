@@ -11,6 +11,8 @@
  * that still include member rows in a public snapshot.
  */
 
+import type { TaskCatalogueFields } from './types';
+
 export interface LiveRoleCounts {
   planner?: number;
   prover?: number;
@@ -142,7 +144,7 @@ export interface LiveCompletion {
   reported_total_tokens?: number | null;
 }
 
-export interface LiveTaskRow {
+export interface LiveTaskRow extends TaskCatalogueFields {
   task_id?: string;
   module_name?: string;
   status?: string;
@@ -226,6 +228,7 @@ export interface LiveSnapshot {
   runtime?: LiveRuntime;
   tokens?: LiveTokens;
   tasks_summary?: LiveTaskRow[];
+  tasks_summary_filtered?: boolean;
   leaderboards?: LiveLeaderboards;
   recent_activity?: {
     recent_verifications?: LiveVerificationRun[];

@@ -1,6 +1,6 @@
 # E2 联调可复跑记录（Web #122 + Web #123 + Engine #827）
 
-> **历史联调归档（`#725` legacy 目录模式）**：本文件保留 Web `#122/#123` 与 Engine `#827` 评审阶段的一次性隔离联调记录，不代表当前默认 v4 项目工作台路径。现行 v4 成员项目说明见 [`RESEARCH_PROJECT_WORKBENCH.md`](RESEARCH_PROJECT_WORKBENCH.md)，前端唯一 URL 出口见 [`src/api/endpoints.ts`](../src/api/endpoints.ts)。
+> **历史联调归档（`LAMPAS` legacy 目录模式）**：本文件保留 Web `#122/#123` 与 Engine `#827` 评审阶段的一次性隔离联调记录，不代表当前默认 v4 项目工作台路径。现行 v4 成员项目说明见 [`RESEARCH_PROJECT_WORKBENCH.md`](RESEARCH_PROJECT_WORKBENCH.md)，前端唯一 URL 出口见 [`src/api/endpoints.ts`](../src/api/endpoints.ts)。
 
 本记录对应评审意见：用隔离 PG16 + 真实 Host 验证「研究项目工作台」从发现项目、看可做工作、
 经 MCP 领取到核对交付/退修/重交/复核回执的链路，并核对身份与按钮展示。

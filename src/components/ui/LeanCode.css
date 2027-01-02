@@ -1,0 +1,9 @@
+.lean-line-group {
+  display: block;
+}
+
+/* In unwrapped mode every line contributes to the horizontal scroll width. */
+.lean-code[data-wrap='true'] .lean-line-group {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto var(--lean-group-size);
+}

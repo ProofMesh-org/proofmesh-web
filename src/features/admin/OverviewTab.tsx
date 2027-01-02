@@ -11,21 +11,22 @@ import { hasVerifierPool } from '@/api/config';
 import { errorMessage } from '@/api/client';
 import { commands } from '@/api/endpoints';
 import type { AdminOverview } from '@/api/types';
-import { Badge, DataTable, useConfirm, useToast, type DataColumn } from '@/components/ui';
+import { Badge, DataTable, useToast, type DataColumn } from '@/components/ui';
 import { PassRateValue } from '@/components/PassRateValue';
 import { alertAction, alertLabel, alertSeverity, ALERT_SEVERITY_LABEL, sortAlerts } from '@/core/alerts';
 import { formatCompact, formatDuration, formatInteger, formatRunsHint, NOT_REPORTED } from '@/core/format';
 import { VerifierCapacityTable } from '@/components/VerifierCapacityTable';
 import { verifierPoolStats } from '@/core/verifierPool';
 import { useSession } from '@/core/session';
-import { formatTimestamp, isCapabilityUnavailableError, RELOAD_LABELS } from './utils';
+import { AdminPreview, uncertainWrite, useAdminConfirm } from './AdminPreview';
+import { formatTimestamp, isCapabilityUnavailableError, jobCount, reportedCount, RELOAD_LABELS } from './utils';
 
 interface BuildDetailRow {
   module: string;
   status: string;
   assigned_worker: string;
-  attempts: number;
-  waiting_jobs: number;
+  attempts?: number;
+  waiting_jobs?: number;
   diagnostic: string;
 }
 
@@ -45,8 +46,8 @@ function readBuildDetails(verifiers: unknown): BuildDetailRow[] {
       module: String(item.module ?? ''),
       status: String(item.status ?? ''),
       assigned_worker: String(item.assigned_worker ?? '—'),
-      attempts: typeof item.attempts === 'number' ? item.attempts : 0,
-      waiting_jobs: typeof item.waiting_jobs === 'number' ? item.waiting_jobs : 0,
+      attempts: typeof item.attempts === 'number' ? reportedCount(item.attempts) : undefined,
+      waiting_jobs: typeof item.waiting_jobs === 'number' ? reportedCount(item.waiting_jobs) : undefined,
       diagnostic: String(item.diagnostic ?? '—'),
     }));
 }
@@ -108,7 +109,7 @@ export interface OverviewTabProps {
 export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }: OverviewTabProps) {
   const { client, bootstrap } = useSession();
   const showPool = hasVerifierPool(bootstrap);
-  const confirm = useConfirm();
+  const { review } = useAdminConfirm(JSON.stringify([overview?.maintenance, Boolean(error)]));
   const toast = useToast();
 
   const [maintBusy, setMaintBusy] = useState(false);
@@ -157,9 +158,11 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
   const online = overview.live?.online;
   const outcomes = overview.live?.outcomes;
   const poolStats = verifierPoolStats(verifiers);
+  const job = (value?: number) => formatInteger(jobCount(value, poolStats.empty));
   const roles = online?.role_counts;
   const verifiedLinesText = formatCompact(outcomes?.verified_lines);
-  const maintenanceEnabled = Boolean(overview.maintenance?.enabled);
+  const maintenanceKnown = typeof overview.maintenance?.enabled === 'boolean' && !error;
+  const maintenanceEnabled = overview.maintenance?.enabled === true;
   const maintenanceUpdatedAt = overview.maintenance?.updated_at;
   const reloadStatus = overview.config?.reload_status;
 
@@ -171,24 +174,33 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
         : null;
 
   const toggleMaintenance = async () => {
-    if (maintBusy) return;
+    if (maintBusy || !maintenanceKnown) return;
     const next = !maintenanceEnabled;
-    const ok = await confirm({
+    const ok = await review({
       title: next ? '开启维护模式' : '关闭维护模式',
-      body: next
-        ? '开启维护模式后，Host 将暂停全部 Prover/Planner 新任务派发与写操作，并在首页、监控页与管理控制台展示维护提示（已在验证节点执行的作业会继续结算）。确认开启？'
-        : '关闭维护模式后，集群将恢复正常任务派发、写操作与调度。确认关闭？',
+      body: (
+        <AdminPreview rows={[['全站维护', next ? '关闭 → 开启' : '开启 → 关闭']]}>
+          <p>{next
+            ? '全站将暂停新任务派发与写操作，已在验证节点执行的作业会继续结算。请保留管理会话，可在控制台的维护模式恢复入口关闭维护。'
+            : '全站将恢复任务派发、写操作与调度，需要时可再次开启维护。'}</p>
+        </AdminPreview>
+      ),
       confirmLabel: next ? '确认开启维护' : '恢复正常运行',
-      tone: next ? 'danger' : 'default',
     });
     if (!ok) return;
     setMaintBusy(true);
     try {
       const result = await commands.setMaintenance(client, next);
+      if (result.enabled !== next) throw new Error('Host 返回状态与预期不符。');
       toast.show(result.enabled ? '维护模式已开启' : '维护模式已关闭', { tone: 'success' });
       onRefresh();
     } catch (err) {
-      toast.show(`切换维护模式失败：${errorMessage(err)}`, { tone: 'error' });
+      if (uncertainWrite(err)) {
+        toast.show('维护切换结果尚未确认。正在重新读取站点状态，未自动重试。', { tone: 'error' });
+        onRefresh();
+      } else {
+        toast.show(`切换维护模式失败：${errorMessage(err)}`, { tone: 'error' });
+      }
     } finally {
       setMaintBusy(false);
     }
@@ -200,13 +212,13 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
         <section className="card" aria-labelledby="admin-maint-heading">
           <div className="card-head">
             <h2 id="admin-maint-heading">维护模式</h2>
-            <Badge tone={maintenanceEnabled ? 'pit' : 'flesh'}>
-              {maintenanceEnabled ? '维护中' : '运行正常'}
+            <Badge tone={!maintenanceKnown ? 'muted' : maintenanceEnabled ? 'pit' : 'flesh'}>
+              {!maintenanceKnown ? '状态待确认' : maintenanceEnabled ? '维护中' : '运行正常'}
             </Badge>
           </div>
           <div className="admin-op-row">
             <div className="admin-op-info">
-              <strong>{maintenanceEnabled ? '当前已暂停新任务派发' : '集群正在正常派发任务'}</strong>
+              <strong>{!maintenanceKnown ? '请先刷新总览核对维护状态' : maintenanceEnabled ? '当前已暂停新任务派发' : '集群正在正常派发任务'}</strong>
               <span className="hint">
                 {maintenanceUpdatedAt && maintenanceUpdatedAt > 0
                   ? `最近变更：${formatTimestamp(maintenanceUpdatedAt)}`
@@ -216,7 +228,7 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
             <button
               type="button"
               className={`button button-small ${maintenanceEnabled ? 'button-primary' : 'button-danger'}`}
-              disabled={maintBusy}
+              disabled={maintBusy || !maintenanceKnown}
               onClick={() => void toggleMaintenance()}
             >
               {maintBusy ? '处理中…' : maintenanceEnabled ? '关闭维护模式' : '开启维护模式'}
@@ -343,27 +355,27 @@ export function OverviewTab({ overview, loading, error, onRefresh, onSelectTab }
               <div className="stat">
                 <dt>排队中</dt>
                 <dd>
-                  <span className="stat-value">{formatInteger(verifiers?.jobs?.QUEUED ?? 0)}</span>
+                  <span className="stat-value">{job(verifiers?.jobs?.QUEUED)}</span>
                 </dd>
               </div>
               <div className="stat">
                 <dt>执行中</dt>
                 <dd>
-                  <span className="stat-value">{formatInteger(verifiers?.jobs?.CLAIMED ?? 0)}</span>
+                  <span className="stat-value">{job(verifiers?.jobs?.CLAIMED)}</span>
                   <small>{poolStats.empty ? poolStats.registration : `槽位 ${poolStats.slots}`}</small>
                 </dd>
               </div>
               <div className="stat">
                 <dt>已完成</dt>
                 <dd>
-                  <span className="stat-value">{formatInteger(verifiers?.jobs?.DONE ?? 0)}</span>
+                  <span className="stat-value">{job(verifiers?.jobs?.DONE)}</span>
                 </dd>
               </div>
               <div className="stat">
                 <dt>失败 / 过期</dt>
                 <dd>
                   <span className="stat-value">
-                    {formatInteger(verifiers?.jobs?.FAILED ?? 0)} / {formatInteger(verifiers?.jobs?.EXPIRED ?? 0)}
+                    {job(verifiers?.jobs?.FAILED)} / {job(verifiers?.jobs?.EXPIRED)}
                   </span>
                 </dd>
               </div>

@@ -9,20 +9,32 @@ import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 import { CopyButton } from '@/components/ui';
 import { InstallCommand } from '@/components/InstallCommand';
 import { CommunityQr } from '@/features/join/CommunityQr';
+import { HomeLeaderboardPreview } from '@/features/home/HomeLeaderboardPreview';
 import { ArrowIcon, ProofMeshMark } from '@/components/icons';
 import { OnlineBadge } from '@/components/OnlineBadge';
 import { WelcomeBanner } from '@/features/welcome/WelcomeBanner';
+import { ProofExample } from '@/features/home/ProofExample';
+import { ProofMeshWordmark } from '@/components/ProofMeshWordmark';
+import { useResumeTask } from '@/features/workbench/recentTask';
+import { useInstallation } from '@/features/join/useInstallation';
 import {
   PLATFORMS,
-  detectPlatform,
+  browserPlatform,
   installCommand,
-  installerChannel,
+  joinPath,
   type Platform,
 } from '@/core/install';
 import '@/styles/home-flow.css';
+import '@/styles/home.css';
 
 export function HomePage() {
   const joinRef = useRef<HTMLElement>(null);
+  const { connected, rolesReady, memberId, verifierOnly, healthFailed } = useSessionAccess();
+  const member = connected && rolesReady && !!memberId && !healthFailed;
+  const resume = useResumeTask();
+  const [platform, setPlatform] = useState(browserPlatform);
+  const installation = useInstallation();
+  const { canInstallVerifier } = installation;
 
   useEffect(() => {
     document.title = 'ProofMesh · Lean 4 协作证明网络';
@@ -53,46 +65,58 @@ export function HomePage() {
         </svg>
       </div>
       <section className="hero" aria-labelledby="hero-title">
-        <ProofMeshMark size={64} className="hero-logo" />
-        <h1 id="hero-title">{SITE.name}</h1>
-        <p className="tagline">
-          {/* Keep each clause on one line so CJK text never breaks mid-word. */}
-          {TAGLINE_PHRASES.map((phrase) => (
-            <span key={phrase} className="phrase">
-              {phrase}
-            </span>
-          ))}
-        </p>
-        <OnlineBadge />
-        <div className="hero-actions">
-          <button type="button" className="button button-primary" onClick={goToJoin}>
-            一键接入
-            <ArrowIcon />
-          </button>
-          <Link className="button button-ghost" to="/monitor">
-            集群监控
-          </Link>
-          <a
-            className="button button-ghost"
-            href={SITE.feedbackUrl}
-            target="_blank"
-            rel="noreferrer"
-          >
-            用户反馈
-          </a>
+        <div className="hero-intro">
+          <div className="hero-brand">
+            <ProofMeshMark size={54} className="hero-logo" />
+            <h1 id="hero-title">
+              <ProofMeshWordmark className="hero-wordmark" />
+              <span className="sr-only">{SITE.name}</span>
+            </h1>
+          </div>
+          <p className="tagline">
+            {SITE.tagline.split(/(?<=，)/).map((phrase) => (
+              <span key={phrase} className="phrase">{phrase}</span>
+            ))}
+          </p>
+          <OnlineBadge />
+          <div className="hero-actions">
+            {member ? (
+              <Link className="button button-primary" to={verifierOnly ? '/account' : resume ?? '/workbench'}>
+                {verifierOnly ? '查看我的接入' : resume ? '继续上次任务' : '进入证明工作台'}
+                <ArrowIcon />
+              </Link>
+            ) : !installation.supportsAssistant ? (
+              <Link className="button button-primary" to="/join#community">
+                了解参与方式 <ArrowIcon />
+              </Link>
+            ) : (
+              <Link className="button button-primary" to={joinPath('prover', platform)}>
+                让我的 AI 参与 <ArrowIcon />
+              </Link>
+            )}
+            <button type="button" className="button button-ghost" onClick={goToJoin}>一键接入</button>
+          </div>
+          <div className="home-links">
+            <Link to="/monitor">集群监控</Link>
+            <Link to={canInstallVerifier ? joinPath('verifier', platform) : '/join#verifier'}>
+              {canInstallVerifier ? '提供核验算力' : '了解核验要求'}
+            </Link>
+            <a href={SITE.feedbackUrl} target="_blank" rel="noreferrer">用户反馈 <ArrowIcon /></a>
+          </div>
         </div>
-        <WelcomeBanner />
+        <ProofExample />
       </section>
+      <WelcomeBanner />
 
       <div className="home-grid">
-        <JoinCard sectionRef={joinRef} />
+        <JoinCard sectionRef={joinRef} installation={installation} platform={platform} setPlatform={setPlatform} />
         <CommunityCard />
       </div>
+
+      <HomeLeaderboardPreview />
     </div>
   );
 }
-
-const TAGLINE_PHRASES = SITE.tagline.split(/(?<=，)/);
 
 /** Long, open curves give the home ground a slow current without becoming a
  *  band or a box. The rails are the quiet line; the same paths carry a short
@@ -107,29 +131,29 @@ const HOME_FLOW_PATHS = [
 
 /* ------------------------------- one-click join ------------------------------ */
 
-function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> }) {
-  const { bootstrap, bootstrapReady } = useSessionAccess();
-  const [platform, setPlatform] = useState<Platform>(detectPlatform);
-  const tabsRef = useSlidingIndicator<HTMLDivElement>(platform);
+function JoinCard({ sectionRef, installation, platform, setPlatform }: {
+  sectionRef: RefObject<HTMLElement | null>;
+  installation: ReturnType<typeof useInstallation>;
+  platform: Platform | undefined;
+  setPlatform: (value: Platform) => void;
+}) {
+  const tabsRef = useSlidingIndicator<HTMLDivElement>(platform ?? '');
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const baseId = useId();
 
-  const { scripts: origin, dev } = useMemo(
-    () => installerChannel(bootstrap.installer_origin, bootstrap.github_device_pat, bootstrap.installer_channel),
-    [bootstrap.installer_origin, bootstrap.github_device_pat, bootstrap.installer_channel],
-  );
-  const command = useMemo(
-    () => (bootstrapReady && origin ? installCommand(platform, origin, { roles: ['prover'] }) : null),
-    [bootstrapReady, origin, platform],
-  );
-  const current = PLATFORMS.find((item) => item.id === platform) ?? PLATFORMS[0];
+  const { scripts, dev, loading, supportsAssistant, retry } = installation;
+  const problem = installation.problem ?? (!supportsAssistant ? '本站未开放 AI 工具，请查看其他参与方式。' : null);
+  const command = useMemo(() => platform && !problem ? installCommand(platform, scripts, { roles: ['prover'] }) : null,
+    [platform, problem, scripts]);
+  const current = PLATFORMS.find((item) => item.id === platform);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-    if (!step) return;
+    if (!step && event.key !== 'Home' && event.key !== 'End') return;
     event.preventDefault();
-    const index = PLATFORMS.findIndex((item) => item.id === platform);
-    const next = (index + step + PLATFORMS.length) % PLATFORMS.length;
+    const index = Math.max(0, PLATFORMS.findIndex((item) => item.id === platform));
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? PLATFORMS.length - 1
+      : (index + step + PLATFORMS.length) % PLATFORMS.length;
     setPlatform(PLATFORMS[next].id);
     tabRefs.current[next]?.focus();
   };
@@ -145,8 +169,7 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
         <h2 id={`${baseId}-title`}>一键接入</h2>
         <span className="card-meta">Python 3.11+</span>
       </div>
-      <p className="hint">以 Prover 身份参与证明和研究。<Link to="/join">选择其他身份或多选</Link></p>
-      {bootstrapReady && dev && <p className="hint">DEV 测试版 · 仅连接预发站，使用独立的安装目录和身份授权。</p>}
+      {!loading && dev && <p className="hint">DEV 测试版 · 仅连接预发站，使用独立的安装目录和身份授权。</p>}
       <div ref={tabsRef} className="tabs sliding-tabs" role="tablist" aria-label="操作系统" onKeyDown={onKeyDown}>
         <span className="sliding-indicator" aria-hidden="true" />
         {PLATFORMS.map((item, index) => (
@@ -160,7 +183,7 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
             id={`${baseId}-tab-${item.id}`}
             aria-selected={item.id === platform}
             aria-controls={`${baseId}-panel`}
-            tabIndex={item.id === platform ? 0 : -1}
+            tabIndex={item.id === (platform ?? PLATFORMS[0].id) ? 0 : -1}
             onClick={() => setPlatform(item.id)}
           >
             {item.label}
@@ -171,19 +194,20 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
         className="tab-panel"
         role="tabpanel"
         id={`${baseId}-panel`}
-        aria-labelledby={`${baseId}-tab-${platform}`}
+        aria-labelledby={platform ? `${baseId}-tab-${platform}` : `${baseId}-title`}
       >
         <div className="command">
-          <span className="prompt" aria-hidden="true">
-            {platform === 'windows' ? 'PS>' : '$'}
-          </span>
           {command ? (
             <>
+              <span className="prompt" aria-hidden="true">{platform === 'windows' ? 'PS>' : '$'}</span>
               <InstallCommand command={command} />
               <CopyButton text={command} label="安装命令" />
             </>
-          ) : bootstrapReady ? (
-            <span role="status">站点未提供有效安装地址，请联系维护者。</span>
+          ) : !loading ? (
+            <span role="status" className="home-command-message">
+              {problem ?? '请选择要运行 AI 的电脑系统，再复制对应的安装命令。'}
+              {problem && <button type="button" className="text-button" onClick={retry}>重试</button>}
+            </span>
           ) : (
             <span className="skeleton-line" role="status">
               <span className="sr-only">正在读取安装地址</span>
@@ -192,8 +216,10 @@ function JoinCard({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> })
         </div>
       </div>
       <p className="hint card-foot">
-        {current.hint} 复制上方命令并粘贴运行，按提示完成 GitHub 设备授权即可接入。{' '}
-        <Link to="/join">查看分步指引与 AI 代装提示词 →</Link>
+        {command && current ? current.openTerminal + ' 运行命令并授权，接入证明助手。' : null}{' '}
+        {supportsAssistant
+          ? <Link to={joinPath('prover', platform)}>查看分步指引与 AI 代装提示词 →</Link>
+          : <Link to="/join#community">查看社区帮助 →</Link>}
       </p>
     </section>
   );

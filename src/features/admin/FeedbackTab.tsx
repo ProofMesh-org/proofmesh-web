@@ -1,12 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, reads } from '@/api/endpoints';
-import type { FeedbackQuery, FeedbackResolution, FeedbackTicket, PendingPlanner } from '@/api/types';
+import type { AdminFeedbackPage, FeedbackQuery, FeedbackResolution, FeedbackTicket, PendingPlanner } from '@/api/types';
 import { Badge, Pager, useToast } from '@/components/ui';
-import { feedbackCategories, feedbackStatuses } from '@/core/feedback';
+import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
+import { feedbackCategories, feedbackStatuses, MAX_PLANNER_QUOTA, validPlannerQuota } from '@/core/feedback';
 import { useQuery } from '@/core/hooks';
 import { useSessionAccess } from '@/core/session';
-import { formatTimestamp, MAX_PLANNER_QUOTA } from './utils';
+import { formatTimestamp } from './utils';
 
 const PAGE = 10;
 const FEEDBACK_STATUS_ENTRIES = Object.entries(feedbackStatuses);
@@ -44,7 +45,22 @@ export function FeedbackTab({ onRefreshOverview }: { onRefreshOverview: () => vo
     }, signal),
   });
   const { data, loading, refresh } = query;
-  const locked = busy || loading || !!query.error;
+  // Both queues share a request. Keep the unchanged queue's editors mounted
+  // while its sibling pages, but only allow writes against a fresh response.
+  const [previous, setPrevious] = useState<{
+    authEpoch: number; filters: FeedbackQuery; page: number; plannerPage: number; data: AdminFeedbackPage;
+  } | null>(null);
+  const denied = query.error instanceof ApiError && query.error.unauthorized;
+  useEffect(() => {
+    if (data) setPrevious({ authEpoch, filters, page, plannerPage, data });
+    else if (denied) setPrevious(null);
+  }, [authEpoch, filters, page, plannerPage, data, denied]);
+  const retained = !data && !denied && previous?.authEpoch === authEpoch && previous.filters === filters
+    ? previous : null;
+  const tickets = data?.tickets ?? (retained?.page === page ? retained.data.tickets : undefined);
+  const planners = data?.provisional_planners ??
+    (retained?.plannerPage === plannerPage ? retained.data.provisional_planners : undefined);
+  const locked = busy || loading || !data || !!query.error;
   const lockedRef = useRef(locked);
   lockedRef.current = locked;
   const onRefreshOverviewRef = useRef(onRefreshOverview);
@@ -104,8 +120,8 @@ export function FeedbackTab({ onRefreshOverview }: { onRefreshOverview: () => vo
   }, [client, toast]);
 
   const provisionalPlanners = useMemo(
-    () => (data?.provisional_planners ?? []).filter((p) => p.audit_status === 'provisional'),
-    [data?.provisional_planners],
+    () => (planners ?? []).filter((p) => p.audit_status === 'provisional'),
+    [planners],
   );
 
   return (
@@ -146,25 +162,25 @@ export function FeedbackTab({ onRefreshOverview }: { onRefreshOverview: () => vo
         {error && <p role="alert" className="field-error">{error}</p>}
         {query.error && <p role="alert" className="field-error">读取失败，暂停审核。{errorMessage(query.error)}</p>}
         {loading && <p role="status">正在读取工单和待后审成员…</p>}
-        {data && (
+        {tickets && (
           <>
-            {!data.tickets.length && <p className="hint">没有符合条件的工单。</p>}
-            {data.tickets.map((ticket) => (
+            {!tickets.length && <p className="hint">没有符合条件的工单。</p>}
+            {tickets.map((ticket) => (
               <Ticket key={JSON.stringify([ticket.ticket_id, ticket.profile_version])} ticket={ticket} locked={locked} write={write} />
             ))}
-            {pages > 1 && <Pager page={page} pageCount={pages} pageSize={PAGE} total={data.total}
+            {data && pages > 1 && <Pager page={page} pageCount={pages} pageSize={PAGE} total={data.total}
               onPage={(next) => { if (!busy) setPage(next); }} />}
           </>
         )}
       </section>
-      {data && (
+      {planners && (
         <section className="card admin-panel" aria-label="Planner 待后审">
           <h2>Planner 待后审</h2>
-          {!data.provisional_planners.length && <p className="hint">暂无待后审成员。</p>}
+          {!planners.length && <p className="hint">暂无待后审成员。</p>}
           {provisionalPlanners.map((planner) => (
             <Planner key={JSON.stringify([planner.member_id, planner.profile_version, planner.applied_at])} planner={planner} locked={locked} write={write} />
           ))}
-          {plannerPages > 1 && <Pager page={plannerPage} pageCount={plannerPages} pageSize={PAGE} total={data.planner_total}
+          {data && plannerPages > 1 && <Pager page={plannerPage} pageCount={plannerPages} pageSize={PAGE} total={data.planner_total}
             onPage={(next) => { if (!busy) setPlannerPage(next); }} />}
         </section>
       )}
@@ -179,9 +195,11 @@ const Ticket = memo(function Ticket({ ticket, locked, write }: ActionProps & { t
   const [grant, setGrant] = useState('');
   const canGrant = status === 'approved' && ticket.category === 'quota_increase';
   const pending = ticket.status === 'pending';
+  const invalidGrant = canGrant && grant !== '' && !validPlannerQuota(grant);
+  useUnsavedDraftGuard(pending && Boolean(reply || (canGrant && grant)));
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!pending || !reply.trim()) return;
+    if (!pending || invalidGrant || !reply.trim()) return;
     void write(() => commands.resolveFeedback(client, ticket.ticket_id, {
       status, admin_reply: reply.trim(),
       ...(canGrant && grant !== '' ? {
@@ -222,7 +240,8 @@ const Ticket = memo(function Ticket({ ticket, locked, write }: ActionProps & { t
                 disabled={locked} onChange={(e) => setGrant(e.target.value)} />
             </label>
           )}
-          <button className="button button-primary button-small" disabled={locked || !reply.trim()}>
+          {invalidGrant && <p role="alert">批复每小时上限请输入 0 到 {MAX_PLANNER_QUOTA} 之间的整数。</p>}
+          <button className="button button-primary button-small" disabled={locked || invalidGrant || !reply.trim()}>
             {canGrant && grant !== '' ? '通过并更新配额' : '提交处理结果'}
           </button>
         </form>
@@ -235,6 +254,7 @@ const Planner = memo(function Planner({ planner, locked, write }: ActionProps & 
   const { client } = useSessionAccess();
   const [hours, setHours] = useState('');
   const [note, setNote] = useState('');
+  useUnsavedDraftGuard(Boolean(note || hours));
   const audit = (action: 'approve' | 'revoke') => {
     void write(() => commands.auditPlanner(client, {
       member_id: planner.member_id, action, expected_profile_version: planner.profile_version,

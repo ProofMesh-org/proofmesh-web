@@ -8,13 +8,15 @@
  */
 
 import { useEffect } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router-dom';
 import { errorMessage } from '@/api/client';
 import { formatDateTime } from '@/core/format';
 import {
   NOTICE_LEVEL_LABEL,
   noticeDetailId,
   noticeLevel,
+  noticePath,
+  stableNoticeId,
   useNoticeState,
   useSiteNoticesFeed,
   type NoticeLevel,
@@ -22,21 +24,24 @@ import {
 
 export function NoticePage() {
   const { noticeId = '' } = useParams<{ noticeId: string }>();
-  const { notices, loading, error, refresh } = useSiteNoticesFeed();
+  const { notices, loading, error, refresh, hasCursor } = useSiteNoticesFeed();
   const noticeState = useNoticeState();
   const notice = notices.find((item) => noticeDetailId(item) === noticeId);
   const level: NoticeLevel = notice ? noticeLevel(notice.level) : 'info';
 
   useEffect(() => {
-    const excerpt = notice?.body.trim().replace(/\s+/g, ' ').slice(0, 30);
-    document.title = notice
-      ? `${NOTICE_LEVEL_LABEL[level]} · ${excerpt} · ProofMesh`
-      : '站点公告 · ProofMesh';
-  }, [notice, level]);
+    document.title = '站点公告 · ProofMesh';
+  }, []);
 
   useEffect(() => {
-    if (notice) noticeState.markRead(notice);
-  }, [notice, noticeState.markRead]);
+    if (notice && !error) noticeState.markRead(notice);
+  }, [notice, error, noticeState.markRead]);
+
+  // In-app visits to old bookmarks can match only the already visible feed.
+  if (noticeId.startsWith('body-')) {
+    const matches = notices.filter(item => !stableNoticeId(item) && item.body === noticeId.slice(5));
+    return <Navigate replace to={matches.length === 1 ? noticePath(matches[0]) : '/notices'} />;
+  }
 
   if (!notice) {
     return (
@@ -64,7 +69,9 @@ export function NoticePage() {
             </>
           ) : (
             <>
-              <p>这条公告不存在，可能已被撤回或已过期。</p>
+              <p>{noticeId.startsWith('~')
+                ? '临时链接已失效，请从公告列表重新打开。'
+                : hasCursor ? '当前载入的公告中未找到这条公告。' : '这条公告不存在，可能已被撤回或已过期。'}</p>
               <div className="actions">
                 <Link className="button button-small" to="/notices">返回公告列表</Link>
                 <Link className="button button-small button-quiet" to="/">返回首页</Link>
@@ -100,6 +107,7 @@ export function NoticePage() {
         <p className="notice-detail-body" id="notice-detail-body">
           {notice.body}
         </p>
+        {!stableNoticeId(notice) ? <p className="hint">这是临时链接，无法分享。刷新后请从公告列表重新打开。</p> : null}
         {windowMeta.length > 0 ? <p className="notice-detail-meta">{windowMeta.join(' · ')}</p> : null}
         <div className="actions">
           <Link className="button button-small" to="/notices">返回公告列表</Link>

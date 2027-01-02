@@ -131,6 +131,14 @@ p {
   margin: 0;
 }
 
+/* Base page title so bare <h1> pages match the standard page-head typography. */
+h1 {
+  font-size: var(--fs-2xl);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+
 a {
   color: var(--accent-text);
 }
@@ -233,6 +241,17 @@ main:focus {
   height: 26px;
   border-radius: 7px;
   box-shadow: 0 0 0 1px var(--line);
+}
+
+.brand-wordmark {
+  width: auto;
+  height: 22px;
+  flex: none;
+}
+
+.proofmesh-wordmark {
+  display: block;
+  overflow: visible;
 }
 
 .site-nav {
@@ -676,17 +695,25 @@ main:focus {
 
 .card-head {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 14px;
   margin-bottom: 20px;
 }
 
-.card h2 {
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  letter-spacing: 0.14em;
+.card-head .card-meta {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Zero-specificity default so component-level heading classes (e.g. .wb-task-title) win. */
+:where(.card) h2 {
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
 }
 
 .card-head h2 {
@@ -1099,8 +1126,10 @@ main:focus {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  height: 30px;
-  padding: 0 12px;
+  row-gap: 4px;
+  height: auto;
+  min-height: 32px;
+  padding: 3px 12px;
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--muted);
@@ -1455,11 +1484,6 @@ main:focus {
 /* -------------------------------- responsive ------------------------------- */
 
 @media (max-width: 800px) {
-  .site-header {
-    flex-wrap: wrap;
-    gap: 12px 20px;
-  }
-
   .home-grid,
   .monitor-grid,
   .verifier-detail {
@@ -1468,14 +1492,6 @@ main:focus {
 
   .hero {
     padding: 56px 0 56px;
-  }
-}
-
-@media (max-width: 680px) {
-  .site-nav {
-    order: 3;
-    width: 100%;
-    gap: 4px;
   }
 }
 
@@ -1505,23 +1521,6 @@ main:focus {
   .site-footer::before {
     left: 18px;
     right: 18px;
-  }
-
-  .site-header {
-    flex-wrap: wrap;
-    gap: 12px 14px;
-    padding-block: 16px;
-  }
-
-  .site-nav {
-    order: 3;
-    width: 100%;
-    gap: 4px;
-  }
-
-  .site-nav a {
-    padding: 5px 10px;
-    font-size: var(--fs-sm);
   }
 
   .account-name {
@@ -1563,10 +1562,6 @@ main:focus {
 
   .command .copy-button {
     margin-left: auto;
-  }
-
-  .page-head {
-    padding-top: 32px;
   }
 
   .stats {
@@ -1702,6 +1697,121 @@ main:focus {
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Shared inline helpers used across monitor, join and admin pages. */
+.section-intro {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+}
+
+.mono-text {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: auto;
+  min-height: 36px;
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition:
+    color var(--speed) var(--ease),
+    background-color var(--speed) var(--ease),
+    border-color var(--speed) var(--ease);
+}
+
+.filter-pill:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.filter-pill[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--accent-text) 45%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.filter-pill:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.filter-pill[data-empty='true'] {
+  color: var(--subtle);
+  opacity: 0.65;
+}
+
+.filter-pill:disabled:hover {
+  color: var(--muted);
+  border-color: var(--line);
+}
+
+.filter-pill-count {
+  color: var(--subtle);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-pill[aria-pressed='true'] .filter-pill-count {
+  color: inherit;
+}
+
+/* Selected filter / status capsules share the spring indicator with tab bars.
+ * The active state is painted by the moving indicator, so the button itself
+ * must stay transparent to avoid an instant highlight jumping ahead of it. */
+.filter-pills .sliding-indicator,
+.admin-member-pills .sliding-indicator,
+.wb-pills .sliding-indicator {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-text) 45%, transparent);
+}
+
+.filter-pills .filter-pill,
+.admin-member-pills .filter-pill,
+.wb-pills .wb-pill,
+.editor-tabs .editor-tab,
+.profile-range-tabs .profile-range-btn {
+  position: relative;
+  z-index: 1;
+}
+
+.filter-pills .filter-pill[aria-pressed='true'],
+.admin-member-pills .filter-pill[aria-pressed='true'],
+.wb-pills .wb-pill[aria-pressed='true'],
+.editor-tabs .editor-tab[aria-selected='true'],
+.profile-range-tabs .profile-range-btn[aria-pressed='true'] {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.editor-tabs .sliding-indicator {
+  border-radius: calc(var(--radius-sm) - 2px);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.pager-status {
+  color: var(--muted);
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1888,6 +1998,18 @@ main:focus {
   accent-color: var(--accent);
 }
 
+/* Default accent for checkboxes/radios that do not live in a dedicated styled row. */
+:where(input[type='checkbox'], input[type='radio']) {
+  accent-color: var(--accent);
+}
+
+.cluster input[type='checkbox']:not(.switch) {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
 /* Badge. */
 
 .badge {
@@ -2017,6 +2139,8 @@ main:focus {
 }
 
 .table-scroll {
+  /* Keep absolutely positioned copy announcements inside the scrolling table. */
+  position: relative;
   min-width: 0;
   overflow-x: auto;
   border: 1px solid var(--line);
@@ -3027,11 +3151,24 @@ main:focus {
   -webkit-overflow-scrolling: touch;
   padding: 4px;
   gap: 2px;
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
 }
 
-.site-nav::-webkit-scrollbar {
-  display: none;
+.site-nav::-webkit-scrollbar,
+.subtabs::-webkit-scrollbar {
+  height: 4px;
+}
+
+.site-nav::-webkit-scrollbar-thumb,
+.subtabs::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--line-strong);
+}
+
+.site-nav::-webkit-scrollbar-track,
+.subtabs::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .site-nav a {
@@ -3045,6 +3182,10 @@ main:focus {
   flex-wrap: nowrap;
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+.header-actions .icon-button {
+  flex-shrink: 0;
 }
 
 .account-chip {
@@ -3064,21 +3205,6 @@ main:focus {
 /* On narrow phones, give the actions their own row instead of squeezing the
  * account name or wrapping "退出" vertically. */
 @media (max-width: 520px) {
-  .site-header {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      'brand'
-      'actions'
-      'nav';
-    gap: 8px;
-    padding-block: 14px 10px;
-  }
-
-  .header-actions {
-    flex-wrap: wrap;
-    justify-content: flex-start;
-  }
-
   .token-form {
     left: 0;
     right: auto;
@@ -3114,8 +3240,8 @@ main:focus {
 
 .button-small {
   height: auto;
-  min-height: var(--touch-min);
-  padding: 6px 13px;
+  min-height: 36px;
+  padding: 4px 12px;
 }
 
 .icon-button {
@@ -3164,17 +3290,17 @@ main:focus {
 }
 
 .copy-button {
-  height: var(--touch-min);
-  padding: 0 12px;
+  height: 36px;
+  padding: 0 10px;
 }
 
 .text-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: var(--touch-min);
-  min-width: var(--touch-min);
-  padding: 0 8px;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0 6px;
 }
 
 .text-link {
@@ -3266,6 +3392,12 @@ main:focus {
 
 .notice-layer > .notice-bar {
   height: 100%;
+}
+
+/* The rear sheets are decorative. Text would bleed through the translucent
+   active card, particularly in the dark theme. Preserve each layer's height. */
+.notice-layer[aria-hidden="true"] .notice-bar > * {
+  visibility: hidden;
 }
 
 .notice-layer[data-depth='0'] {
@@ -3411,12 +3543,29 @@ main:focus {
   .account-chip .text-button {
     padding: 0 5px;
   }
+
+  .button-small,
+  .text-button,
+  .copy-button {
+    min-height: var(--touch-min);
+  }
+
+  .text-button {
+    min-width: var(--touch-min);
+  }
+
+  .copy-button {
+    height: var(--touch-min);
+  }
+
+  .filter-pill {
+    min-height: var(--touch-min);
+  }
 }
 
 @media (max-width: 360px) {
   .site-nav a {
-    padding: 0 6px;
-    font-size: var(--fs-xs);
+    padding: 0 8px;
     min-width: 0;
   }
 }
@@ -3433,8 +3582,13 @@ main:focus {
     gap: 8px 10px;
   }
 
-  .brand > span:last-child {
+  .brand > span:last-child,
+  .brand > .brand-wordmark {
     display: none;
+  }
+
+  .site-header .brand {
+    min-width: var(--touch-min);
   }
 
   .header-actions {
@@ -3475,17 +3629,6 @@ main:focus {
   }
 
   .header-actions .welcome-help {
-    gap: 0;
-    padding-inline: 4px;
-  }
-
-  .header-actions .welcome-help > span[aria-hidden='true'] {
-    display: none;
-  }
-}
-
-@media (max-width: 350px) {
-  .header-actions .welcome-help {
     display: none;
   }
 }
@@ -3497,5 +3640,5 @@ main:focus {
   margin-top: 2px;
   color: var(--subtle);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }

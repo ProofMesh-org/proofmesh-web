@@ -9,6 +9,7 @@ import { CopyButton, DataTable, type DataColumn } from '@/components/ui';
 import { formatInteger, formatPercent } from '@/core/format';
 import { useQuery } from '@/core/hooks';
 import { useSession } from '@/core/session';
+import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 
 export type MarkdownBodyComponent = typeof import('@/components/MarkdownPreview').MarkdownBody;
 
@@ -164,6 +165,7 @@ export function VerificationsCreditsTab({
   const hasPlanner = hasPlannerCapability(bootstrap);
   const usesDefaultLoader = loadMarkdownBody === ensureMarkdownBody;
   const [attributionView, setAttributionView] = useState<'markdown' | 'preview'>('markdown');
+  const attributionTabsRef = useSlidingIndicator<HTMLDivElement>(attributionView);
   const [MarkdownBodyView, setMarkdownBodyView] = useState<MarkdownBodyComponent | null>(
     () => (usesDefaultLoader ? resolvedMarkdownBody : null),
   );
@@ -295,7 +297,8 @@ export function VerificationsCreditsTab({
                 <div className="cluster" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                   <strong>贡献鸣谢文本（Markdown）</strong>
                   <div className="cluster" style={{ gap: 8 }}>
-                    <div className="editor-tabs" role="tablist" aria-label="贡献鸣谢展示方式" style={{ marginBottom: 0 }}>
+                    <div ref={attributionTabsRef} className="editor-tabs sliding-tabs" role="tablist" aria-label="贡献鸣谢展示方式" style={{ marginBottom: 0 }}>
+                      <span className="sliding-indicator" aria-hidden="true" />
                       <button
                         type="button"
                         role="tab"

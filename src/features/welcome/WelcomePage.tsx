@@ -1,6 +1,7 @@
 import { useEffect, useRef, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowIcon, ProofMeshMark } from '@/components/icons';
+import { ProofMeshWordmark } from '@/components/ProofMeshWordmark';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { withBase } from '@/core/base';
 import { markSeen } from './WelcomeBanner';
@@ -67,7 +68,7 @@ export function WelcomePage() {
       <header className="welcome-topbar">
         <a className="brand" href={withBase('/monitor')} aria-label="ProofMesh 集群概览">
           <ProofMeshMark size={26} className="brand-mark" />
-          <span>ProofMesh</span>
+          <ProofMeshWordmark className="brand-wordmark" />
         </a>
         <div className="welcome-topbar-actions">
           <a className="welcome-back" href={withBase('/monitor')}>返回控制台</a>

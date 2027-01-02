@@ -293,7 +293,7 @@ describe('account page', () => {
     const rolesGroup = screen.getByLabelText('账号角色');
     expect(within(rolesGroup).getByText('prover')).toBeInTheDocument();
     expect(within(rolesGroup).getByText('verifier')).toBeInTheDocument();
-    expect(await screen.findByText('octo:prover-1')).toBeInTheDocument();
+    expect(await screen.findByText('…over-1')).toBeInTheDocument();
 
     /* Sign out clears token and shows the token sign-in card. */
     const identitySection = screen.getByLabelText('成员令牌身份');
@@ -320,7 +320,7 @@ describe('account page', () => {
     fireEvent.click(screen.getByRole('button', { name: '连接令牌' }));
 
     expect(await screen.findByRole('heading', { level: 2, name: 'bob' })).toBeInTheDocument();
-    expect(await screen.findByText('octo:prover-1')).toBeInTheDocument();
+    expect(await screen.findByText('…over-1')).toBeInTheDocument();
   });
 
   it('hides dormant slots and confirms Agent access revocation', async () => {
@@ -349,19 +349,19 @@ describe('account page', () => {
     });
 
     renderAt('/account');
-    expect(await screen.findByText('octo:prover-1')).toBeInTheDocument();
+    expect(await screen.findByText('…over-1')).toBeInTheDocument();
     expect(screen.getByText('工作中')).toBeInTheDocument();
-    expect(screen.getByText('L-task-001/child-3')).toBeInTheDocument();
+    expect(screen.getByText('…hild-3')).toBeInTheDocument();
 
-    expect(screen.queryByText('octo:prover-3')).not.toBeInTheDocument();
+    expect(screen.queryByText('…over-3')).not.toBeInTheDocument();
     expect(screen.queryByText(/期望并行数|停止槽位|全部停止|应用并行数/)).not.toBeInTheDocument();
-    expect(screen.queryByText('octo:offline')).not.toBeInTheDocument();
+    expect(screen.queryByText('…ffline')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: /显示仍有授权的离线 Agent/ }));
-    const offline = screen.getByText('octo:offline').closest('tr')!;
+    const offline = screen.getByText('…ffline').closest('tr')!;
     expect(within(offline).getByRole('button', { name: '撤销授权' })).toBeEnabled();
-    expect(screen.queryByText('octo:prover-3')).not.toBeInTheDocument();
+    expect(screen.queryByText('…over-3')).not.toBeInTheDocument();
 
-    const row1 = screen.getByText('octo:prover-1').closest('tr')!;
+    const row1 = screen.getByText('…over-1').closest('tr')!;
     fireEvent.click(within(row1).getByRole('button', { name: '撤销授权' }));
     const cancelDialog = await screen.findByRole('dialog');
     fireEvent.click(within(cancelDialog).getByRole('button', { name: '取消' }));
@@ -376,7 +376,7 @@ describe('account page', () => {
         calls.find((c) => c.method === 'POST' && c.path === '/api/me/agents/revoke')?.body,
       ).toEqual({ agent_id: 'octo:prover-1', access_id: 'acc_slot_1' });
     });
-    expect(await screen.findByText('已撤销 octo:prover-1 的访问授权')).toBeInTheDocument();
+    expect(await screen.findByText('已撤销 …over-1 的访问授权')).toBeInTheDocument();
   });
 
   it('falls back to GET /api/me/agents when ?activity=1 is unsupported (404)', async () => {
@@ -388,7 +388,7 @@ describe('account page', () => {
     });
 
     renderAt('/account');
-    expect(await screen.findByText('octo:prover-1')).toBeInTheDocument();
+    expect(await screen.findByText('…over-1')).toBeInTheDocument();
   });
 
   it('handles server errors on account and agents reads with working retry buttons', async () => {
@@ -417,7 +417,7 @@ describe('account page', () => {
     expect(await screen.findByText(/暂时无法读取节点状态：agents store busy/)).toBeInTheDocument();
     const agentsSection = screen.getByLabelText('租约与 Agent 活动');
     fireEvent.click(within(agentsSection).getByRole('button', { name: '重试' }));
-    expect(await screen.findByText('octo:prover-1')).toBeInTheDocument();
+    expect(await screen.findByText('…over-1')).toBeInTheDocument();
   });
 
   it('supports pmt_ PAT issuance, one-time plaintext hidden after reload, and single revoke without dropping Web Session (B1-2)', async () => {
@@ -442,7 +442,17 @@ describe('account page', () => {
       mockHost({
         ...signedInBootstrap,
         'POST /auth/github/account': { body: sampleAccount({ roles: ['prover', 'draft_verifier'] }) },
-        '/api/me/agents?activity=1': { body: sampleAgents() },
+        '/api/me/agents?activity=1': () => {
+          const active = patRows.some((row) => row.active);
+          return { body: sampleAgents({
+            agents: [], active_leases: active ? 1 : 0,
+            pat_pings: { pat_new002: 1797010700 },
+            work: active ? [{
+              claim_token_id: 'pat_new002', agent_ref: 'ab37', node_ref: '370c', task_ref: 'a940',
+              phase: 'solving', quota_occupied: true, expires_at: 1797010900, last_activity_at: null,
+            }] : [],
+          }) };
+        },
         'GET /api/me/tokens': () => ({ body: patRows }),
         'POST /api/me/tokens': (init) => {
           const body = JSON.parse(String(init?.body ?? '{}')) as {
@@ -490,7 +500,7 @@ describe('account page', () => {
 
     /* Mint a new PAT with label, expiry, and narrowed role scope. */
     fireEvent.change(within(patSection).getByLabelText('令牌备注（可选）'), {
-      target: { value: '725 算力机' },
+      target: { value: 'LAMPAS 算力机' },
     });
     fireEvent.change(within(patSection).getByLabelText('有效期'), {
       target: { value: '168' },
@@ -506,7 +516,7 @@ describe('account page', () => {
 
     const createCall = firstHost.calls.find((call) => call.method === 'POST' && call.path === '/api/me/tokens');
     expect(createCall?.body).toEqual({
-      label: '725 算力机',
+      label: 'LAMPAS 算力机',
       roles: ['prover'],
       expires_hours: 168,
     });
@@ -521,6 +531,9 @@ describe('account page', () => {
     expect(within(reloadedSection).queryByRole('region', { name: '新签发的个人令牌' })).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain(mintedSecret);
 
+    fireEvent.click(within(reloadedSection).getByText('pmt_live…89ab'));
+    expect(await within(reloadedSection).findByText(/Agent · ab37/)).toBeVisible();
+    expect(within(reloadedSection).getByText(/^客户端心跳/)).toBeVisible();
     /* Revoke the single active PAT; Web Session stays intact. */
     fireEvent.click(within(reloadedSection).getByRole('button', { name: '吊销' }));
     const dialog = await screen.findByRole('dialog');
@@ -534,6 +547,9 @@ describe('account page', () => {
       ).toBe(true);
     });
     expect(await within(reloadedSection).findByText('有效 0 / 20')).toBeInTheDocument();
+    expect(await screen.findByText(/暂无进行中的任务/)).toBeVisible();
+    expect(screen.queryByText(/Agent · ab37/)).toBeNull();
+    expect(screen.queryByText(/^客户端心跳/)).toBeNull();
     expect(screen.getByRole('heading', { level: 2, name: 'octocat' })).toBeInTheDocument();
     expect(reloadHost.calls.some((call) => call.path === '/auth/github/logout')).toBe(false);
   });
@@ -613,13 +629,12 @@ describe('account page', () => {
     expect(within(workSection).getByText(/暂无已解决的证明节点/)).toBeVisible();
     expect(workSection.querySelectorAll('[data-empty="true"]')).toHaveLength(2);
 
-    // PAT table is scroll-bounded, has numeric page-size input, and sorts active PAT before revoked PAT.
     const patRegion = await screen.findByRole('region', { name: '个人访问令牌列表' });
-    await within(patRegion).findByText('pmt_ac…0002');
-    expect(patRegion).toHaveAttribute('data-scroll-y', 'true');
-    const patRows = within(patRegion).getAllByRole('row').slice(1);
-    expect(patRows[0].textContent).toContain('pmt_ac…0002');
-    expect(patRows[1].textContent).toContain('pmt_rv…0001');
+    expect(await within(patRegion).findByText('pmt_ac…0002')).toBeVisible();
+    const historical = within(patRegion).getByText('pmt_rv…0001');
+    expect(historical).not.toBeVisible();
+    fireEvent.click(within(patRegion).getByText(/历史令牌/));
+    expect(historical).toBeVisible();
 
     const agentsRegion = await screen.findByRole('region', { name: 'Agent 活动与授权' });
     expect(agentsRegion).toHaveAttribute('data-scroll-y', 'true');

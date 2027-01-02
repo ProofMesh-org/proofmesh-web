@@ -79,6 +79,7 @@ function HandoffNotes({ taskId, nodeId }: { taskId: string; nodeId: string }) {
   const { client, authEpoch } = useSessionAccess();
   const [requested, setRequested] = useState(false);
   const { data, error, loading, refresh } = useQuery({
+    clearOnAccessError: true,
     key: requested ? JSON.stringify([authEpoch, taskId, nodeId]) : null,
     fetcher: async (signal) => {
       const page = await reads.nodeNotes(client, taskId, nodeId, signal);
@@ -120,6 +121,8 @@ export interface NodeInspectorProps {
   onSelectNode: (nodeId: string) => void;
   onOpenDraft: (nodeId: string) => void;
   onObserveNodeDetail?: (detail: NodeDetail) => void;
+  /** Paged Hosts can revalidate the affected windows for non-structural edits. */
+  onNodeMutated?: (nodeId: string, parentId: string | null) => void;
   onMutated: () => void;
 }
 
@@ -136,6 +139,7 @@ export function NodeInspector({
   onSelectNode,
   onOpenDraft,
   onObserveNodeDetail,
+  onNodeMutated,
   onMutated,
 }: NodeInspectorProps) {
   const { client, authEpoch, bootstrap } = useSessionAccess();
@@ -161,12 +165,15 @@ export function NodeInspector({
       ? lastObservedRef.current.fromStatus
       : selected?.status;
   const detail = useQuery({
-    key: selected ? JSON.stringify([authEpoch, taskId, taskUpdatedAt, selected.node_id, selected.version, keyStatus]) : null,
+    key: selected ? JSON.stringify(['wb-tree-detail', authEpoch, taskId, taskUpdatedAt, selected.node_id, selected.version, keyStatus]) : null,
+    clearOnAccessError: true,
     fetcher: async (signal) => {
       const current = await reads.taskNode(client, taskId, selected!.node_id, signal);
       if (current.task_id !== taskId || current.node_id !== selected!.node_id ||
           current.version !== selected!.version || !Number.isInteger(current.version) ||
           current.status === 'PRUNED' ||
+          ((bootstrap.task_tree_pages === true || current.status != null) &&
+            (typeof current.status !== 'string' || !current.status)) ||
           (bootstrap.task_tree_pages === true && (typeof current.statement !== 'string' ||
             !Array.isArray(current.depends_on) || !current.depends_on.every((id) => typeof id === 'string'))) ||
           typeof current.planner_guidance !== 'string' ||
@@ -225,7 +232,8 @@ export function NodeInspector({
   // Commit the observed lock before paint. The inspector reads detail directly,
   // while tree rows and draft actions read the shared task summary.
   useLayoutEffect(() => {
-    if (!selected || !current || !onObserveNodeDetail) return;
+    // Old guidance-only Hosts do not provide an authoritative node status.
+    if (!selected || !current?.status || !onObserveNodeDetail || detail.loading) return;
     if (current.task_id !== taskId || current.node_id !== selected.node_id) return;
     if (typeof selected.version === 'number' && current.version < selected.version) return;
     const statusChanged = current.status !== selected.status;
@@ -238,7 +246,9 @@ export function NodeInspector({
           selected.lease_expires_at != null ||
           selected.draft_lease_matches,
       );
-    if (!statusChanged && !versionAdvanced && !staleLockedLease) return;
+    // Record a matching lock as well: the editor index may still be in flight.
+    if (!statusChanged && !versionAdvanced && !staleLockedLease &&
+        current.status !== 'VERIFYING' && current.status !== 'STAGED') return;
     if (statusChanged) {
       lastObservedRef.current = {
         taskId,
@@ -250,7 +260,7 @@ export function NodeInspector({
       };
     }
     onObserveNodeDetail(current);
-  }, [selected, current, onObserveNodeDetail, taskId, taskUpdatedAt, keyStatus]);
+  }, [selected, current, detail.loading, onObserveNodeDetail, taskId, taskUpdatedAt, keyStatus]);
 
   const staged = (current?.status ?? selected?.status) === 'STAGED';
   const releaseGeneration = useRef(0);
@@ -295,6 +305,9 @@ export function NodeInspector({
     pause_category: current.pause_category,
   } : item.node;
   const status = nodeStatusMeta(node.status);
+  const nodeBlocked = staged || node.status === 'VERIFYING' || !!detail.error ||
+    (bootstrap.task_tree_pages === true && (!current || detail.loading || current.status !== node.status));
+  const refreshNode = onNodeMutated ? () => onNodeMutated(node.node_id, node.parent_node_id) : onMutated;
   // Build a clean link without copying private query parameters or proof text.
   const handoff = !staged && current && Array.isArray(node.depends_on) ? [
     new URL(`${basePath()}/workbench/${encodeURIComponent(taskId)}?node=${encodeURIComponent(node.node_id)}`, window.location.origin).href,
@@ -328,7 +341,7 @@ export function NodeInspector({
 
   const epoch = releaseEpoch(node);
   const handleRelease = async () => {
-    if (releasing || epoch === null) return;
+    if (nodeBlocked || releasing || epoch === null) return;
     // Keep what the user saw, even if the overview refreshes during confirmation.
     const { node_id: nodeId, claimed_by: holder } = node;
     const generation = releaseGeneration.current;
@@ -356,11 +369,11 @@ export function NodeInspector({
         expected_lease_epoch: epoch,
       });
       toast.show(`已释放 ${nodeId} 的租约`, { tone: 'success' });
-      onMutated();
+      refreshNode();
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
         toast.show('租约已变更或过期，未执行释放。请核对最新租约后重新确认。', { tone: 'error' });
-        onMutated();
+        refreshNode();
       } else {
         toast.show(errorMessage(caught), { tone: 'error' });
       }
@@ -394,7 +407,7 @@ export function NodeInspector({
             </div>
           </div>
 
-          {canVerifyDraft && !staged && node.status !== 'VERIFYING' ? (
+          {canVerifyDraft && !nodeBlocked ? (
             <button
               type="button"
               className="button button-small button-quiet"
@@ -565,7 +578,7 @@ export function NodeInspector({
           {detail.error ? (
             <div role="alert">
               节点详情读取失败。{errorMessage(detail.error)}
-              <button type="button" className="button button-small" onClick={onMutated}>重试读取</button>
+              <button type="button" className="button button-small" onClick={refreshNode}>重试读取</button>
             </div>
           ) : !current ? <p className="hint">正在读取节点详情…</p> : current.planner_guidance ? (
             <LazyMarkdownBody source={current.planner_guidance} className="wb-guidance-box" />
@@ -591,7 +604,7 @@ export function NodeInspector({
                   <button
                     type="button"
                     className="button button-small"
-                    disabled={!hasPlanner || !current || detail.loading}
+                    disabled={!hasPlanner || nodeBlocked || !current || detail.loading}
                     title={!hasPlanner ? '当前 Host 未启用 planner 能力组' : undefined}
                     onClick={() => setEditing(current)}
                   >
@@ -600,7 +613,7 @@ export function NodeInspector({
                   <button
                     type="button"
                     className="button button-small"
-                    disabled={!hasPlanner}
+                    disabled={!hasPlanner || nodeBlocked}
                     title={!hasPlanner ? '当前 Host 未启用 planner 能力组' : undefined}
                     onClick={() => setRoutingOpen(true)}
                   >
@@ -609,7 +622,7 @@ export function NodeInspector({
                   <button
                     type="button"
                     className="button button-small"
-                    disabled={!hasMcp}
+                    disabled={!hasMcp || nodeBlocked}
                     title={!hasMcp ? '当前 Host 未启用 mcp 能力组' : undefined}
                     onClick={() => setDispatchTarget({ taskId, node: { ...node } })}
                   >
@@ -619,7 +632,7 @@ export function NodeInspector({
                     <button
                       type="button"
                       className="button button-small button-danger"
-                      disabled={!hasPlanner || releasing || epoch === null}
+                      disabled={!hasPlanner || nodeBlocked || releasing || epoch === null}
                       title={!hasPlanner ? '当前 Host 未启用 planner 能力组' : undefined}
                       onClick={() => void handleRelease()}
                     >
@@ -633,7 +646,7 @@ export function NodeInspector({
                     <button
                       type="button"
                       className="button button-small button-quiet"
-                      disabled={!hasMcp}
+                      disabled={!hasMcp || nodeBlocked}
                       title={!hasMcp ? '当前 Host 未启用 mcp 能力组' : undefined}
                       onClick={() => setReplanOpen(true)}
                     >
@@ -817,6 +830,7 @@ export function NodeInspector({
                             <button
                               type="button"
                               className="button button-small button-quiet"
+                              disabled={nodeBlocked}
                               onClick={() => setReviewingCe(ce)}
                             >
                               复核反例
@@ -911,7 +925,7 @@ export function NodeInspector({
                 taskId={taskId}
                 node={node}
                 onClose={() => setRoutingOpen(false)}
-                onSaved={onMutated}
+                onSaved={refreshNode}
               />
             ) : null}
             {dispatchModalOpen ? (
@@ -920,7 +934,7 @@ export function NodeInspector({
                 taskId={taskId}
                 node={dispatchTarget?.node ?? null}
                 onClose={() => setDispatchTarget(null)}
-                onSaved={onMutated}
+                onSaved={refreshNode}
               />
             ) : null}
             {replanModalOpen ? (

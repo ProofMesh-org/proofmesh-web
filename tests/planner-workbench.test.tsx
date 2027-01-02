@@ -107,7 +107,12 @@ describe('Planner workbench creation', () => {
       health.member_id = 'lin';
       await act(async () => { poll(); });
     } else {
+      const discard = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
       await act(async () => { rotateToken(); });
+      expect(screen.getByRole('dialog')).toBeVisible();
+      expect(hasUnsavedDrafts()).toBe(true);
+      await act(async () => { rotateToken(); });
+      expect(discard).toHaveBeenCalledTimes(2);
     }
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(hasUnsavedDrafts()).toBe(false);

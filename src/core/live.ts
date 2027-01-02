@@ -8,18 +8,23 @@
 
 import { useEffect, useRef } from 'react';
 import { POLL_INTERVAL_MS } from '@/api/config';
+import type { TaskScope } from '@/api/types';
 import { reads, type LiveView } from '@/api/endpoints';
 import type { LiveSnapshot } from '@/api/live';
 import { useQuery, type QueryResult } from './hooks';
-import { useSession } from './session';
+import { useSessionAccess } from './session';
 
-export function useLiveSnapshot(view: LiveView, enabled = true): QueryResult<LiveSnapshot> {
-  const { client, connected, authEpoch } = useSession();
+export function useLiveSnapshot(view: LiveView, enabled = true, scope?: TaskScope): QueryResult<LiveSnapshot> {
+  const { client, connected, authEpoch, bootstrap, rolesReady } = useSessionAccess();
+  // A freshly entered token must be checked by /health first. A concurrent
+  // 401 on a non-probe route would dismiss its form before the error arrives.
+  const ready = !connected || rolesReady || bootstrap.github_bound === true;
   const query = useQuery<LiveSnapshot>({
-    key: `cluster-live:${view}:${authEpoch}`,
+    key: JSON.stringify(['cluster-live', view, authEpoch, scope]),
     interval: POLL_INTERVAL_MS,
-    enabled,
-    fetcher: (signal) => reads.clusterLive(client, !connected, signal, view),
+    clearOnAccessError: true,
+    enabled: enabled && ready,
+    fetcher: (signal) => reads.clusterLive(client, !connected, signal, view, scope),
   });
 
   const { refresh } = query;
@@ -27,8 +32,9 @@ export function useLiveSnapshot(view: LiveView, enabled = true): QueryResult<Liv
   useEffect(() => {
     if (connectedRef.current === connected) return;
     connectedRef.current = connected;
-    refresh();
-  }, [connected, refresh]);
+    // Re-enabling the query after a token probe already starts a fresh read.
+    if (ready) refresh();
+  }, [connected, ready, refresh]);
 
   return query;
 }

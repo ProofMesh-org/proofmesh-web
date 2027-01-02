@@ -153,6 +153,7 @@ describe('routes', () => {
     const nav = screen.getByRole('navigation', { name: '主导航' });
     expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual([
       '首页',
+      '排行榜',
       '监控',
       '工作台',
       '研究项目',
@@ -398,7 +399,7 @@ describe('routes', () => {
     host({
       '/api/site-notices': () => {
         attempts += 1;
-        return attempts <= 2
+        return attempts === 1
           ? { status: 503, body: { error: 'notice store unavailable' } }
           : { body: { notices: [{ id: 9, body: '维护窗口已恢复', level: 'warning', public: true }] } };
       },
@@ -407,9 +408,10 @@ describe('routes', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('暂时无法读取公告：notice store unavailable');
     expect(screen.queryByText(/这条公告不存在/)).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: '返回公告列表' })).toHaveAttribute('href', '/notices');
+    expect(attempts).toBe(1);
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
     expect(await screen.findByText('维护窗口已恢复')).toBeInTheDocument();
-    expect(attempts).toBeGreaterThanOrEqual(3);
+    expect(attempts).toBe(2);
   });
 });
 

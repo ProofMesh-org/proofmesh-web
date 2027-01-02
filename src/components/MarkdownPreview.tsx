@@ -1,11 +1,71 @@
 /* Markdown body + edit/preview tabs used by workbench notes and planner guidance. */
 
-import { useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react';
-import 'katex/dist/katex.min.css';
-import { renderMarkdown } from '@/core/markdown';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react';
+import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 
-export function MarkdownBody({ source, className }: { source: string | null | undefined; className?: string }) {
-  const html = useMemo(() => renderMarkdown(source), [source]);
+// Plain guidance should not fetch the parser. Formatted text and math use
+// the same restricted pipeline, but only potential TeX loads KaTeX + fonts.
+type Renderer = Pick<typeof import('@/core/markdown'), 'renderMarkdown'>;
+function lazyRenderer(load: () => Promise<Renderer>) {
+  let cached: Renderer | undefined;
+  let pending: Promise<Renderer> | undefined;
+  return {
+    peek: () => cached,
+    read: () => pending ??= load().then(
+      (module) => (cached = module),
+      (error: unknown) => {
+        pending = undefined;
+        throw error;
+      },
+    ),
+  };
+}
+const renderers = {
+  basic: lazyRenderer(() => import('@/core/markdownBase')),
+  math: lazyRenderer(() => import('@/core/markdown')),
+};
+
+type BodyProps = { source: string | null | undefined; className?: string };
+
+export function MarkdownBody({ source, className }: BodyProps) {
+  if (!source?.trim()) return null;
+  if (source === source.trim() && /^[\p{L}\p{N}\p{M} ，。、；：？！]+$/u.test(source)) {
+    return <div className={className} data-markdown-body><p>{source}</p></div>;
+  }
+  const kind = /\$|\\[\[(]/.test(source) ? 'math' : 'basic';
+  return <FormattedBody key={kind} kind={kind} source={source} className={className} />;
+}
+
+function FormattedBody({ source, className, kind }: BodyProps & { kind: keyof typeof renderers }) {
+  const renderer = renderers[kind];
+  const [module, setModule] = useState(renderer.peek);
+  const [failed, setFailed] = useState(false);
+  const needed = !module && !failed;
+  useEffect(() => {
+    if (!needed) return;
+    let active = true;
+    renderer.read().then(
+      (loaded) => { if (active) setModule(loaded); },
+      () => { if (active) setFailed(true); },
+    );
+    return () => { active = false; };
+  }, [needed, renderer]);
+  const html = useMemo(() => module?.renderMarkdown(source), [module, source]);
+  // React escapes the current text while loading or on a chunk failure.
+  // Never render an earlier preview after the source/identity changes.
+  if (!module && source?.trim()) {
+    return (
+      <div className={className} aria-busy={needed}>
+        <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{source}</div>
+        {failed && (
+          <p className="hint" role="status">
+            排版资源加载失败，当前显示原文。{' '}
+            <button type="button" className="text-button" onClick={() => setFailed(false)}>重试加载</button>
+          </p>
+        )}
+      </div>
+    );
+  }
   if (!html) return null;
   return <div className={className} data-markdown-body dangerouslySetInnerHTML={{ __html: html }} />;
 }
@@ -43,6 +103,7 @@ export function MarkdownEditor({
   className,
 }: MarkdownEditorProps) {
   const [mode, setMode] = useState<'edit' | 'preview'>('edit');
+  const modeTabsRef = useSlidingIndicator<HTMLDivElement>(mode);
   const editTab = useRef<HTMLButtonElement>(null);
   const previewTab = useRef<HTMLButtonElement>(null);
 
@@ -69,7 +130,8 @@ export function MarkdownEditor({
 
   return (
     <>
-      <div className="editor-tabs" role="tablist" aria-label={ariaLabel}>
+      <div ref={modeTabsRef} className="editor-tabs sliding-tabs" role="tablist" aria-label={ariaLabel}>
+        <span className="sliding-indicator" aria-hidden="true" />
         <button
           type="button"
           className="editor-tab"

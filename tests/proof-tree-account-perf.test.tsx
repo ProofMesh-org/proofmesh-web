@@ -158,6 +158,7 @@ describe('Account sections · form input isolation from DataTable re-renders', (
             <ConfirmProvider>
               <PersonalTokensSection
                 identityKey="token:0:alice"
+                onRevoked={vi.fn()}
                 availableRoles={['planner', 'prover']}
               />
             </ConfirmProvider>

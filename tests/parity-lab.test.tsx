@@ -47,13 +47,13 @@ describe('Parity-Lab CLI guide host origin', () => {
   it('uses the configured API Host rather than the browser or a fixed domain', () => {
     window.__PROOFMESH_CONFIG__ = { api_base: 'https://stage-new.example/team' };
     render(<ParityLabCliGuide projectId={PARITY_LAB_PROJECT_ID} />);
-    expect(screen.getByRole('region', { name: '725 算力机接入速查' })).toHaveTextContent(
+    expect(screen.getByRole('region', { name: 'LAMPAS 算力机接入速查' })).toHaveTextContent(
       'https://stage-new.example/team/api/v4/projects/' + PARITY_LAB_PROJECT_ID + '/work?claimable=true',
     );
   });
 });
 
-describe('Parity-Lab 1218 workbench (#162)', () => {
+describe('LAMPAS workbench (#162)', () => {
   it('opens /projects/parity-lab-1218 directly (header is bench-agnostic per DEC-34 A) and shows read-only notice when uninitialized', async () => {
     window.__PROOFMESH_CONFIG__ = { bootstrap: anonymousBootstrap };
     mockHost({
@@ -67,16 +67,16 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
 
     renderAt(`/projects/${PARITY_LAB_PROJECT_ID}`);
     const nav = screen.getByRole('navigation', { name: '主导航' });
-    expect(within(nav).queryByRole('link', { name: 'Parity-Lab 1218' })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole('link', { name: 'LAMPAS' })).not.toBeInTheDocument();
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Parity-Lab 1218' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'LAMPAS' })).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: PARITY_LAB_TITLE })).toBeInTheDocument();
-    expect(await screen.findByRole('region', { name: '启动 Parity-Lab 1218 项目' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '启动 Parity-Lab 1218 项目' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: '启动 LAMPAS 项目' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '启动 LAMPAS 项目' })).not.toBeInTheDocument();
     expect(within(nav).getByRole('link', { name: '研究项目' })).toHaveAttribute('aria-current', 'page');
   });
 
-  it('lets an authorized planner/admin launch Parity-Lab 1218 in one click and transitions into the running workbench', async () => {
+  it('separates the ambiguous 404 from explicit creation and transitions into the running workbench', async () => {
     window.__PROOFMESH_CONFIG__ = { bootstrap: boundBootstrap('ada') };
     let launched = false;
     let benchEnabled = true;
@@ -209,7 +209,13 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
 
     renderAt(`/projects/${PARITY_LAB_PROJECT_ID}`);
 
-    const launchBtn = await screen.findByRole('button', { name: '启动 Parity-Lab 1218 项目' });
+    await screen.findByRole('heading', { name: '项目不存在或当前身份无权查看' });
+    expect(screen.queryByRole('button', { name: '启动 LAMPAS 项目' })).toBeNull();
+    expect(calls.every(({ method }) => method === 'GET')).toBe(true);
+    fireEvent.click(await screen.findByRole('button', { name: /查看创建选项/ }));
+    const launchBtn = await screen.findByRole('button', { name: '启动 LAMPAS 项目' });
+    expect(screen.getByRole('radio', { name: /私有/ })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: /公开/ }));
     expect(screen.getByRole('checkbox', { name: /此工单只做人工复核/ })).toBeChecked();
     fireEvent.change(screen.getByLabelText(/初始协作成员 ID/), { target: { value: 'bob, carol' } });
     fireEvent.click(launchBtn);
@@ -268,7 +274,8 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
       [`PUT ${base}/benches/parity-725`]: rejected,
     });
     renderAt(`/projects/${PARITY_LAB_PROJECT_ID}`);
-    fireEvent.click(await screen.findByRole('button', { name: '启动 Parity-Lab 1218 项目' }));
+    fireEvent.click(await screen.findByRole('button', { name: /查看创建选项/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '启动 LAMPAS 项目' }));
     expect(await screen.findByText(/已停止后续操作/)).toHaveTextContent(conflict);
     expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(conflict === 'project_exists' ? 0 : 1);
     expect(calls.some((c) => c.method === 'POST' && c.path === `${base}/work`)).toBe(false);
@@ -285,17 +292,18 @@ describe('Parity-Lab 1218 workbench (#162)', () => {
       [`POST ${base}/work`]: { status: 409, body: { error: 'work_id_conflict' } },
     });
     renderAt(`/projects/${PARITY_LAB_PROJECT_ID}`);
-    fireEvent.click(await screen.findByRole('button', { name: '启动 Parity-Lab 1218 项目' }));
+    fireEvent.click(await screen.findByRole('button', { name: /查看创建选项/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '启动 LAMPAS 项目' }));
     expect(await screen.findByText(/同名基线工单已存在/)).toBeVisible();
     expect(calls.filter((c) => c.method === 'POST' && c.path === `${base}/work`)).toHaveLength(1);
     expect(screen.getByText(/取消勾选可直接进入工作台/)).toBeVisible();
     fireEvent.click(screen.getByRole('checkbox', { name: /此工单只做人工复核/ }));
-    fireEvent.click(screen.getByRole('button', { name: '启动 Parity-Lab 1218 项目' }));
+    fireEvent.click(screen.getByRole('button', { name: '启动 LAMPAS 项目' }));
     await waitFor(() => expect(calls.filter((c) => c.method === 'GET' && c.path === base).length).toBeGreaterThan(1));
     expect(calls.filter((c) => c.method === 'POST' || c.method === 'PUT')).toHaveLength(3);
   });
 
-  it('supports claiming open work, submitting a 725 probe report, and non-author planner review', async () => {
+  it('supports claiming open work, submitting a LAMPAS probe report, and non-author planner review', async () => {
     const cfgSha = '820f66619a2f0fdf94a934d4c3fd8c2aa7caa6f56d21c855d893798a18db3ad3';
     const contentSha = '9c846cfe9838ba1c04a3791244a5c127b7b07f12963d24c2bb188cb9bca7ad31';
     let workState: 'OPEN' | 'LEASED' | 'SUBMITTED' = 'OPEN';

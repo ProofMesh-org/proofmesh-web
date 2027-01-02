@@ -1,0 +1,255 @@
+/* Keep provenance beside its own source, including on compact screens. */
+.monitor .stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+}
+
+.monitor .stat-value {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.monitor .stats.runtime-stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr));
+}
+
+.monitor .panel-heading,
+.monitor .panel-meta {
+  flex-wrap: wrap;
+}
+
+.monitor .monitor-scope {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-block: 14px;
+  padding: 10px 14px;
+  border-inline-start: 3px solid var(--accent-text);
+  border-radius: 0 8px 8px 0;
+  background: var(--accent-soft);
+  color: var(--muted);
+  font-size: var(--fs-sm, 13px);
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.monitor .monitor-scope strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.monitor .monitor-link,
+.monitor .monitor-targets a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min, 44px);
+  margin-inline-end: 12px;
+  color: var(--accent-text);
+  font-size: var(--fs-sm, 13px);
+  text-underline-offset: 3px;
+}
+
+.monitor .monitor-targets summary {
+  cursor: pointer;
+  padding-block: 6px;
+  color: var(--muted);
+  font-size: var(--fs-sm, 13px);
+}
+
+.monitor .monitor-targets[open] {
+  max-height: 16rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.monitor .monitor-targets a {
+  display: inline-block;
+  max-width: 100%;
+  min-height: 0;
+  padding-block: 8px;
+}
+
+.monitor .monitor-queue-readiness {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  min-width: 9em;
+}
+
+.monitor .monitor-queue-readiness .hint {
+  max-width: 22em;
+  overflow-wrap: anywhere;
+}
+
+.monitor .monitor-queue-readiness .queue-deps-count {
+  min-height: 30px;
+}
+
+.monitor .monitor-task-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 14px;
+}
+
+.monitor .monitor-task-controls .input {
+  flex: 1 1 260px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.monitor .monitor-task-controls .filter-pills {
+  flex: 1 1 auto;
+}
+
+.monitor .monitor-queues {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  margin: 0;
+}
+
+.monitor .monitor-queues > div {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.monitor .monitor-queues dt {
+  font-size: var(--fs-sm, 13px);
+  font-weight: 600;
+}
+
+.monitor .monitor-queues dd {
+  margin: 6px 0 0;
+  display: flex;
+  gap: 6px 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.monitor .monitor-queues strong {
+  color: var(--text);
+}
+
+.monitor .monitor-queues [data-waiting] {
+  border-color: color-mix(in srgb, var(--pit) 58%, var(--line));
+}
+
+.monitor :is(.lookup-form .field, .dispatch-controls .field, .activity-main, .activity-meta,
+  .panel-meta, .prover-members-title, .tier-card-head, .monitor-head-meta, .section-head > *) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.monitor :is(.lookup-result, .lookup-result .mono-text, .formula-code, .tier-models li) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.monitor .data-table td.is-mono :is(a, .member-status-cell, .status-id, .prover-model-cell) {
+  max-width: min(26rem, 55vw);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.monitor .data-table td.is-mono a {
+  display: inline-block;
+  padding-block: 6px;
+  text-underline-offset: 3px;
+}
+
+/* The overview is a single long column below 800px. Keep the alerts and
+ * online totals eager, then let the browser lay out the distant cards as
+ * they approach the viewport. Auto reuses each section's measured height
+ * on a return trip. The estimates only apply while a section is skipped. */
+@media screen and (max-width: 800px) {
+  .monitor .monitor-grid > .panel ~ .panel {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 17rem;
+  }
+
+  .monitor .monitor-grid > .panel ~ .panel-wide:has(.verifier-detail) {
+    contain-intrinsic-block-size: auto 46rem;
+  }
+
+  .monitor .prover-members .table-scroll {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 44rem;
+  }
+}
+
+@media (max-width: 560px) {
+  /* Let the four labels share the available padding instead of clipping
+   * the last tab. Large counts and enlarged fonts can still scroll. */
+  .monitor .monitor-tabs .subtabs {
+    display: flex;
+    width: 100%;
+  }
+
+  .monitor .monitor-tabs .subtab {
+    flex: 1 0 auto;
+    justify-content: center;
+    padding-inline: 1px;
+    font-size: clamp(12px, 3.45vw, var(--fs-sm));
+    gap: 3px;
+  }
+
+  .monitor .monitor-tabs .subtab-count {
+    padding-inline: 4px;
+  }
+
+  .monitor .priority-alert {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 4px 10px;
+    padding-block: 10px;
+  }
+
+  .monitor .priority-alert-label {
+    align-self: center;
+    overflow-wrap: anywhere;
+  }
+
+  .monitor .priority-alert > .button {
+    grid-column: 2;
+    justify-self: start;
+    min-height: var(--touch-min, 44px);
+  }
+
+  .monitor .data-table .data-table-sort {
+    min-height: var(--touch-min, 44px);
+  }
+
+  .monitor .monitor-scope {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .monitor :is(.tier-card-head, .prover-members-title) {
+    flex-wrap: wrap;
+  }
+
+  /* Keep every field and sort control accessible in the table's focusable scroller. */
+  .monitor .table-scroll .data-table :is(th, td).hide-mobile {
+    display: table-cell;
+  }
+
+  .monitor .monitor-task-controls .filter-pills {
+    gap: 6px;
+  }
+
+  .monitor .monitor-task-controls .filter-pill {
+    padding-inline: 9px;
+  }
+
+  .monitor .monitor-queue-readiness .queue-deps-count {
+    min-height: var(--touch-min, 44px);
+  }
+}

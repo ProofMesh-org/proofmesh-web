@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { MarkdownBody, MarkdownEditor } from '../src/components/MarkdownPreview';
@@ -63,9 +63,23 @@ describe('restricted Markdown + LaTeX renderer', () => {
     expect(container.textContent).toContain('after');
   });
 
-  it('renders note bodies through the same restricted pipeline', () => {
+  it('keeps only the current body when switching between math, plain text and Markdown', async () => {
+    const { container, rerender } = render(<MarkdownBody source="旧公式 $x^2$" />);
+    rerender(<MarkdownBody source="新的说明" />);
+    expect(container).toHaveTextContent('新的说明');
+    expect(container.querySelector('p')).not.toBeNull();
+    rerender(<MarkdownBody source="**新的强调** <script>ignored()</script>" />);
+    await waitFor(() => expect(container.querySelector('strong')).toHaveTextContent('新的强调'));
+    expect(container.querySelector('script')).toBeNull();
+    expect(container).not.toHaveTextContent('旧公式');
+    expect(container).not.toHaveTextContent('新的说明');
+    rerender(<MarkdownBody source={null} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('renders note bodies through the same restricted pipeline', async () => {
     const { container } = render(<MarkdownBody source={'**bold** and $x^2$'} className="wb-note-body" />);
-    expect(container.querySelector('strong')?.textContent).toBe('bold');
+    await waitFor(() => expect(container.querySelector('strong')?.textContent).toBe('bold'));
     expect(container.querySelector('.katex')).not.toBeNull();
   });
 });
@@ -89,7 +103,7 @@ describe('MarkdownEditor', () => {
     expect(field.validity.valueMissing).toBe(true);
   });
 
-  it('keeps the raw draft while toggling edit and preview', () => {
+  it('keeps the raw draft while toggling edit and preview', async () => {
     const raw = '草稿 $a^2+b^2=c^2$\n\n```lean\nexact h\n```';
     function Harness() {
       const [value, setValue] = useState('');
@@ -108,7 +122,7 @@ describe('MarkdownEditor', () => {
     const input = screen.getByRole('textbox') as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: raw } });
     fireEvent.click(screen.getByRole('tab', { name: '预览' }));
-    expect(screen.getByRole('tabpanel', { name: '预览' }).querySelector('.katex')).not.toBeNull();
+    await waitFor(() => expect(screen.getByRole('tabpanel', { name: '预览' }).querySelector('.katex')).not.toBeNull());
     expect(screen.getByRole('tabpanel', { name: '预览' }).querySelector('pre code')?.textContent).toContain(
       'exact h',
     );

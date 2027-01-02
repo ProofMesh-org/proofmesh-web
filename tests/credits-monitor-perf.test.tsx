@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider, ToastProvider } from '../src/components/ui';
@@ -137,8 +137,8 @@ describe('credits lazy markdown & monitor memoized panels', () => {
     expect(screen.getByText('gemini-3-pro')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: '预览' }));
-    expect(screen.queryByText(/## 贡献致谢清单/)).toBeNull();
     expect(await screen.findByRole('heading', { name: '贡献致谢清单' })).toBeVisible();
+    expect(screen.queryByText(/## 贡献致谢清单/)).toBeNull();
   });
 
   it('keeps model tier catalog and leaderboard efficiency panels interactive across input & filter toggles', async () => {
@@ -232,12 +232,12 @@ describe('credits lazy markdown & monitor memoized panels', () => {
     expect(screen.getByText('gemini-3-pro')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: '排行榜与动态' }));
-    expect(await screen.findByRole('heading', { name: '模型效率榜' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '模型贡献统计' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '只看在线' }));
     expect(screen.getByText('antigravity')).toBeInTheDocument();
   });
 
-  it('recovers from attribution markdown preview chunk failure with retry while keeping raw markdown accessible', async () => {
+  it.each(['settled', 'pending'])('recovers from attribution markdown preview chunk failure with retry while keeping raw markdown accessible (%s preload)', async (preload) => {
     writeStoredToken('pm-test-planner');
     mockHost({
       'GET /api/web/bootstrap': {
@@ -263,14 +263,11 @@ describe('credits lazy markdown & monitor memoized panels', () => {
       },
     });
 
-    let attempts = 0;
-    const flakyLoader = vi.fn(async () => {
-      attempts += 1;
-      if (attempts <= 3) {
-        throw new Error('Failed to fetch dynamically imported module');
-      }
-      return MarkdownBody;
-    });
+    const failure = new Error('Failed to fetch dynamically imported module');
+    let rejectPreload!: (error: Error) => void;
+    const flakyLoader = vi.fn<() => Promise<typeof MarkdownBody>>()
+      .mockImplementationOnce(() => new Promise<never>((_, reject) => { rejectPreload = reject; }))
+      .mockRejectedValue(failure);
 
     renderAt(
       '/workbench/T-recover',
@@ -292,17 +289,30 @@ describe('credits lazy markdown & monitor memoized panels', () => {
     expect(await screen.findByText(/## 恢复后标题/)).toBeVisible();
     expect(screen.getByRole('button', { name: '复制贡献鸣谢' })).toBeInTheDocument();
 
-    // Preload failed on attempt 1; clicking preview tries attempt 2 and shows recoverable alert.
+    // Opening preview shares an in-flight preload, but starts another load after a failed preload.
+    await waitFor(() => expect(flakyLoader).toHaveBeenCalledTimes(1));
+    if (preload === 'settled') await act(async () => { rejectPreload(failure); });
     fireEvent.click(screen.getByRole('tab', { name: '预览' }));
+    if (preload === 'pending') {
+      expect(screen.getByText('正在加载预览组件…')).toBeVisible();
+      await act(async () => { rejectPreload(failure); });
+    }
     expect(await screen.findByRole('alert')).toHaveTextContent(/加载预览组件失败/);
 
-    // User can inspect raw Markdown, come back to preview (attempt 3 fails), then click explicit retry (attempt 4 succeeds).
+    const firstPreviewLoads = preload === 'pending' ? 1 : 2;
+    expect(flakyLoader).toHaveBeenCalledTimes(firstPreviewLoads);
     fireEvent.click(screen.getByRole('button', { name: '查看原始 Markdown' }));
     expect(screen.getByText(/## 恢复后标题/)).toBeVisible();
 
     fireEvent.click(screen.getByRole('tab', { name: '预览' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/加载预览组件失败/);
+    expect(flakyLoader).toHaveBeenCalledTimes(firstPreviewLoads + 1);
+
+    // Only the explicit retry gets a working chunk, irrespective of the preload timing.
+    flakyLoader.mockResolvedValueOnce(MarkdownBody);
     fireEvent.click(screen.getByRole('button', { name: '重试加载预览' }));
+    expect(flakyLoader).toHaveBeenCalledTimes(firstPreviewLoads + 2);
     expect(await screen.findByRole('heading', { name: '恢复后标题' })).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

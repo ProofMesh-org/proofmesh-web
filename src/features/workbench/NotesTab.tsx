@@ -1,15 +1,6 @@
 /* Sub-tab 3: Task notes & planner broadcasts timeline + composer. */
 
-import { useBeforeUnload, useBlocker } from 'react-router-dom';
-import {
-  memo,
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-} from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { errorMessage } from '@/api/client';
 import { hasMcpCapability } from '@/api/config';
 import { commands, mcpToolResult } from '@/api/endpoints';
@@ -17,11 +8,12 @@ import type { TaskDetail, TaskNote } from '@/api/types';
 import { Badge, Modal, useToast } from '@/components/ui';
 import { MarkdownBody, MarkdownEditor } from '@/components/MarkdownPreview';
 import { useUnsavedDraftGuard } from '@/core/chunkRecovery';
-import { formatInteger, summarizeText } from '@/core/format';
+import { summarizeText } from '@/core/format';
 import type { QueryResult } from '@/core/hooks';
 import { isVerifierOnlyRoles } from '@/core/roles';
 import { useSession } from '@/core/session';
-import { useCappedNodeFilter } from './nodeSelectFilter';
+import { useLocalEdits } from './DraftRevisions';
+import { NodePicker } from './NodePicker';
 import {
   NOTE_KIND_OPTIONS,
   formatTimestamp,
@@ -36,33 +28,26 @@ export interface NotesTabProps {
   query: QueryResult<NotesEnvelope>;
   onJumpNode: (nodeId: string) => void;
   onNotePosted: () => void;
+  setNoteDirty: (dirty: boolean) => void;
   historyRows?: TaskNote[];
   onToggleHistory: () => void;
   onLoadMoreHistory?: () => void;
 }
 
-// The note stays mounted across tabs. Only leaving this task discards it.
-function UnsavedNoteGuard() {
-  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
-    currentLocation.pathname !== nextLocation.pathname);
-  useBeforeUnload((event) => {
-    event.preventDefault();
-    event.returnValue = '';
-  });
-  if (blocker.state !== 'blocked') return null;
-  return (
-    <Modal open size="sm" title="笔记尚未发布" onClose={blocker.reset} footer={
-      <>
-        <button className="button" onClick={blocker.reset}>留在任务</button>
-        <button className="button button-danger" onClick={blocker.proceed}>丢弃并离开</button>
-      </>
-    }>
-      <p>离开任务将丢弃未发布的笔记。</p>
-    </Modal>
-  );
-}
+// Native Hosts return the inserted record. Older Hosts can acknowledge with
+// { ok: true } or wrap the record in "note". An empty response is ambiguous.
+type NoteReceipt = Partial<TaskNote> & { ok?: boolean; note?: Partial<TaskNote> };
 
-const MAX_NOTE_NODE_OPTIONS = 300;
+function confirmsNote(receipt: NoteReceipt | string | null, taskId: string, nodeId: string, kind: string) {
+  if (!receipt || typeof receipt !== 'object' || receipt.ok === false) return false;
+  const id = receipt.note?.note_id ?? receipt.note_id;
+  if (receipt.ok !== true && !(typeof id === 'string' ? id.trim() : Number.isSafeInteger(id))) return false;
+  return [receipt, receipt.note].every((note) => !note || (
+    (note.task_id === undefined || note.task_id === taskId)
+    && (note.node_id === undefined || (note.node_id ?? '') === nodeId)
+    && (note.kind === undefined || note.kind === kind)
+  ));
+}
 
 const NotesTimeline = memo(function NotesTimeline({
   notes,
@@ -128,7 +113,7 @@ const NotesTimeline = memo(function NotesTimeline({
 });
 
 export function NotesTab({
-  task, query, onJumpNode, onNotePosted, historyRows, onToggleHistory, onLoadMoreHistory,
+  task, query, onJumpNode, onNotePosted, setNoteDirty, historyRows, onToggleHistory, onLoadMoreHistory,
 }: NotesTabProps) {
   const { client, connected, isPlanner, isAdmin, roles, rolesReady, bootstrap } = useSession();
   const toast = useToast();
@@ -140,21 +125,21 @@ export function NotesTab({
   const canPost = connected && rolesReady && !isVerifierOnlyRoles(roles) && hasMcp;
   const canBroadcast = isPlanner || isAdmin;
 
-  const [kind, setKind] = useState('proof_idea');
-  const [nodeId, setNodeId] = useState('');
-  const [content, setContent] = useState('');
-  const allNodes = task.nodes ?? [];
-  const {
-    nodeFilter,
-    setNodeFilter,
-    effectiveNeedle: effectiveNodeNeedle,
-    showFilterInput,
-  } = useCappedNodeFilter(allNodes.length, MAX_NOTE_NODE_OPTIONS);
-  const nodeById = useMemo(
-    () => new Map(allNodes.map((node) => [node.node_id, node])),
-    [allNodes],
-  );
-  const target = nodeId ? nodeById.get(nodeId) : undefined;
+  const edits = useLocalEdits();
+  const [kind, setKind] = useState(edits.note.kind);
+  const [nodeId, setNodeId] = useState(edits.note.nodeId);
+  const [content, setContent] = useState(edits.note.content);
+  const nodeOptions = useMemo(() => canPost ? [
+    { value: '', label: '整个任务' },
+    ...(task.nodes ?? []).map((node) => ({
+      value: node.node_id,
+      status: node.status,
+      priority: ['VERIFIED', 'PRUNED', 'DECOMPOSED'].includes(node.status) ? 1 : 0,
+      label: `${node.node_id}（${nodeStatusMeta(node.status).label}）`,
+    })),
+  ] : [], [canPost, task.nodes]);
+  const target = useMemo(() => nodeId ? task.nodes?.find((node) => node.node_id === nodeId) : undefined,
+    [nodeId, task.nodes]);
   const canUseTemplate = target && Number.isInteger(target.version) && (kind === 'proof_idea' || kind === 'blocker');
   const [editorRevision, setEditorRevision] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -171,71 +156,25 @@ export function NotesTab({
     [],
   );
 
-  const noteNodeOptions = useMemo(() => {
-    if (allNodes.length <= MAX_NOTE_NODE_OPTIONS) {
-      return {
-        options: allNodes.map((node) => ({
-          nodeId: node.node_id,
-          label: `${node.node_id}（${nodeStatusMeta(node.status).label}）`,
-        })),
-        matchedCount: allNodes.length,
-        truncated: false,
-      };
-    }
-
-    const activeMatches: typeof allNodes = [];
-    const settledMatches: typeof allNodes = [];
-    for (const node of allNodes) {
-      const statusLabel = nodeStatusMeta(node.status).label;
-      if (
-        effectiveNodeNeedle &&
-        !node.node_id.toLowerCase().includes(effectiveNodeNeedle) &&
-        !node.status.toLowerCase().includes(effectiveNodeNeedle) &&
-        !statusLabel.toLowerCase().includes(effectiveNodeNeedle)
-      ) {
-        continue;
-      }
-      if (node.status === 'VERIFIED' || node.status === 'PRUNED' || node.status === 'DECOMPOSED') {
-        settledMatches.push(node);
-      } else {
-        activeMatches.push(node);
-      }
-    }
-
-    const matchedCount = activeMatches.length + settledMatches.length;
-    const combined =
-      matchedCount > MAX_NOTE_NODE_OPTIONS
-        ? [...activeMatches, ...settledMatches].slice(0, MAX_NOTE_NODE_OPTIONS)
-        : [...activeMatches, ...settledMatches];
-    const options = combined.map((node) => ({
-      nodeId: node.node_id,
-      label: `${node.node_id}（${nodeStatusMeta(node.status).label}）`,
-    }));
-    if (target && !options.some((opt) => opt.nodeId === target.node_id)) {
-      if (options.length >= MAX_NOTE_NODE_OPTIONS) options.pop();
-      options.unshift({
-        nodeId: target.node_id,
-        label: `${target.node_id}（${nodeStatusMeta(target.status).label}）`,
-      });
-    }
-    return {
-      options,
-      matchedCount,
-      truncated: matchedCount > MAX_NOTE_NODE_OPTIONS,
-    };
-  }, [allNodes, target, effectiveNodeNeedle]);
-
   const dirty = Boolean(content || nodeId || kind !== 'proof_idea');
   useUnsavedDraftGuard(dirty);
+  useLayoutEffect(() => { setNoteDirty(dirty); }, [dirty, setNoteDirty]);
+  const revision = useRef(0);
+  useLayoutEffect(() => {
+    edits.note = { content, nodeId, kind };
+    return () => { revision.current += 1; };
+  }, [edits, content, nodeId, kind]);
+  const missingTarget = Boolean(nodeId && !target);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!canPost || busy) return;
+    if (!canPost || busy || missingTarget || (kind === 'planner_broadcast' && !canBroadcast)) return;
     const trimmed = content.trim();
     if (!trimmed) {
       setFormError('请输入笔记内容');
       return;
     }
+    const posting = revision.current;
     setBusy(true);
     setFormError('');
     try {
@@ -246,7 +185,11 @@ export function NotesTab({
         content: trimmed,
         ...(nodeId ? { node_id: nodeId } : {}),
       });
-      mcpToolResult(reply);
+      if (posting !== revision.current) return;
+      if (!confirmsNote(mcpToolResult<NoteReceipt>(reply), task.task_id, nodeId, kind)) {
+        setFormError('无法确认这条笔记是否已发布，已保留草稿。请刷新时间线核对后再试。');
+        return;
+      }
       setContent('');
       setEditorRevision((value) => value + 1);
       setNodeId('');
@@ -262,7 +205,6 @@ export function NotesTab({
 
   return (
     <div className="split" data-ratio="wide-start">
-      {dirty && <UnsavedNoteGuard />}
       <section className="card stack" aria-label="笔记与公告时间线">
         <div className="section-head">
           <h2>{data || historyRows?.length ? `时间线（${notes.length}）` : '时间线'}</h2>
@@ -337,37 +279,16 @@ export function NotesTab({
               <label className="field-label" htmlFor="wb-note-node">
                 关联节点（可选）
               </label>
-              {showFilterInput ? (
-                <input
-                  type="search"
-                  className="input wb-mono-input"
-                  aria-label="筛选关联节点"
-                  disabled={busy}
-                  placeholder={`筛选关联节点 ID 或状态（共 ${formatInteger(allNodes.length)} 个）…`}
-                  value={nodeFilter}
-                  onChange={(event) => setNodeFilter(event.target.value)}
-                  style={{ marginBottom: 6 }}
-                />
-              ) : null}
-              <select
+              <NodePicker
                 id="wb-note-node"
+                aria-label="关联节点（可选）"
                 disabled={busy}
-                className="select"
                 value={nodeId}
-                onChange={(event) => setNodeId(event.target.value)}
-              >
-                <option value="">整个任务</option>
-                {noteNodeOptions.options.map((opt) => (
-                  <option key={opt.nodeId} value={opt.nodeId}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              {noteNodeOptions.truncated ? (
-                <span className="field-hint">
-                  当前展示 {formatInteger(noteNodeOptions.options.length)} / {formatInteger(noteNodeOptions.matchedCount)} 个节点，输入关键字可检索任意节点。
-                </span>
-              ) : null}
+                options={nodeOptions}
+                onChange={setNodeId}
+                placeholder={`${nodeId}（不在当前节点列表中）`}
+              />
+              {missingTarget && <p role="alert">关联节点已不可用，请重新选择后发布。</p>}
             </div>
 
             <div className="field">
@@ -414,7 +335,7 @@ export function NotesTab({
             ) : null}
 
             <div>
-              <button type="submit" className="button button-small button-primary" disabled={busy}>
+              <button type="submit" className="button button-small button-primary" disabled={busy || missingTarget}>
                 {busy ? '发布中…' : '发布笔记'}
               </button>
             </div>

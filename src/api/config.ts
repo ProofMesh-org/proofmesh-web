@@ -76,6 +76,17 @@ export function hasPlannerFlowAdmin(bootstrap: BootstrapResponse): boolean {
   return bootstrap.capabilities?.includes('planner_flow_admin') === true;
 }
 
+/** Detailed member points history (`/api/me/points`). Opt-in by Host capability. */
+export function hasMemberPointsCapability(bootstrap: BootstrapResponse): boolean {
+  return bootstrap.capabilities?.includes('member_points') === true;
+}
+
+/** Server-hosted contributor profile read/write routes (`/api/me/profile`, `/api/profiles/{id}`).
+ *  Strictly opt-in so older Hosts never receive speculative 404 probes. */
+export function hasProfilesCapability(bootstrap: BootstrapResponse): boolean {
+  return bootstrap.capabilities?.includes('profiles') === true;
+}
+
 /** MCP HTTP JSON-RPC channel (POST /mcp and verification jobs). */
 export function hasMcpCapability(bootstrap: BootstrapResponse): boolean {
   return hasCapability(bootstrap, 'mcp');

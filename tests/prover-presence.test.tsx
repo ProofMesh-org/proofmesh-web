@@ -1,6 +1,6 @@
 /* Tests for Prover Working / Connected online presence (ProofMesh #1093 / Host #1117). */
 
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../src/App';
@@ -276,7 +276,10 @@ describe('Monitor Overview Prover presence', () => {
 
   it('renders signed-in Prover member list with working/connected states and state filters', async () => {
     mockHost(authenticatedRoutes(presenceSnapshot()));
-    renderMonitorIsolated('/monitor');
+    // Resolving the session replaces the initial public snapshot with a member read.
+    await act(async () => {
+      renderMonitorIsolated('/monitor');
+    });
 
     const onlinePanel = await screen.findByRole('region', { name: '在线' });
     expect(within(onlinePanel).getByText('解题中 2')).toBeInTheDocument();

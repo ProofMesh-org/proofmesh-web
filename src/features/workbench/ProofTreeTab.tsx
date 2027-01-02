@@ -2,8 +2,10 @@
 
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NodeDetail, TaskDetail } from '@/api/types';
-import type { TreeFilter, TreeOverview } from '@/api/taskTree';
+import type { TreeFilter } from '@/api/taskTree';
+import type { WorkbenchTree } from './observedLocks';
 import { formatInteger } from '@/core/format';
+import { useSlidingIndicator } from '@/core/useSlidingIndicator';
 import { NodeInspector } from './NodeInspector';
 import { PagedProofTree } from './PagedProofTree';
 import { ProofTreeRow } from './ProofTreeRow';
@@ -23,7 +25,7 @@ const NODE_FILTERS: Array<{ id: TreeFilter; label: string }> = [
 ];
 
 export interface ProofTreeTabProps {
-  task: TaskDetail | TreeOverview;
+  task: TaskDetail | WorkbenchTree;
   taskUpdatedAt: number;
   refreshOverview: () => void;
   selectedNodeId: string | null;
@@ -101,6 +103,7 @@ export function ProofTreeTab({
     (requestedFilter === 'FAILED_HISTORY' && missingHistory > 0) ||
     (requestedFilter === 'VERIFYING' && !hasVerifying);
   const filter = unsupported ? 'ALL' : requestedFilter;
+  const nodeFilterTabsRef = useSlidingIndicator<HTMLDivElement>(filter);
   useEffect(() => {
     if (filter !== requestedFilter) setFilter(filter);
   }, [filter, requestedFilter]);
@@ -236,7 +239,8 @@ export function ProofTreeTab({
             </div>
           </div>
 
-          <div className="wb-pills" role="group" aria-label="按节点状态筛选">
+          <div ref={nodeFilterTabsRef} className="wb-pills sliding-tabs" role="group" aria-label="按节点状态筛选">
+            <span className="sliding-indicator" aria-hidden="true" />
             {NODE_FILTERS.filter(item =>
               (item.id !== 'VERIFYING' || hasVerifying) && (item.id !== 'STAGED' || hasStaged),
             ).map((item) => {
@@ -270,6 +274,7 @@ export function ProofTreeTab({
       {tree ? (
         <PagedProofTree
           root={tree.root}
+          observedLocks={tree.observedLocks}
           total={tree.counts.ALL}
           query={query.trim()}
           filter={filter}

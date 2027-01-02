@@ -1,10 +1,12 @@
 import { memo, useRef } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { errorMessage } from '@/api/client';
+import { Link } from 'react-router-dom';
+import { ApiError, errorMessage } from '@/api/client';
 import { CopyButton } from '@/components/ui';
 import { useQuery } from '@/core/hooks';
 import { useSessionAccess } from '@/core/session';
 import { readCollection, type ClaimableWork, type MemberCollection, type PendingDelivery } from './memberReads';
+import { canReviewDelivery } from './projectAccess';
+import { useResearchList } from './researchLists';
 import { evidenceLabel, researchKindLabel, verificationLabel } from './verification';
 import './MemberQueues.css';
 
@@ -44,12 +46,18 @@ const DeliveryRow = memo(function DeliveryRow({
   item: PendingDelivery;
   locationState: unknown;
 }) {
+  const session = useSessionAccess();
   const evidence = evidenceLabel(item.evidence_level);
   return (
     <li>
       <strong><Link state={locationState} to={`/projects/${encodeURIComponent(item.project_id)}/deliveries/${encodeURIComponent(item.delivery_id)}`}>{item.work_id} · 版本 {item.version}</Link></strong>
       <p>{item.bench_id} · {researchKindLabel(item.kind)} · 作者 {item.author_id}</p>
       <p>{evidence} · 复核状态：待复核 · 验证状态：{verificationLabel(item.verification_status)}</p>
+      <p className="member-review-guidance">
+        {session.memberId === item.author_id ? '你是作者，需他人复核。'
+          : canReviewDelivery(session, item.author_id) ? '如已加入本项目，可查看原文后独立复核。'
+            : '仅查看。复核需要项目成员身份和规划权限。'}
+      </p>
       <Identifier label="交付" id={item.delivery_id} />
     </li>
   );
@@ -65,16 +73,9 @@ function Collection({
   refreshToken?: number;
 }) {
   const { client, memberId, authEpoch } = useSessionAccess();
-  const { pathname, search, hash, state } = useLocation();
-  const navigate = useNavigate();
-  // Keep both cursor stacks on this history entry, scoped to its reader.
-  const scope = JSON.stringify([projectId, memberId, authEpoch]);
-  const queues = state?.queues?.scope === scope ? state.queues : { scope };
-  const history: string[] = queues[kind] ?? [];
-  const setHistory = (cursors: string[]) => navigate({ pathname, search, hash }, {
-    replace: true,
-    state: { ...state, queues: { ...queues, [kind]: cursors } },
-  });
+  const work = kind === 'work';
+  const title = work ? '可认领工作' : '待复核交付';
+  const { history, setHistory, listProps, moved, state } = useResearchList(title, projectId);
   const after = history.at(-1);
   const identityRef = useRef<{ authEpoch: number; memberId: string | null; hydrated: boolean; gen: number }>({
     authEpoch,
@@ -92,12 +93,10 @@ function Collection({
     }
   }
   const { data, error, loading, refresh } = useQuery({
-    clearDataOnUnauthorized: true,
+    clearOnAccessError: true,
     key: JSON.stringify([projectId, kind, after, refreshToken, authEpoch, identityRef.current.gen]),
     fetcher: (signal) => readCollection(client, signal, projectId, kind, after),
   });
-  const work = kind === 'work';
-  const title = work ? '可认领工作' : '待复核交付';
   const next = data?.next;
   const restart = after ? () => setHistory([]) : refresh;
   const empty = after ? (work ? '本页已无工作' : '本页已无交付') : '暂无' + title;
@@ -109,10 +108,13 @@ function Collection({
           {after ? '刷新并返回首页' : '刷新'}
         </button>
       </header>
-      {!work && <p className="hint">人工复核与可信验证分别记录。复核通过不会改变验证结论。</p>}
+      <p className="hint">{work
+        ? '这是上次读取时开放的工单。仅项目成员可申请，认领时还需通过调度检查。'
+        : '人工复核与可信验证分别记录。复核通过不会改变验证结论。'}</p>
+      {moved && <p role="status">原条目已移出当前队列，请查看更新后的列表。</p>}
       {error ? (
         <div className="stack" role="alert">
-          <p>{errorMessage(error)}</p>
+          <p>{error instanceof ApiError && error.status === 404 ? '队列不存在或当前身份无权查看。' : errorMessage(error)}</p>
           <button type="button" className="button button-small" disabled={loading} onClick={refresh}>
             {loading ? '重试中…' : '重试'}
           </button>
@@ -122,7 +124,7 @@ function Collection({
       ) : data.rows.length === 0 ? (
         <p role="status">{empty}</p>
       ) : (
-        <ul>
+        <ul {...listProps} tabIndex={0} aria-label={title + '滚动列表'}>
           {data.kind === 'work'
             ? data.rows.map((work) => <WorkRow key={work.work_id} work={work} locationState={state} />)
             : data.rows.map((item) => <DeliveryRow key={item.delivery_id} item={item} locationState={state} />)}
