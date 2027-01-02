@@ -109,7 +109,8 @@ describe('workbench directory navigation', () => {
   it('honors an old search bookmark, strips untrusted parameters and clamps only after the first read', async () => {
     const { router, calls } = openDirectory('/workbench?q=private-owner&status=bad&sort=invalid&page=40&pageSize=6&next=https://example.com/');
     await screen.findByRole('link', { name: 'Module.26' });
-    expect(router.state.location.search).toBe('?page=5&pageSize=6');
+    // Rows use the clamped page during render. The URL follows in useDirectoryRestore's effect.
+    await waitFor(() => expect(router.state.location.search).toBe('?page=5&pageSize=6'));
     expect(JSON.stringify(router.state.location.state)).not.toContain('private-owner');
     expect(screen.getByLabelText('搜索任务')).toHaveValue('private-owner');
     fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));

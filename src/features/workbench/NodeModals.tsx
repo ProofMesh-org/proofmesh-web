@@ -1,6 +1,6 @@
 /* Planner/Admin node-level action modals: guidance, routing, dispatch, replan, counterexample review. */
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { commands, mcpToolResult } from '@/api/endpoints';
 import type {
@@ -810,42 +810,45 @@ export function ReplanModal({
 
 /* -------------------------- Counterexample Modal -------------------------- */
 
-export function CounterexampleModal({
-  open,
-  taskId,
-  node,
-  evidence,
-  onClose,
-  onSaved,
-}: {
+interface CounterexampleModalProps {
   open: boolean;
   taskId: string;
   node: NodeRow | null;
   evidence: CountCounterexample | null;
   onClose: () => void;
   onSaved: () => void;
-}) {
+}
+
+export function CounterexampleModal(props: CounterexampleModalProps) {
+  const { open, taskId, node, evidence } = props;
+  if (!open || !node || !evidence) return null;
+  const canConfirm = node.status !== 'VERIFIED' && node.status !== 'VERIFYING';
+  // Start with the correct decision before the dialog receives focus. A
+  // refreshed copy of the same evidence must keep the operator's edits.
+  return (
+    <CounterexampleForm
+      key={JSON.stringify([taskId, node.node_id, evidence.failure_id, canConfirm])}
+      {...props}
+      canConfirm={canConfirm}
+    />
+  );
+}
+
+function CounterexampleForm({
+  open, taskId, node, evidence, onClose, onSaved, canConfirm,
+}: CounterexampleModalProps & { canConfirm: boolean }) {
   const { client } = useSession();
   const toast = useToast();
   const noteRef = useRef<HTMLTextAreaElement>(null);
-  const [decision, setDecision] = useState<'confirm' | 'dismiss'>('dismiss');
+  const [decision, setDecision] = useState<'confirm' | 'dismiss'>(canConfirm ? 'confirm' : 'dismiss');
   const [reviewNote, setReviewNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-
-  const canConfirm = node ? node.status !== 'VERIFIED' && node.status !== 'VERIFYING' : false;
-
-  const nodeId = node?.node_id;
-  const failureId = evidence?.failure_id;
-  useEffect(() => {
-    if (!open || !evidence) return;
-    setDecision(canConfirm ? 'confirm' : 'dismiss');
-    setReviewNote('');
-    setBusy(false);
-    setError('');
-    // Initialize form only when opening or switching target evidence.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, nodeId, failureId, canConfirm]);
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -868,8 +871,9 @@ export function CounterexampleModal({
           : `已驳回反例 #${evidence.failure_id}`,
         { tone: 'success' },
       );
+      // Refresh even after Escape, but never close a newer review, including a reopen of the same evidence.
       onSaved();
-      onClose();
+      if (mounted.current) onClose();
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
