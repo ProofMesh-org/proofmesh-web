@@ -243,22 +243,22 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
   failed: boolean;
   retry: () => void;
 }) {
-  const { client, authEpoch, bootstrap, bootstrapReady, canOpenWorkbench, memberId } = useSession();
+  const { client, connected, authEpoch, bootstrap, bootstrapReady, canOpenWorkbench, memberId } = useSession();
   const canReadBoard = bootstrapReady && canOpenWorkbench;
   const githubUnbound = githubBindingState(bootstrap) === 'unbound';
 
-  const [boardScope, setBoardScope] = useState<'season' | 'historical'>('season');
-  const [hasDualBoardsSeen, setHasDualBoardsSeen] = useState(false);
+  const boardKey = canReadBoard ? `monitor-leaderboard:${authEpoch}:${connected}` : null;
+  const [historicalKey, setHistoricalKey] = useState<string | null>(null);
+  const viewingHistorical = boardKey !== null && historicalKey === boardKey;
 
   const leaderboardQuery = useMonitorQuery<Leaderboard>({
-    key: canReadBoard ? `monitor-leaderboard:${authEpoch}` : null,
-    enabled: active && (boardScope === 'season' || !hasDualBoardsSeen),
+    key: boardKey,
+    enabled: active && !viewingHistorical,
     fetcher: (signal) => reads.leaderboard(client, signal),
   });
 
   const hasDualBoards = leaderboardQuery.data?.historical_available === true;
-  if (hasDualBoards && !hasDualBoardsSeen) setHasDualBoardsSeen(true);
-  const activeScope: 'season' | 'historical' = hasDualBoards && boardScope === 'historical' ? 'historical' : 'season';
+  const activeScope: 'season' | 'historical' = hasDualBoards && viewingHistorical ? 'historical' : 'season';
 
   const historicalQuery = useMonitorQuery<Leaderboard>({
     key: canReadBoard && activeScope === 'historical' ? `monitor-leaderboard-historical:${authEpoch}` : null,
@@ -573,7 +573,7 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
               type="button"
               className="filter-pill"
               aria-pressed={activeScope === 'season'}
-              onClick={() => setBoardScope('season')}
+              onClick={() => setHistoricalKey(null)}
             >
               S1 动态积分榜
               <span className="filter-pill-count">{formatInteger(seasonMembers.length)}</span>
@@ -582,7 +582,7 @@ export function LeaderboardTab({ snapshot, active, failed, retry }: {
               type="button"
               className="filter-pill"
               aria-pressed={activeScope === 'historical'}
-              onClick={() => setBoardScope('historical')}
+              onClick={() => setHistoricalKey(boardKey)}
             >
               历史总贡献榜
               {historicalCount !== null ? (

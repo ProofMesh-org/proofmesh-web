@@ -1,6 +1,6 @@
 /* Node detail inspector panel shown beside (or below on mobile) the proof tree. */
 
-import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, errorMessage } from '@/api/client';
 import { hasMcpCapability, hasPlannerCapability } from '@/api/config';
 import { useQuery } from '@/core/hooks';
@@ -130,35 +130,28 @@ function LeaseRemainingText({
   expiresAt: number;
   serverTime?: number | null;
 }) {
-  const [clockOffsetMs, setClockOffsetMs] = useState(() =>
-    typeof serverTime === 'number' && Number.isFinite(serverTime)
-      ? serverTime * 1000 - Date.now()
-      : 0,
+  const clockOffsetMs = useMemo(
+    () =>
+      typeof serverTime === 'number' && Number.isFinite(serverTime)
+        ? serverTime * 1000 - Date.now()
+        : 0,
+    [serverTime],
   );
-  useEffect(() => {
-    if (typeof serverTime === 'number' && Number.isFinite(serverTime)) {
-      setClockOffsetMs(serverTime * 1000 - Date.now());
-    }
-  }, [serverTime]);
 
-  const [nowMs, setNowMs] = useState(() => Date.now() + clockOffsetMs);
+  const [localNowMs, setLocalNowMs] = useState(() => Date.now());
   useEffect(() => {
-    setNowMs(Date.now() + clockOffsetMs);
     const tick = () => {
-      if (!document.hidden) setNowMs(Date.now() + clockOffsetMs);
+      if (!document.hidden) setLocalNowMs(Date.now());
     };
     const timer = window.setInterval(tick, 1000);
-    const onVisible = () => {
-      if (!document.hidden) setNowMs(Date.now() + clockOffsetMs);
-    };
-    document.addEventListener('visibilitychange', onVisible);
+    document.addEventListener('visibilitychange', tick);
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
+      document.removeEventListener('visibilitychange', tick);
     };
-  }, [clockOffsetMs, expiresAt]);
+  }, []);
 
-  return <>{`到期 ${formatClock(expiresAt)}（${formatLeaseRemaining(expiresAt, nowMs)}）`}</>;
+  return <>{`到期 ${formatClock(expiresAt)}（${formatLeaseRemaining(expiresAt, localNowMs + clockOffsetMs)}）`}</>;
 }
 
 export function NodeInspector({

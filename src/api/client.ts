@@ -72,10 +72,15 @@ type InflightEntry = {
   promise: Promise<unknown>;
   controller: AbortController;
   waiters: number;
+  abortAll: () => void;
 };
 
 function staleSessionAbort(): DOMException {
   return new DOMException('Session invalidated', 'AbortError');
+}
+
+function callerAbortError(): DOMException {
+  return new DOMException('Aborted', 'AbortError');
 }
 
 export class ApiClient {
@@ -117,7 +122,7 @@ export class ApiClient {
     const inflight = this.inflight;
     const dedupeKey =
       dedupe && !noCache && !omitAuth && !localAuthError && !signal?.aborted
-        ? `${requestGeneration}:${token}:${path}`
+        ? `${requestGeneration}:${token}:${timeoutMs}:${path}`
         : null;
 
     if (dedupeKey) {
@@ -134,6 +139,7 @@ export class ApiClient {
     if (cached) headers['If-None-Match'] = cached.etag;
 
     let timedOut = false;
+    let abortedByWaiters = false;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       timedOut = true;
@@ -172,7 +178,8 @@ export class ApiClient {
         return body;
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') {
-          if (timedOut && requestGeneration === this.generation) {
+          const callerAborted = dedupeKey ? abortedByWaiters : Boolean(signal?.aborted);
+          if (timedOut && !callerAborted && requestGeneration === this.generation) {
             throw new ApiError('请求超时，请检查网络或 Host 状态', { status: 0, path });
           }
           throw error;
@@ -187,7 +194,20 @@ export class ApiClient {
     })();
 
     if (dedupeKey) {
-      const entry: InflightEntry = { promise: run, controller, waiters: 0 };
+      // Prevent unhandled rejection if every waiter aborts before `run` settles.
+      run.catch(() => {});
+      const entry: InflightEntry = {
+        promise: run,
+        controller,
+        waiters: 0,
+        abortAll: () => {
+          abortedByWaiters = true;
+          if (inflight.get(dedupeKey)?.controller === controller) {
+            inflight.delete(dedupeKey);
+          }
+          controller.abort();
+        },
+      };
       inflight.set(dedupeKey, entry);
       return this.joinInflight<T>(entry, signal, requestGeneration);
     }
@@ -210,11 +230,7 @@ export class ApiClient {
     requestGeneration: number,
   ): Promise<T> {
     if (signal?.aborted) {
-      return Promise.reject(
-        signal.reason instanceof Error
-          ? signal.reason
-          : new DOMException('Aborted', 'AbortError'),
-      );
+      return Promise.reject(callerAbortError());
     }
     entry.waiters += 1;
     return new Promise<T>((resolve, reject) => {
@@ -227,26 +243,27 @@ export class ApiClient {
       };
       const onAbort = () => {
         if (settled) return;
-        if (entry.waiters <= 1) {
-          // Last waiter: abort the underlying fetch and propagate its exact AbortError.
-          entry.controller.abort();
-          return;
-        }
+        const isLastWaiter = entry.waiters <= 1;
         cleanup();
-        reject(new DOMException('Aborted', 'AbortError'));
+        if (isLastWaiter) {
+          entry.abortAll();
+        }
+        reject(callerAbortError());
       };
       signal?.addEventListener('abort', onAbort, { once: true });
       entry.promise.then(
         (value) => {
           if (settled) return;
           cleanup();
-          if (requestGeneration !== this.generation) reject(staleSessionAbort());
+          if (signal?.aborted) reject(callerAbortError());
+          else if (requestGeneration !== this.generation) reject(staleSessionAbort());
           else resolve(value as T);
         },
         (error) => {
           if (settled) return;
           cleanup();
-          reject(error);
+          if (signal?.aborted) reject(callerAbortError());
+          else reject(error);
         },
       );
     });

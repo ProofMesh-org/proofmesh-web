@@ -279,6 +279,13 @@ export function healthRoles(health: HostHealth | null | undefined): string[] {
   return health.role ? [health.role] : [];
 }
 
+function healthRoleSignature(health: HostHealth | null | undefined): string {
+  if (!health) return '';
+  const role = typeof health.role === 'string' ? health.role : '';
+  const roles = [...new Set(healthRoles(health))].sort().join(',');
+  return `${role}|${roles}`;
+}
+
 function isHealthAdmin(health: HostHealth | null | undefined): boolean {
   if (!health) return false;
   const roles = healthRoles(health);
@@ -447,7 +454,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   /** Key of the latest settled health probe, used to hide a previous
    *  credential's health payload/error during the first render after a switch. */
   const healthResolvedKeyRef = useRef<string | null>(null);
-  const confirmedMember = useRef<{ key: string; id: string | null } | null>(null);
+  const confirmedMember = useRef<{ key: string; id: string | null; roleSig: string } | null>(null);
+  const seededBootstrapIdentityRef = useRef<{ key: string; id: string | null; roleSig: string } | null>(null);
   const {
     data: health,
     loading: healthLoading,
@@ -468,10 +476,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           // A different tab can change the session cookie without changing authEpoch.
           // Retire old requests before a late 401 can sign the new member out.
           const id = resolved.member_id ?? null;
-          if (confirmedMember.current?.key === requestKey && confirmedMember.current.id !== id) {
+          const roleSig = healthRoleSignature(resolved);
+          if (confirmedMember.current?.key === requestKey) {
+            if (confirmedMember.current.id !== id) {
+              client.invalidate();
+              // Inactive monitor tabs retain snapshots by credential epoch.
+              // Rotate their keys as well when another tab switches accounts.
+              setAuthEpoch((epoch) => epoch + 1);
+            } else if (confirmedMember.current.roleSig !== roleSig) {
+              // Role promotion/demotion on the same member must invalidate cached ETags
+              // (e.g. /api/site-notices) before role-scoped queries re-fetch.
+              client.invalidate();
+            }
+          } else if (
+            seededBootstrapIdentityRef.current?.key === requestKey &&
+            (seededBootstrapIdentityRef.current.id !== id ||
+              seededBootstrapIdentityRef.current.roleSig !== roleSig)
+          ) {
             client.invalidate();
           }
-          confirmedMember.current = { key: requestKey, id };
+          confirmedMember.current = { key: requestKey, id, roleSig };
+          seededBootstrapIdentityRef.current = null;
           admin403InFlightRef.current = false;
           setHealthInvalidated(false);
           if (!isHealthAdmin(resolved)) {
@@ -580,6 +605,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const healthMatchesKey = healthResolvedKeyRef.current === healthQueryKey;
   const bootstrapHealth =
     connected &&
+    bootstrap.github_bound === true &&
+    !token &&
     authEpoch === 0 &&
     !healthMatchesKey &&
     bootstrap.health &&
@@ -587,6 +614,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     Array.isArray(bootstrap.health.roles)
       ? bootstrap.health
       : null;
+  if (bootstrapHealth) {
+    seededBootstrapIdentityRef.current = {
+      key: healthQueryKey,
+      id: bootstrapHealth.member_id ?? null,
+      roleSig: healthRoleSignature(bootstrapHealth),
+    };
+  }
   const boundHealth = connected ? (healthMatchesKey ? health : bootstrapHealth) : null;
   const boundHealthError = connected && healthMatchesKey ? healthError : null;
   const boundHealthLoading = connected
