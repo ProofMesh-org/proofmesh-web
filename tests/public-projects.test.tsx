@@ -504,7 +504,7 @@ describe('research workbench refresh and delivery provenance', () => {
     fireEvent.change(screen.getByLabelText('工单 ID'), { target: { value: 'work-25' } });
     fireEvent.change(screen.getByLabelText('工单标题'), { target: { value: '原工单' } });
     fireEvent.change(screen.getByLabelText(/工单规格/), { target: { value: spec } });
-    fireEvent.click(screen.getByText('绑定 parity-725 v0.1.0'));
+    fireEvent.click(screen.getByText('绑定 LAMPAS v0.1.0'));
     await screen.findByText('暂停 parity-725');
     expect(screen.getByLabelText('目标研究台')).toHaveValue('lean');
     status = 503;

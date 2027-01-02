@@ -273,7 +273,7 @@ export function ProjectBenchAndWorkControls({
             >
               {busyBench === PARITY_LAB_BENCH_ID
                 ? '正在绑定…'
-                : `绑定 ${PARITY_LAB_BENCH_ID} v${PARITY_LAB_MANIFEST_VERSION}`}
+                : `绑定 LAMPAS v${PARITY_LAB_MANIFEST_VERSION}`}
             </button>
           ) : null}
           {canCreateWork && (enabledBenches.length > 0 || createOpen) ? (
