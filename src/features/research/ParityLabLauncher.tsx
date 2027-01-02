@@ -1,4 +1,4 @@
-/* Dedicated Parity-Lab 1218 (#725) overview and one-click bootstrap launcher.
+/* Dedicated LAMPAS overview and one-click bootstrap launcher.
  *
  * Shown on /projects/parity-lab-1218 when the project has not been created yet
  * (HTTP 404) or when the parity-725 workbench manifest has not been bound yet.
@@ -38,13 +38,12 @@ function parseMemberList(raw: string): string[] {
 
 export const ParityLabOverviewBanner = memo(function ParityLabOverviewBanner() {
   return (
-    <section className="card parity-lab-hero" aria-label="Parity-Lab 1218 研究概览">
+    <section className="card parity-lab-hero" aria-label="LAMPAS 研究概览">
       <div className="cluster project-browser-row-head">
         <div className="stack" data-gap="xs">
           <div className="cluster">
             <h2>{PARITY_LAB_TITLE}</h2>
-            <Badge tone="flesh">#{725}</Badge>
-            <Badge>{PARITY_LAB_BENCH_ID} v{PARITY_LAB_MANIFEST_VERSION}</Badge>
+            <Badge>v{PARITY_LAB_MANIFEST_VERSION}</Badge>
           </div>
           <p className="hint">
             围绕强哥德巴赫猜想奇偶性障碍的独立数值实验研究台；所有探针报告保留 <code>numerical</code> /{' '}
@@ -57,7 +56,7 @@ export const ParityLabOverviewBanner = memo(function ParityLabOverviewBanner() {
           target="_blank"
           rel="noreferrer"
         >
-          725 研究台仓库
+          LAMPAS 研究台仓库
         </a>
       </div>
       <div className="parity-lab-tracks">
@@ -121,7 +120,7 @@ export const ParityLabLauncher = memo(function ParityLabLauncher({
       }
 
       if (!boundLocally) {
-        setStepMessage(`2/3 正在绑定研究台清单 ${PARITY_LAB_BENCH_ID} v${PARITY_LAB_MANIFEST_VERSION}…`);
+        setStepMessage(`2/3 正在绑定研究台清单 LAMPAS v${PARITY_LAB_MANIFEST_VERSION}…`);
         await commands.bindProjectBench(session.client, PARITY_LAB_PROJECT_ID, PARITY_LAB_BENCH_ID, {
           expected_revision: 0,
           enabled: true,
@@ -135,7 +134,7 @@ export const ParityLabLauncher = memo(function ParityLabLauncher({
         await commands.createProjectWork(session.client, PARITY_LAB_PROJECT_ID, PARITY_LAB_DEFAULT_WORK);
       }
 
-      setStepMessage('Parity-Lab 1218 已启动，正在载入工作台…');
+      setStepMessage('LAMPAS 已启动，正在载入工作台…');
       onLaunched();
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 409) {
@@ -154,20 +153,20 @@ export const ParityLabLauncher = memo(function ParityLabLauncher({
   return (
     <div className="stack" data-gap="md">
       {mode === 'not-created' ? <ParityLabOverviewBanner /> : null}
-      <section className="card parity-lab-launcher" aria-label="启动 Parity-Lab 1218 项目">
+      <section className="card parity-lab-launcher" aria-label="启动 LAMPAS 项目">
         <div className="cluster project-browser-row-head">
           <div className="stack" data-gap="xs">
             <h2>
               {mode === 'not-created'
                 ? `启动 ${PARITY_LAB_TITLE}`
-                : `绑定 ${PARITY_LAB_BENCH_ID} 研究台清单`}
+                : `绑定 LAMPAS 研究台清单`}
             </h2>
             <p className="hint">
               {boundLocally
                 ? '已绑定研究台。重试仅发布选中的基线工单，取消勾选可直接进入工作台。'
                 : mode === 'not-created' && !createdLocally
-                  ? `当前 Host 尚未初始化正式项目 ${PARITY_LAB_PROJECT_ID}。启动后将创建项目并绑定固定版 ${PARITY_LAB_BENCH_ID} v${PARITY_LAB_MANIFEST_VERSION} 清单。`
-                  : `项目 ${PARITY_LAB_PROJECT_ID} 已创建，尚未绑定 ${PARITY_LAB_BENCH_ID} v${PARITY_LAB_MANIFEST_VERSION} 研究台清单。`}
+                  ? `当前 Host 尚未初始化正式项目 ${PARITY_LAB_PROJECT_ID}。启动后将创建项目并绑定固定版 LAMPAS v${PARITY_LAB_MANIFEST_VERSION} 清单。`
+                  : `项目 ${PARITY_LAB_PROJECT_ID} 已创建，尚未绑定 LAMPAS v${PARITY_LAB_MANIFEST_VERSION} 研究台清单。`}
             </p>
           </div>
           {onRecheck ? (
@@ -189,7 +188,7 @@ export const ParityLabLauncher = memo(function ParityLabLauncher({
               <dd><code>{PARITY_LAB_PROJECT_ID}</code></dd>
               <dt>绑定研究台</dt>
               <dd>
-                <code>{PARITY_LAB_BENCH_ID}</code> · v{PARITY_LAB_MANIFEST_VERSION}（
+                <code>LAMPAS</code> · v{PARITY_LAB_MANIFEST_VERSION}（
                 <code>hypothesis_probe</code> / <code>probe_report</code> · <code>auto_accept_on_verify_pass: false</code>）
               </dd>
             </dl>
@@ -232,7 +231,7 @@ export const ParityLabLauncher = memo(function ParityLabLauncher({
                     autoComplete="off"
                   />
                   <span className="field-hint">
-                    注意：Host 禁止自审，建议至少添加一名其他成员用于 725 实验提交或非作者复核。
+                    注意：Host 禁止自审，建议至少添加一名其他成员用于 LAMPAS 实验提交或非作者复核。
                   </span>
                 </div>
               </>
@@ -256,8 +255,8 @@ export const ParityLabLauncher = memo(function ParityLabLauncher({
                 {busy
                   ? '正在启动…'
                   : mode === 'not-created'
-                    ? '启动 Parity-Lab 1218 项目'
-                    : `绑定 ${PARITY_LAB_BENCH_ID} 研究台`}
+                    ? '启动 LAMPAS 项目'
+                    : `绑定 LAMPAS 研究台`}
               </button>
               <Link className="button button-small button-quiet" to="/projects">
                 返回全部项目
@@ -268,7 +267,7 @@ export const ParityLabLauncher = memo(function ParityLabLauncher({
           <div className="stack" data-gap="xs">
             <p className="hint">
               {mode === 'not-created'
-                ? '仅具备管理员（admin）或已开启建单权限的规划者（planner）身份可在此一键启动 Parity-Lab 1218 项目。'
+                ? '仅具备管理员（admin）或已开启建单权限的规划者（planner）身份可在此一键启动 LAMPAS 项目。'
                 : `仅项目所有者（${ownerId ?? '未知'}）且具备规划者/管理员权限的账号可绑定研究台清单。`}
             </p>
             <div className="cluster">

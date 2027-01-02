@@ -1,7 +1,7 @@
-/* Official Parity-Lab 1218 (#725) project configuration & workbench manifest.
+/* Official LAMPAS project configuration & workbench manifest.
  *
  * Keeps the formal project identity, pinned parity-725 bench.json v0.1.0
- * manifest (byte-equivalent to ProofMesh-Bench-725/bench.json) and starter
+ * manifest (byte-equivalent to ProofMesh-Bench-LAMPAS/bench.json) and starter
  * probe template in one place. All Host URL paths come from src/api/endpoints.ts
  * so the URL seam contract stays intact. */
 
@@ -9,11 +9,11 @@ import { paths } from '@/api/endpoints';
 import type { BenchManifest, CreateProjectWorkBody } from '@/api/types';
 
 export const PARITY_LAB_PROJECT_ID = 'parity-lab-1218';
-export const PARITY_LAB_TITLE = 'Parity-Lab 1218 · 奇偶性障碍研究项目';
-export const PARITY_LAB_NAV_LABEL = 'Parity-Lab 1218';
+export const PARITY_LAB_TITLE = 'LAMPAS · 奇偶性障碍研究项目';
+export const PARITY_LAB_NAV_LABEL = 'LAMPAS';
 export const PARITY_LAB_BENCH_ID = 'parity-725';
 export const PARITY_LAB_MANIFEST_VERSION = '0.1.0';
-export const PARITY_LAB_REPO_URL = 'https://github.com/ProofMesh-org/ProofMesh-Bench-725';
+export const PARITY_LAB_REPO_URL = 'https://github.com/ProofMesh-org/ProofMesh-Bench-LAMPAS';
 
 export const PARITY_LAB_DIRECTIONS = [
   {
@@ -31,6 +31,7 @@ export const PARITY_LAB_DIRECTIONS = [
 export const PARITY_LAB_MANIFEST: BenchManifest = {
   schema_version: 1,
   bench_id: PARITY_LAB_BENCH_ID,
+  // Preserve the exact v0.1.0 manifest used by existing workbench bindings.
   display_name: '725 实验研究台',
   version: PARITY_LAB_MANIFEST_VERSION,
   work_kinds: {
@@ -66,7 +67,7 @@ export const PARITY_LAB_DEFAULT_WORK: CreateProjectWorkBody = {
   },
 };
 
-// Bench-725 contracts/runner-v1/examples/parity725-job.json. Host assigns
+// Bench-LAMPAS contracts/runner-v1/examples/parity725-job.json. Host assigns
 // the job identity. The Worker uses a repo-relative path, never a Web URL.
 export const PARITY_LAB_AUTO_SPEC = {
   runner_verification: 'automatic',
@@ -93,8 +94,8 @@ export function buildParityLabCliSnippet(origin: string, projectId: string): str
   const cleanOrigin = origin.replace(/\/+$/, '');
   const projectBase = `${cleanOrigin}${paths.memberProject(projectId)}`;
   return [
-    '# 1. 在算力机拉取 725 研究台并运行基线数值探针（需 Rust 1.88+）',
-    `git clone -b dev ${PARITY_LAB_REPO_URL}.git && cd ProofMesh-Bench-725`,
+    '# 1. 在算力机拉取 LAMPAS 研究台并运行基线数值探针（需 Rust 1.88+）',
+    `git clone -b dev ${PARITY_LAB_REPO_URL}.git && cd ProofMesh-Bench-LAMPAS`,
     'cargo run -q --locked --manifest-path rust/Cargo.toml -p pm-parity-lab -- \\',
     '  run rust/crates/pm-parity-lab/tests/fixtures/reflection_small.v02.json \\',
     '  --max-n 1006 --split explore --timeout-secs 10 > /tmp/probe_raw.json',

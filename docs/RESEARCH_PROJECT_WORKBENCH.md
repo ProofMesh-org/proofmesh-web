@@ -13,9 +13,9 @@
 
 在 PM `f13864d9` 的独立 Host 和临时 PG16 上，用合成项目核对了两组各 5 条记录的首尾页。对应的 [Host 读取契约](https://github.com/ProofMesh-org/ProofMesh/blob/f13864d9d80b9fbdab8df9fac69ab17137ae102e/docs/PROJECT_WORKBENCHES.md) 与 [Web #133](https://github.com/ProofMesh-org/proofmesh-web/issues/133) 记录范围。
 
-仍部署 #725 旧目录的站点可显式设置 `window.__PROOFMESH_CONFIG__.project_api = 'legacy'`。以下旧目录、关注与 closeout 说明只适用于该模式。v4 请求失败不会切换至旧接口。
+仍部署 LAMPAS 旧目录的站点可显式设置 `window.__PROOFMESH_CONFIG__.project_api = 'legacy'`。以下旧目录、关注与 closeout 说明只适用于该模式。v4 请求失败不会切换至旧接口。
 
-# 研究项目工作台（#725 E2 · Web）
+# 研究项目工作台（LAMPAS E2 · Web）
 
 网页端研究项目工作台把已有的只读项目入口（`/projects`）接到成员的日常流程：
 发现项目 → 查看可做工作 → 按 Host 规则领取 → 查看进度与证据 → 复核或撤回交付。
@@ -99,7 +99,7 @@
 
 ## 依赖与启用
 
-- Engine 需暴露 `GET /api/research/projects`（#816 / #725 1B，已合入 dev）。
+- Engine 需暴露 `GET /api/research/projects`（#816 / LAMPAS 1B，已合入 dev）。
 - 交付复核依赖 Engine 的 closeout 账本路由组 `research-closeout`（Engine PR `#834` 替换已由 `#832` 回滚的 `#827`，
   补齐复核权限门禁、游标分页、`disputed → accepted | repair` 与乐观并发字段），需在 `PROOFMESH_RUST_ROUTES` 中启用；未启用时复核区按降级提示处理。
 - 本页不调用模型、不写 localStorage 之外的状态；关注偏好仍由 `/projects` 卡片管理，
@@ -111,4 +111,4 @@
 - `npx vitest run tests/project-workbench.test.tsx`（覆盖成员/作者撤回/Planner/`disputed` 裁定与乐观并发字段/游标翻页/暂停归档及禁用绑定只读/verifier/未登录/closeout 与探索降级/任务降级/未知项目等）
 - `npm test`、`npm run test:api`、`npm run build`
 - 隔离 PG16 + 真实 Host 联调：`tests/live-host.e2.test.tsx`（设 `E2_LIVE_API_BASE` 后运行），
-  旧记录见 [`E2_JOINT_VERIFICATION.md`](E2_JOINT_VERIFICATION.md)（历史 `#725` E2 联调归档）。
+  旧记录见 [`E2_JOINT_VERIFICATION.md`](E2_JOINT_VERIFICATION.md)（历史 `LAMPAS` E2 联调归档）。

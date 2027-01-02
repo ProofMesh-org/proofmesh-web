@@ -500,7 +500,7 @@ describe('account page', () => {
 
     /* Mint a new PAT with label, expiry, and narrowed role scope. */
     fireEvent.change(within(patSection).getByLabelText('令牌备注（可选）'), {
-      target: { value: '725 算力机' },
+      target: { value: 'LAMPAS 算力机' },
     });
     fireEvent.change(within(patSection).getByLabelText('有效期'), {
       target: { value: '168' },
@@ -516,7 +516,7 @@ describe('account page', () => {
 
     const createCall = firstHost.calls.find((call) => call.method === 'POST' && call.path === '/api/me/tokens');
     expect(createCall?.body).toEqual({
-      label: '725 算力机',
+      label: 'LAMPAS 算力机',
       roles: ['prover'],
       expires_hours: 168,
     });

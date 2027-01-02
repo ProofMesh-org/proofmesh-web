@@ -185,7 +185,7 @@ function ProjectListDirectory() {
           )}
           <div className="stack" data-gap="sm">
             {showParityLabEntry ? (
-              <article className="card" aria-label="Parity-Lab 1218 固定研究台入口">
+              <article className="card" aria-label="LAMPAS 固定研究台入口">
                 <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
                   <h2>
                     <Link to={`/projects/${PARITY_LAB_PROJECT_ID}`}>{PARITY_LAB_TITLE}</Link>

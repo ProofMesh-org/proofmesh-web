@@ -4,7 +4,7 @@
  *  - Claim work & submit delivery (bound project member)
  *  - Non-author delivery review (project planner/admin, self-review blocked)
  *  - Project knowledge search & publish (/knowledge)
- *  - Parity-Lab 1218 local runner quickstart snippet
+ *  - LAMPAS local runner quickstart snippet
  *
  * Write panels are only rendered for bound non-verifier members; anonymous and
  * unbound visitors stay strictly read-only. */
@@ -158,7 +158,7 @@ export function ProjectBenchAndWorkControls({
     }
   };
 
-  const bindParity725 = async () => {
+  const bindLampas = async () => {
     if (busyBench) return;
     setBusyBench(PARITY_LAB_BENCH_ID);
     setBenchError(null);
@@ -269,11 +269,11 @@ export function ProjectBenchAndWorkControls({
               type="button"
               className="button button-small button-primary"
               disabled={stale || busyBench !== null || creating}
-              onClick={() => void bindParity725()}
+              onClick={() => void bindLampas()}
             >
               {busyBench === PARITY_LAB_BENCH_ID
                 ? '正在绑定…'
-                : `绑定 ${PARITY_LAB_BENCH_ID} v${PARITY_LAB_MANIFEST_VERSION}`}
+                : `绑定 LAMPAS v${PARITY_LAB_MANIFEST_VERSION}`}
             </button>
           ) : null}
           {canCreateWork && (enabledBenches.length > 0 || createOpen) ? (
@@ -323,10 +323,10 @@ export function ProjectBenchAndWorkControls({
             {hasBaseline ? (
               <div className="cluster">
                 <button type="button" className="button button-small button-quiet" disabled={creating} onClick={() => fillStarterTemplate('manual')}>
-                  填入 725 基线探针模板（人工复核）
+                  填入 LAMPAS 基线探针模板（人工复核）
                 </button>
                 <button type="button" className="button button-small button-quiet" disabled={creating} onClick={() => fillStarterTemplate('automatic')}>
-                  填入 725 自动复算模板
+                  填入 LAMPAS 自动复算模板
                 </button>
               </div>
             ) : null}
@@ -548,7 +548,7 @@ export function WorkActionControls({
       return;
     }
     if (!normalizedContent.trim()) {
-      setSubmitError('请粘贴 725 报告正文或 11 键 JSON 摘要。');
+      setSubmitError('请粘贴 LAMPAS 报告正文或 11 键 JSON 摘要。');
       return;
     }
     if (UTF8_ENCODER.encode(finalContent).length > MAX_CONTENT_BYTES) {
@@ -1223,19 +1223,19 @@ export const ParityLabCliGuide = memo(function ParityLabCliGuide({ projectId }: 
     return origin ? buildParityLabCliSnippet(origin, projectId) : null;
   }, [projectId]);
   return (
-    <section className="card" aria-label="725 算力机接入速查">
+    <section className="card" aria-label="LAMPAS 算力机接入速查">
       <details>
         <summary className="parity-lab-cli-summary">
-          算力机接入速查（ProofMesh-Bench-725 · pm-parity-lab / pm-parity-daemon）
+          算力机接入速查（ProofMesh-Bench-LAMPAS · pm-parity-lab / pm-parity-daemon）
         </summary>
         <div className="stack" data-gap="sm" style={{ marginTop: '12px' }}>
           <p className="hint">
-            725 计算在独立算力机上离线执行，仅通过具名成员 <code>pmt_</code> 令牌与本平台 HTTP 接口交换工单与交付，绝不直连数据库。
+            LAMPAS 计算在独立算力机上离线执行，仅通过具名成员 <code>pmt_</code> 令牌与本平台 HTTP 接口交换工单与交付，绝不直连数据库。
           </p>
           {snippet ? (
             <>
               <div className="cluster">
-                <CopyButton text={snippet} label="725 算力机接入命令" />
+                <CopyButton text={snippet} label="LAMPAS 算力机接入命令" />
               </div>
               <pre className="project-json">{snippet}</pre>
             </>

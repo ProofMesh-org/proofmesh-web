@@ -7,7 +7,7 @@ import { mockHost, sampleSnapshot, type Route } from './helpers';
 
 const project = {
   project_id: 'parity-725',
-  display_name: 'ProofMesh #725 · Parity-Lab 1218',
+  display_name: 'ProofMesh · LAMPAS',
 };
 
 const emptyAgents: AgentsReport = {
@@ -78,7 +78,7 @@ describe('GitHub identity state consistency', () => {
 
     renderAt('/projects');
 
-    expect(await screen.findByRole('heading', { name: /^研究项目( \/ #725)?$/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^研究项目( \/ LAMPAS)?$/ })).toBeInTheDocument();
     const accountLink = await screen.findByRole('link', { name: /Crescent12138 · 待绑定身份/ });
     expect(accountLink).toHaveAttribute('href', '/account');
     expect(accountLink.closest('.account-chip')).toHaveClass('account-chip-unbound');
@@ -87,7 +87,7 @@ describe('GitHub identity state consistency', () => {
     expect(within(notice).getByRole('heading', { name: 'GitHub 已登录，尚未绑定 ProofMesh 成员身份' })).toBeInTheDocument();
     expect(notice).toHaveTextContent('当前可以只读浏览公开项目、工单与交付记录。');
     expect(within(notice).getByRole('link', { name: '完成加入团队' })).toHaveAttribute('href', '/account');
-    expect(await screen.findByText('ProofMesh #725 · Parity-Lab 1218')).toBeInTheDocument();
+    expect(await screen.findByText('ProofMesh · LAMPAS')).toBeInTheDocument();
 
     expect(screen.queryByRole('link', { name: '使用 GitHub 登录' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'GitHub 登录' })).not.toBeInTheDocument();
@@ -112,7 +112,7 @@ describe('GitHub identity state consistency', () => {
 
     renderAt('/projects');
 
-    expect(await screen.findByText('ProofMesh #725 · Parity-Lab 1218')).toBeInTheDocument();
+    expect(await screen.findByText('ProofMesh · LAMPAS')).toBeInTheDocument();
     const accountLink = await screen.findByRole('link', { name: 'ClaydenPyridine-antiravity' });
     expect(accountLink).toHaveAttribute('href', '/account');
     expect(accountLink.closest('.account-chip')).not.toHaveClass('account-chip-unbound');
@@ -136,7 +136,7 @@ describe('GitHub identity state consistency', () => {
 
     renderAt('/projects');
 
-    expect(await screen.findByText('ProofMesh #725 · Parity-Lab 1218')).toBeInTheDocument();
+    expect(await screen.findByText('ProofMesh · LAMPAS')).toBeInTheDocument();
     const accountLink = await screen.findByRole('link', { name: '已绑定成员' });
     expect(accountLink).toHaveAttribute('href', '/account');
     expect(screen.queryByRole('link', { name: 'GitHub 登录' })).not.toBeInTheDocument();
@@ -161,7 +161,7 @@ describe('GitHub identity state consistency', () => {
 
     renderAt('/projects');
 
-    expect(await screen.findByText('ProofMesh #725 · Parity-Lab 1218')).toBeInTheDocument();
+    expect(await screen.findByText('ProofMesh · LAMPAS')).toBeInTheDocument();
     const accountLink = await screen.findByRole('link', { name: 'ada' });
     expect(accountLink).toHaveAttribute('href', '/account');
     expect(screen.queryByText('待绑定身份')).not.toBeInTheDocument();
@@ -258,7 +258,7 @@ describe('GitHub identity state consistency', () => {
 
     renderAt('/projects');
 
-    expect(await screen.findByText('ProofMesh #725 · Parity-Lab 1218')).toBeInTheDocument();
+    expect(await screen.findByText('ProofMesh · LAMPAS')).toBeInTheDocument();
     expect(readStoredToken()).toBe('tok-prover');
   });
 });
