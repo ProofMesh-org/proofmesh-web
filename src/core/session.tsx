@@ -63,6 +63,8 @@ export interface SessionAccess {
   canOpenWorkbench: boolean;
   /** Re-resolves deployment capabilities in place without resetting bootstrapReady. */
   refreshBootstrap: () => Promise<void>;
+  /** Recheck just the live view flags. A failed probe must not enable full reads. */
+  recheckLiveCapabilities: (isCurrent: () => boolean) => Promise<void>;
 }
 
 export interface SessionValue extends SessionAccess {
@@ -94,6 +96,7 @@ const VERIFIER_ROLES = ['verifier', 'trusted_verifier', 'draft_verifier'];
 /* Keep the health deadline below the 15s poll cadence so a failing poll can
  * surface its error instead of being superseded before the timeout fires. */
 const HEALTH_TIMEOUT_MS = 8_000;
+const LIVE_RECHECK_MS = 60_000;
 
 const SessionContext = createContext<SessionValue | null>(null);
 
@@ -666,15 +669,44 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const canCreateTask =
     hasPlannerCapability(bootstrap) && (isAdmin || (isPlanner && currentHealth?.planner_can_create_tasks !== false));
   const healthFailed = Boolean(currentHealthError);
+  // A monitor route can unmount while the probe is pending or cooling down.
+  // Keep both deadlines with the session, separate from page polling.
+  const liveProbe = useRef<{ epoch: number; nextAt: number } | null>(null);
+  const recheckLiveCapabilities = useCallback(async (isCurrent: () => boolean) => {
+    if (liveProbe.current?.epoch === authEpoch && Date.now() < liveProbe.current.nextAt) return;
+    const attempt = { epoch: authEpoch, nextAt: Infinity };
+    liveProbe.current = attempt;
+    let result: unknown;
+    let deadline = 0;
+    try {
+      result = await reads.bootstrap({
+        get: (path, options) => client.get(path, { ...options, noCache: true, localAuthError: true }),
+      });
+    } catch (error) {
+      if (error instanceof ApiError) deadline = error.retryAfterAt ?? 0;
+      return;
+    } finally {
+      attempt.nextAt = Math.max(Date.now() + LIVE_RECHECK_MS, deadline);
+    }
+    // An older replica must not undo a successful page read or a newer bootstrap.
+    if (!isCurrent()) return;
+    if (!isBootstrapPayload(result) || result.maintenance) return;
+    const flags = {
+      live_task_pages: 'live_task_pages' in result ? result.live_task_pages : false,
+      live_task_other_status: 'live_task_other_status' in result ? result.live_task_other_status : false,
+    };
+    if (typeof flags.live_task_pages !== 'boolean' || typeof flags.live_task_other_status !== 'boolean') return;
+    setBootstrap((current) => current === bootstrap ? { ...current, ...flags } : current);
+  }, [authEpoch, bootstrap, client]);
   const access = useMemo<SessionAccess>(() => ({
     bootstrap, bootstrapReady, connected, authEpoch, client, rolesReady,
     memberId, isAdmin, isPlanner, isProver, verifierOnly, hostCredential, canCreateTask, healthFailed,
     canOpenWorkbench: connected || Boolean(bootstrap.tokenless_workbench),
-    refreshBootstrap,
+    refreshBootstrap, recheckLiveCapabilities,
   }), [
     bootstrap, bootstrapReady, connected, authEpoch, client, rolesReady,
     memberId, isAdmin, isPlanner, isProver, verifierOnly, hostCredential, canCreateTask, healthFailed,
-    refreshBootstrap,
+    refreshBootstrap, recheckLiveCapabilities,
   ]);
 
   const value = useMemo<SessionValue>(() => {

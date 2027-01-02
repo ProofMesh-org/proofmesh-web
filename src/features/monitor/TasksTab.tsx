@@ -4,15 +4,14 @@
  * indexed by client search so private planner handles in snapshots stay hidden.
  */
 
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '@/api/client';
 import { reads } from '@/api/endpoints';
-import type { LiveSnapshot } from '@/api/live';
 import type { TaskListItem } from '@/api/types';
 import { TaskScopeBar } from '@/components/TaskScopeBar';
 import { isInternalTask, matchesTaskScope, readTaskScope, scoped, setTaskScope } from '@/core/taskCatalogue';
-import { Badge, DataTable, type DataColumn } from '@/components/ui';
+import { Badge, DataTable, Pager, type DataColumn } from '@/components/ui';
 import { formatInteger, formatSolvabilityTag, NOT_REPORTED } from '@/core/format';
 import { useSessionAccess } from '@/core/session';
 import { useSlidingIndicator } from '@/core/useSlidingIndicator';
@@ -26,18 +25,7 @@ import {
   type MonitorTaskRow,
 } from './types';
 import { useMonitorQuery } from './useMonitorQuery';
-
-type StatusFilter = 'ALL' | 'ACTIVE' | 'PREFLIGHT_PASSED' | 'PREFLIGHT_FAILED' | 'MERGED' | 'MERGE_FAILED' | 'ARCHIVED';
-
-const STATUS_FILTERS: Array<{ id: StatusFilter; label: string }> = [
-  { id: 'ALL', label: '全部' },
-  { id: 'ACTIVE', label: '进行中' },
-  { id: 'PREFLIGHT_PASSED', label: '预检通过' },
-  { id: 'PREFLIGHT_FAILED', label: '预检失败' },
-  { id: 'MERGED', label: '已合并' },
-  { id: 'MERGE_FAILED', label: '合并失败' },
-  { id: 'ARCHIVED', label: '已归档' },
-];
+import { canPageTasks, statusBucket, STATUS_FILTERS, supportsOtherStatus, taskStatus, type StatusFilter, type TaskSnapshot } from './taskPage';
 
 export const TasksTab = memo(function TasksTab({
   active,
@@ -46,15 +34,30 @@ export const TasksTab = memo(function TasksTab({
   snapshotError,
 }: {
   active: boolean;
-  snapshot: LiveSnapshot | null;
+  snapshot: TaskSnapshot | null;
   snapshotLoading: boolean;
   snapshotError?: Error | null;
 }) {
-  const { client, connected, authEpoch, bootstrapReady } = useSessionAccess();
+  const { client, connected, authEpoch, bootstrapReady, bootstrap } = useSessionAccess();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const scope = useMemo(() => readTaskScope(params), [params]);
-  const statusFilter = STATUS_FILTERS.find(({ id }) => id === params.get('status'))?.id ?? 'ALL';
+  const supportsPages = canPageTasks(bootstrap, connected);
+  const paged = supportsPages && params.get('task_list') !== 'all';
+  const includeOther = !paged || supportsOtherStatus(bootstrap);
+  const statusFilter = taskStatus(params, includeOther);
+  const info = paged ? snapshot?.tasks_page : undefined;
+  const pageCount = info ? Math.max(1, Math.ceil(info.total / info.limit)) : 1;
+  // Keep the URL aligned with the displayed filter after a Host rollback.
+  const unsupportedOther = bootstrapReady && !includeOther && params.get('status') === 'OTHER';
+  const pastEnd = info && info.page > pageCount;
+  useEffect(() => {
+    if (!active || (!unsupportedOther && !pastEnd)) return;
+    const next = new URLSearchParams(params);
+    if (unsupportedOther) next.delete('status');
+    if (pastEnd) next.set('task_page', String(pageCount));
+    setParams(next, { replace: true });
+  }, [active, pageCount, params, pastEnd, setParams, unsupportedOther]);
 
   const snapshotTasks = useMemo(() => {
     if (!Array.isArray(snapshot?.tasks_summary)) return null;
@@ -66,7 +69,7 @@ export const TasksTab = memo(function TasksTab({
       || snapshot?.outcomes?.tasks_total === 0);
 
   const blocked = snapshotError instanceof ApiError && (snapshotError.unauthorized || snapshotError.status === 429);
-  const shouldFallback = !snapshotLoading && !hasSnapshotTasks && !blocked;
+  const shouldFallback = !paged && !snapshotLoading && !hasSnapshotTasks && !blocked;
 
   const fallbackQuery = useMonitorQuery<TaskListItem[]>({
     key: `monitor-tasks-fallback:${authEpoch}:${connected ? 'auth' : 'anon'}:${JSON.stringify(scope)}`,
@@ -181,7 +184,25 @@ export const TasksTab = memo(function TasksTab({
             <span className="card-meta">来源：任务目录接口</span>
           ) : hasSnapshotTasks ? <span className="card-meta">来源：集群快照</span> : null}
         </div>
-        {hasData && (
+        {supportsPages && (
+          <button type="button" className="button button-small button-quiet" onClick={() => {
+            const next = new URLSearchParams(params);
+            next.delete('task_page');
+            // A click can precede the router committing the correction above.
+            if (unsupportedOther) next.delete('status');
+            if (paged) next.set('task_list', 'all');
+            else next.delete('task_list');
+            setParams(next, { replace: true });
+          }}>
+            {paged ? '加载全部以搜索和排序' : '返回分页'}
+          </button>
+        )}
+        {info ? (
+          <div className="monitor-scope">
+            <strong>符合筛选 {formatInteger(info.total)} 项 · 快照总数 {knownTotal ? formatInteger(total) : NOT_REPORTED}</strong>
+            <span>按专题和状态筛选后分页，点击列名仅排序当前页。</span>
+          </div>
+        ) : hasData && (
           <div className="monitor-scope">
             <strong>已返回 {formatInteger(allTasks.length)} 项 · 快照总数 {knownTotal ? formatInteger(total) : NOT_REPORTED}</strong>
             <span>
@@ -192,9 +213,13 @@ export const TasksTab = memo(function TasksTab({
           </div>
         )}
 
-        <TaskScopeBar monitor />
-        {blocked && !hasSnapshotTasks ? (
-          <div className="empty-state" role="alert">{errorMessage(snapshotError)}</div>
+        <TaskScopeBar monitor onScopeChange={(nextScope) => {
+          const next = setTaskScope(params, nextScope);
+          next.delete('task_page');
+          setParams(next, { replace: true });
+        }} />
+        {(blocked || (paged && snapshotError)) && !hasSnapshotTasks ? (
+          <div className="empty-state" role="alert">{paged && '任务分页读取失败。'}{errorMessage(snapshotError)}</div>
         ) : fallbackUnauthorized ? (
           <MonitorAccess resource="任务目录" query={fallbackQuery} />
         ) : fallbackError && !fallbackQuery.data ? (
@@ -206,7 +231,10 @@ export const TasksTab = memo(function TasksTab({
           </div>
         ) : (
           <TaskResults
-            key={`${authEpoch}:${connected}`}
+            key={`${authEpoch}:${connected}:${paged}`}
+            paged={paged}
+            includeOther={includeOther}
+            statusCounts={info?.status_counts}
             rows={allTasks}
             columns={columns}
             connected={connected}
@@ -217,17 +245,27 @@ export const TasksTab = memo(function TasksTab({
             scopeKey={JSON.stringify(scope)}
             onStatusChange={(nextStatus) => {
               const next = new URLSearchParams(params);
+              next.delete('task_page');
               if (nextStatus === 'ALL') next.delete('status');
               else next.set('status', nextStatus);
               setParams(next, { replace: true });
             }}
             onClearScope={() => {
               const next = setTaskScope(params, {});
+              next.delete('task_page');
               next.delete('status');
               setParams(next, { replace: true });
             }}
             onOpen={(row) => navigate(`/workbench/${encodeURIComponent(row.task_id)}`)}
           />
+        )}
+        {info && info.page <= pageCount && (
+          <Pager page={info.page} pageCount={pageCount} total={info.total} pageSize={info.limit}
+            onPage={(page) => {
+              const next = new URLSearchParams(params);
+              next.set('task_page', String(page));
+              setParams(next, { replace: true });
+            }} />
         )}
       </section>
     </div>
@@ -237,6 +275,9 @@ export const TasksTab = memo(function TasksTab({
 const SEARCH_LABEL = '搜索任务 ID、模块名或可解性标签…';
 
 function TaskResults({
+  paged,
+  includeOther,
+  statusCounts,
   rows,
   columns,
   connected,
@@ -249,6 +290,9 @@ function TaskResults({
   onClearScope,
   onOpen,
 }: {
+  paged: boolean;
+  includeOther: boolean;
+  statusCounts?: Record<string, number>;
   rows: MonitorTaskRow[];
   columns: DataColumn<MonitorTaskRow>[];
   connected: boolean;
@@ -275,15 +319,19 @@ function TaskResults({
   const matches = useMemo(() => index ? rows.filter((_, i) => index[i].includes(needle)) : rows, [rows, index, needle]);
   const counts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const row of matches) counts.set(row.status, (counts.get(row.status) ?? 0) + 1);
+    for (const row of matches) {
+      const bucket = statusBucket(row.status);
+      counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+    }
     return counts;
   }, [matches]);
-  const filtered = useMemo(() => status === 'ALL' ? matches : matches.filter((row) => row.status === status), [matches, status]);
+  const filtered = useMemo(() => status === 'ALL' ? matches
+    : matches.filter((row) => statusBucket(row.status) === status), [matches, status]);
   return (
     <>
       <div className="monitor-task-controls">
-        <input className="input" type="search" value={search} aria-label={SEARCH_LABEL} placeholder={SEARCH_LABEL}
-          onChange={(event) => setSearch(event.target.value)} />
+        {!paged && <input className="input" type="search" value={search} aria-label={SEARCH_LABEL} placeholder={SEARCH_LABEL}
+          onChange={(event) => setSearch(event.target.value)} />}
         {(search || status !== 'ALL' || hasScope) && (
           <button type="button" className="button button-small button-quiet"
             onClick={() => { setSearch(''); onClearScope(); }}>清除筛选</button>
@@ -291,7 +339,9 @@ function TaskResults({
         <div ref={statusTabsRef} className="filter-pills sliding-tabs" role="group" aria-label="按状态筛选任务">
           <span className="sliding-indicator" aria-hidden="true" />
           {STATUS_FILTERS.map((filter) => {
-            const count = filter.id === 'ALL' ? matches.length : counts.get(filter.id) ?? 0;
+            if (filter.id === 'OTHER' && !includeOther) return null;
+            const count = statusCounts ? statusCounts[filter.id] ?? 0
+              : filter.id === 'ALL' ? matches.length : counts.get(filter.id) ?? 0;
             const empty = !loading && filter.id !== 'ALL' && count === 0 && status !== filter.id;
             return (
               <button
@@ -311,6 +361,7 @@ function TaskResults({
         </div>
       </div>
       <DataTable
+        pageSize={paged ? 0 : undefined}
         rows={filtered}
         filterKey={`${status}:${scopeKey}:${needle}`}
         columns={columns}

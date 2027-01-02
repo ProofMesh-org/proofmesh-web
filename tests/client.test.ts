@@ -27,6 +27,61 @@ describe('ApiClient', () => {
     expect(init.redirect).toBe('error');
   });
 
+  it('bounds validated pages separately and promotes a cached page on 304', async () => {
+    const tags: Array<string | undefined> = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const tag = (init.headers as Record<string, string>)['If-None-Match'];
+      tags.push(tag);
+      return tag ? respond(304, {}) : respond(200, { url }, { ETag: '"ok"' });
+    });
+    const api = new ApiClient(() => '', undefined, () => '');
+    const page = (n: number) => api.get<{ url: string }>(`/page/${n}`, {
+      validatePage: row => expect(row.url).toBe(`/page/${n}`),
+    });
+    await api.get('/unrelated');
+    for (let n = 1; n <= 8; n++) await page(n);
+    await page(1);
+    await page(9);
+    await page(1);
+    await page(2);
+    await api.get('/unrelated');
+    expect(tags.slice(-5)).toEqual(['"ok"', undefined, '"ok"', undefined, '"ok"']);
+    api.invalidate();
+    await page(1);
+    expect(tags.at(-1)).toBeUndefined();
+  });
+
+  it('does not cache a response rejected by the page validator', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(respond(200, {}, { ETag: '"wrong"' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new ApiClient(() => '', undefined, () => '');
+    const validatePage = () => { throw new Error('wrong page'); };
+    for (let i = 0; i < 2; i++) await expect(api.get('/page', { validatePage })).rejects.toThrow('wrong page');
+    expect(fetchMock.mock.calls[1][1].headers['If-None-Match']).toBeUndefined();
+  });
+
+  it('runs each page validator even alongside a plain GET or on a cached 304', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(respond(200, {}, { ETag: '"plain"' }))
+      .mockResolvedValueOnce(respond(200, { page: 1 }, { ETag: '"page"' }))
+      .mockResolvedValueOnce(respond(200, { page: 1 }, { ETag: '"bad"' }))
+      .mockResolvedValueOnce(respond(304, {}))
+      .mockResolvedValueOnce(respond(200, { page: 2 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new ApiClient(() => '', undefined, () => '');
+    const reject = () => { throw new Error('wrong page'); };
+    const plain = api.get('/same');
+    const valid = api.get('/same', { validatePage: row => expect(row).toEqual({ page: 1 }) });
+    const invalid = api.get('/same', { validatePage: reject });
+    await expect(plain).resolves.toEqual({});
+    await expect(valid).resolves.toEqual({ page: 1 });
+    await expect(invalid).rejects.toThrow('wrong page');
+    await expect(api.get('/same', { validatePage: reject })).rejects.toThrow('wrong page');
+    expect(fetchMock.mock.calls[3][1].headers['If-None-Match']).toBe('"page"');
+    await api.get('/same', { validatePage: row => expect(row).toEqual({ page: 2 }) });
+    expect(fetchMock.mock.calls[4][1].headers['If-None-Match']).toBeUndefined();
+  });
+
   it('reuses the cached body on 304 and sends If-None-Match', async () => {
     const fetchMock = vi
       .fn()
