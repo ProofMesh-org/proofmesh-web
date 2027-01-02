@@ -2,7 +2,9 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClient, ApiError } from '@/api/client';
 import { tokenStorageKey } from '@/api/config';
+import { paths } from '@/api/endpoints';
 import { useLiveSnapshot } from '@/core/live';
+import { readProjectList } from '@/features/research/memberReads';
 import { SiteNoticesProvider, useSiteNoticesFeed } from '@/core/notices';
 import { SessionProvider, useSession, useSessionAccess, writeStoredToken } from '@/core/session';
 
@@ -310,5 +312,37 @@ describe('Wave 2 frontend latency invariants', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('Wave 2b: paths.leaderboard supports limit and v4 project reads negotiate ETag/304', async () => {
+    expect(paths.leaderboard(undefined, undefined, 10)).toBe('/api/leaderboard?limit=10');
+    expect(paths.leaderboard('historical', 'alice', 5)).toBe('/api/leaderboard?scope=historical&member=alice&limit=5');
+
+    const etagSeen: Array<string | null> = [];
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      etagSeen.push(headers['If-None-Match'] ?? null);
+      if (headers['If-None-Match'] === 'W/"proj-v1"') {
+        return Promise.resolve(new Response(null, { status: 304, headers: { ETag: 'W/"proj-v1"' } }));
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            items: [{ project_id: 'p1', title: 'Demo', owner_id: 'ada', visibility: 'public' }],
+            next_after: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json', ETag: 'W/"proj-v1"' } },
+        ),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new ApiClient(() => '', undefined, () => '');
+    const ac = new AbortController();
+
+    const first = await readProjectList(api, ac.signal);
+    const second = await readProjectList(api, ac.signal);
+    expect(first.items).toHaveLength(1);
+    expect(second.items[0].project_id).toBe('p1');
+    expect(etagSeen).toEqual([null, 'W/"proj-v1"']);
   });
 });

@@ -20,9 +20,13 @@ export function useLiveSnapshot(view: LiveView, enabled = true): QueryResult<Liv
   // A freshly entered token must be checked by /health first. A concurrent
   // 401 on a non-probe route would dismiss its form before the error arrives.
   const ready = bootstrapReady && (!connected || rolesReady || bootstrap.github_bound === true);
+  // Heavy tasks_summary snapshots can reach multi-MiB on large deployments;
+  // poll them less aggressively than compact summary/online/rankings views.
+  const pollInterval =
+    view === 'tasks' || view === 'full' ? POLL_INTERVAL_MS * 4 : POLL_INTERVAL_MS;
   const query = useQuery<LiveSnapshot>({
     key: `cluster-live:${view}:${authEpoch}`,
-    interval: POLL_INTERVAL_MS,
+    interval: pollInterval,
     enabled: enabled && ready,
     fetcher: (signal) => reads.clusterLive(client, !connected, signal, view),
   });

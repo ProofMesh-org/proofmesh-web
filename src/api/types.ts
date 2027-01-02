@@ -988,6 +988,7 @@ export interface Leaderboard {
   tasks_total: number;
   tasks_merged: number;
   members: CreditMember[];
+  members_total?: number;
   totals?: Record<string, number>;
   scoring_formula: string;
   historical_available?: boolean;

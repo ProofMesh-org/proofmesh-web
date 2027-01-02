@@ -37,7 +37,7 @@ export const HomeLeaderboardPreview = memo(function HomeLeaderboardPreview() {
 
   const query = useQuery<Leaderboard>({
     key: canReadBoard ? `home-leaderboard:${authEpoch}` : null,
-    fetcher: (signal) => reads.leaderboard(client, signal),
+    fetcher: (signal) => reads.leaderboard(client, signal, PREVIEW_LIMIT),
     clearDataOnUnauthorized: true,
   });
 
@@ -47,6 +47,10 @@ export const HomeLeaderboardPreview = memo(function HomeLeaderboardPreview() {
   const loading = !bootstrapReady || (canReadBoard && !query.data && !query.error);
 
   const members = query.data?.members ?? [];
+  const totalMembers =
+    typeof query.data?.members_total === 'number'
+      ? Math.max(query.data.members_total, members.length)
+      : members.length;
   const topMembers = useMemo(
     () => members.slice(0, PREVIEW_LIMIT).map((item, index) => ({ ...item, rank: index + 1 })),
     [members],
@@ -146,9 +150,9 @@ export const HomeLeaderboardPreview = memo(function HomeLeaderboardPreview() {
               </tbody>
             </table>
           </div>
-          {members.length > PREVIEW_LIMIT ? (
+          {totalMembers > PREVIEW_LIMIT ? (
             <div className="home-leaderboard-foot">
-              <span className="card-meta">共 {formatInteger(members.length)} 位贡献者</span>
+              <span className="card-meta">共 {formatInteger(totalMembers)} 位贡献者</span>
               <Link className="text-link" to="/leaderboard">
                 查看全部排名
                 <ArrowIcon />

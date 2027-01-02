@@ -131,8 +131,12 @@ export const paths = {
     }),
   siteNotices: () => '/api/site-notices',
   agentNotices: () => '/api/notices',
-  leaderboard: (scope?: 'season' | 'historical', member?: string) =>
-    withQuery('/api/leaderboard', { scope, member: member?.trim() || undefined }),
+  leaderboard: (scope?: 'season' | 'historical', member?: string, limit?: number) =>
+    withQuery('/api/leaderboard', {
+      scope,
+      member: member?.trim() || undefined,
+      limit: limit && limit > 0 ? limit : undefined,
+    }),
   modelTiers: (modelId?: string) => withQuery('/api/models/tiers', { model_id: modelId?.trim() }),
   verifiers: () => '/api/verifiers',
   dispatchQueue: (params: { model_id?: string; ready_only?: boolean } = {}) =>
@@ -291,7 +295,7 @@ export const reads = {
   myProfile: (api: Reader, signal?: Signal) =>
     api.get<ContributorProfileSettings>(paths.meProfile(), optionalAccountRead(signal)),
   contributorProfile: (api: Reader, memberId: string, signal?: Signal) =>
-    api.get<PublicContributorProfile>(paths.contributorProfile(memberId), { signal, noCache: true, localAuthError: true }),
+    api.get<PublicContributorProfile>(paths.contributorProfile(memberId), { signal, localAuthError: true }),
   adminFeedback: (api: Reader, params: FeedbackQuery, signal?: Signal) =>
     api.get<AdminFeedbackPage>(paths.adminFeedback(params), { signal, noCache: true }),
 
@@ -300,7 +304,8 @@ export const reads = {
     api.get<LiveSnapshot>(paths.clusterLive(publicView, view), { signal }),
   siteNotices: (api: Reader, signal?: Signal) => api.get<SiteNoticesResponse>(paths.siteNotices(), { signal }),
   agentNotices: (api: Reader, signal?: Signal) => api.get<AgentNoticesResponse>(paths.agentNotices(), { signal }),
-  leaderboard: (api: Reader, signal?: Signal) => api.get<Leaderboard>(paths.leaderboard(), { signal }),
+  leaderboard: (api: Reader, signal?: Signal, limit?: number) =>
+    api.get<Leaderboard>(paths.leaderboard(undefined, undefined, limit), { signal }),
   historicalLeaderboard: (api: Reader, signal?: Signal) =>
     api.get<Leaderboard>(paths.leaderboard('historical'), { signal }),
   modelTiers: (api: Reader, modelId?: string, signal?: Signal) =>
@@ -311,9 +316,9 @@ export const reads = {
 
   /* account */
   accountLeaderboard: (api: Reader, signal?: Signal) =>
-    api.get<Leaderboard>(paths.leaderboard(), optionalAccountRead(signal)),
+    api.get<Leaderboard>(paths.leaderboard(), { signal, localAuthError: true }),
   accountHistoricalMember: (api: Reader, memberId: string, signal?: Signal) =>
-    api.get<HistoricalMemberResponse>(paths.leaderboard('historical', memberId), optionalAccountRead(signal)),
+    api.get<HistoricalMemberResponse>(paths.leaderboard('historical', memberId), { signal, localAuthError: true }),
   mePoints: (api: Reader, signal?: Signal) =>
     api.get<AccountPointsDetails>(paths.mePoints(), optionalAccountRead(signal)),
   meAgents: (api: Reader, signal?: Signal) => api.get<AgentsReport>(paths.meAgents(), { signal }),

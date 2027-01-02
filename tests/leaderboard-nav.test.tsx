@@ -51,6 +51,7 @@ function authedHost(extra: Record<string, Route> = {}) {
     '/api/cluster/live?omit=tasks_summary': { body: sampleSnapshot() },
     '/api/cluster/live?omit=leaderboards': { body: sampleSnapshot() },
     '/api/leaderboard': { body: sampleBoard() },
+    '/api/leaderboard?limit=10': { body: sampleBoard({ members: makeMembers(10), members_total: 12 }) },
     '/api/leaderboard?scope=historical': {
       body: sampleBoard({
         scoring_source: 'legacy',
@@ -161,6 +162,7 @@ describe('top-level leaderboard navigation and home preview (#346)', () => {
       '/api/cluster/live?public=1&view=online': { body: sampleSnapshot() },
       '/api/cluster/live?public=1&omit=tasks_summary': { body: sampleSnapshot() },
       '/api/leaderboard': { body: sampleBoard() },
+    '/api/leaderboard?limit=10': { body: sampleBoard({ members: makeMembers(10), members_total: 12 }) },
     });
     renderAt('/');
 
@@ -182,6 +184,7 @@ describe('top-level leaderboard navigation and home preview (#346)', () => {
       },
       '/api/cluster/live?public=1&view=online': { body: sampleSnapshot() },
       '/api/leaderboard': { body: sampleBoard() },
+    '/api/leaderboard?limit=10': { body: sampleBoard({ members: makeMembers(10), members_total: 12 }) },
     });
     renderAt('/');
 
@@ -197,7 +200,7 @@ describe('top-level leaderboard navigation and home preview (#346)', () => {
   it('handles 403 unauthorized, empty board, and failed fetch while keeping /leaderboard link usable', async () => {
     // 1. 403 from /api/leaderboard
     authedHost({
-      '/api/leaderboard': { status: 403, body: { error: 'member role required' } },
+      '/api/leaderboard?limit=10': { status: 403, body: { error: 'member role required' } },
     });
     const first = renderAt('/');
     const sec1 = screen.getByRole('heading', { level: 2, name: '贡献排行榜' }).closest('section') as HTMLElement;
@@ -207,7 +210,7 @@ describe('top-level leaderboard navigation and home preview (#346)', () => {
 
     // 2. Empty leaderboard
     authedHost({
-      '/api/leaderboard': { body: sampleBoard({ members: [] }) },
+      '/api/leaderboard?limit=10': { body: sampleBoard({ members: [] }) },
     });
     const second = renderAt('/');
     const sec2 = screen.getByRole('heading', { level: 2, name: '贡献排行榜' }).closest('section') as HTMLElement;
@@ -218,7 +221,7 @@ describe('top-level leaderboard navigation and home preview (#346)', () => {
     // 3. Transient failure + retry
     let attempts = 0;
     authedHost({
-      '/api/leaderboard': () => {
+      '/api/leaderboard?limit=10': () => {
         attempts += 1;
         return attempts === 1
           ? { status: 503, body: { error: 'upstream busy' } }
@@ -241,7 +244,7 @@ describe('top-level leaderboard navigation and home preview (#346)', () => {
     async (transientStatus, transientBody) => {
       let step = 0;
       authedHost({
-        '/api/leaderboard': () => {
+        '/api/leaderboard?limit=10': () => {
           step += 1;
           if (step === 1) return { status: 200, body: sampleBoard({ members: makeMembers(3) }) };
           if (step === 2) return { status: 403, body: { error: 'member access revoked' } };
